@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Window
+    x:Class="EzShot.App.Overlays.RecordingOverlayWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="EzShot 녹화 영역">
+    <Grid
+        Background="Transparent"
+        IsHitTestVisible="False">
+        <Canvas
+            x:Name="OverlayCanvas"
+            Background="Transparent"
+            IsHitTestVisible="False">
+            <Rectangle
+                x:Name="RecordingRectangle"
+                Fill="Transparent"
+                Stroke="#E5484D"
+                StrokeThickness="3" />
+        </Canvas>
+    </Grid>
+</Window>
