@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "EzShot.App (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "EzShot.App (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

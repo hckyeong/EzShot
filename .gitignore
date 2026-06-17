@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+.vscode/
+.superpowers/
+.dotnet/
+.templateengine/
+.nuget/
+*.user
+*.suo
+TestResults/
+artifacts/
+*.tmp
