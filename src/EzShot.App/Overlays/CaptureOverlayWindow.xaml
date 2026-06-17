@@ -6,7 +6,7 @@
     Title="EzShot 영역 선택">
     <Page
         x:Name="OverlayPage"
-        Background="#1A000000"
+        Background="Transparent"
         FontFamily="{StaticResource AppFontFamily}"
         IsTabStop="True"
         KeyDown="OverlayPage_KeyDown"
