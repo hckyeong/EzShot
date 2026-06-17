@@ -15,18 +15,39 @@
                     FontSize="28"
                     FontWeight="SemiBold"
                     Text="녹화" />
+                <TextBlock
+                    x:Name="RecordingStatusText"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="Windows.Graphics.Capture 프레임 기록 루프가 아직 연결되지 않았습니다. 현재 화면에서는 실제 녹화를 시작하거나 가짜 녹화 파일을 만들지 않습니다."
+                    TextWrapping="Wrap" />
             </StackPanel>
 
             <StackPanel Spacing="12">
                 <Button
+                    x:Name="AreaRecordingButton"
                     MinWidth="180"
-                    Content="영역 녹화" />
+                    Content="영역 녹화"
+                    IsEnabled="False" />
                 <Button
+                    x:Name="FullScreenRecordingButton"
                     MinWidth="180"
-                    Content="전체 화면 녹화" />
-                <Button
-                    MinWidth="180"
-                    Content="품질 설정" />
+                    Content="전체 화면 녹화"
+                    IsEnabled="False" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    FontSize="16"
+                    FontWeight="SemiBold"
+                    Text="저장 흐름" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="실제 녹화가 중지되면 녹화 시간 기준으로 저장 대화상자를 열고, MP4 또는 GIF 형식과 품질 프리셋을 선택한 뒤 Windows 저장 대화상자로 파일 위치를 선택합니다."
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="예상 용량은 녹화 중에는 표시하지 않고 저장 직전에만 표시합니다. GIF 저장은 오디오를 포함하지 않습니다."
+                    TextWrapping="Wrap" />
             </StackPanel>
         </StackPanel>
     </ScrollViewer>
