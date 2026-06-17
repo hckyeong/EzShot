@@ -44,6 +44,34 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    public void CaptureOverlayWindow_Renders_Desktop_Snapshot_Behind_Overlay()
+    {
+        var xaml = XDocument.Load(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml"));
+        XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace xamlNamespace = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var grid = xaml
+            .Descendants(presentation + "Grid")
+            .Single();
+        var firstChild = grid
+            .Elements()
+            .First();
+
+        Assert.Equal(presentation + "Image", firstChild.Name);
+        Assert.Equal("DesktopSnapshotImage", (string?)firstChild.Attribute(xamlNamespace + "Name"));
+        Assert.Equal("Fill", (string?)firstChild.Attribute("Stretch"));
+    }
+
+    [Fact]
+    public void CaptureOverlayWindow_Loads_Desktop_Snapshot_Image_Source()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+
+        Assert.Contains("CaptureFullScreenPng", code);
+        Assert.Contains("DesktopSnapshotImage.Source", code);
+    }
+
+    [Fact]
     public void CaptureOverlayWindow_Keeps_Selected_Region_Uncovered()
     {
         var xaml = XDocument.Load(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml"));
@@ -76,11 +104,12 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
-    public void CaptureOverlayWindow_Uses_Layered_Window_Without_Click_Through()
+    public void CaptureOverlayWindow_Avoids_Layered_Transparency_For_Selection_Surface()
     {
         var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
 
-        Assert.Contains("WsExLayered", code);
+        Assert.Contains("WsExToolWindow", code);
+        Assert.DoesNotContain("WsExLayered", code);
         Assert.DoesNotContain("WsExTransparent", code);
     }
 
