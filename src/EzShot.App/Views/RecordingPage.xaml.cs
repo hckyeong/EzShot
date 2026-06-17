@@ -1,6 +1,9 @@
+using EzShot.App.Overlays;
 using EzShot.App.Services;
 using EzShot.Core.Capture;
 using EzShot.Core.Recording;
+using EzShot.Infrastructure.Recording;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -9,16 +12,203 @@ namespace EzShot.App.Views;
 
 public sealed partial class RecordingPage : Page
 {
+    private const int RawRecordingFrameRate = FfmpegScreenRecorder.DefaultFrameRate;
+
+    private FfmpegRecordingSession? _recordingSession;
+    private RecordingOverlayWindow? _recordingOverlay;
+    private bool _isBusy;
+
     public RecordingPage()
     {
         InitializeComponent();
+        InitializeRecordingState();
+    }
+
+    private void InitializeRecordingState()
+    {
+        if (AppServices.FfmpegPath is null)
+        {
+            SetStatus(@"FFmpeg 실행 파일을 찾을 수 없습니다. C:\ffmpeg\bin\ffmpeg.exe 또는 PATH에 FFmpeg를 추가하면 녹화를 사용할 수 있습니다.");
+            SetControls(isRecording: false, isBusy: false);
+            return;
+        }
+
+        SetStatus("녹화할 대상을 선택하세요.");
+        SetControls(isRecording: false, isBusy: false);
+    }
+
+    private async void AreaRecordingButton_Click(object sender, RoutedEventArgs e)
+    {
+        await StartAreaRecordingAsync();
+    }
+
+    private async void FullScreenRecordingButton_Click(object sender, RoutedEventArgs e)
+    {
+        await StartFullScreenRecordingAsync();
+    }
+
+    private async void StopRecordingButton_Click(object sender, RoutedEventArgs e)
+    {
+        await StopRecordingAsync();
+    }
+
+    private async Task StartAreaRecordingAsync()
+    {
+        if (_isBusy || _recordingSession is not null)
+        {
+            return;
+        }
+
+        SetControls(isRecording: false, isBusy: true);
+        SetStatus("녹화 영역을 선택하세요.");
+
+        var mainWindow = AppServices.MainWindow;
+
+        try
+        {
+            mainWindow?.AppWindow.Hide();
+            await Task.Delay(120);
+
+            var rect = await SelectRecordingRectAsync();
+            if (rect is null)
+            {
+                SetStatus("영역 녹화가 취소되었습니다.");
+                return;
+            }
+
+            AppServices.LastCaptureRect = rect.Value;
+            StartRecording(rect.Value, "영역 녹화");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
+        }
+        finally
+        {
+            mainWindow?.AppWindow.Show(true);
+            mainWindow?.Activate();
+
+            if (_recordingSession is null)
+            {
+                SetControls(isRecording: false, isBusy: false);
+            }
+        }
+    }
+
+    private Task StartFullScreenRecordingAsync()
+    {
+        if (_isBusy || _recordingSession is not null)
+        {
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            SetControls(isRecording: false, isBusy: true);
+            var rect = AppServices.ScreenshotCapture.GetVirtualScreenBounds();
+            StartRecording(rect, "전체 화면 녹화");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
+            SetControls(isRecording: false, isBusy: false);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static async Task<ScreenRect?> SelectRecordingRectAsync()
+    {
+        var overlay = new CaptureOverlayWindow();
+        return await overlay.SelectAsync();
+    }
+
+    private void StartRecording(ScreenRect rect, string modeName)
+    {
+        var recorder = AppServices.CreateScreenRecorder();
+        if (recorder is null)
+        {
+            throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다.");
+        }
+
+        var rawVideoPath = AppServices.RecordingStore.CreateRawVideoPath();
+
+        try
+        {
+            _recordingSession = recorder.StartRawVideoRecording(
+                rawVideoPath,
+                rect,
+                RawRecordingFrameRate,
+                drawMouse: true);
+
+            _recordingOverlay = new RecordingOverlayWindow(rect);
+            _recordingOverlay.Activate();
+
+            SetStatus($"{modeName} 중입니다. 중지하면 저장 옵션을 선택합니다.");
+            SetControls(isRecording: true, isBusy: false);
+        }
+        catch
+        {
+            AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
+            throw;
+        }
+    }
+
+    private async Task StopRecordingAsync()
+    {
+        if (_isBusy || _recordingSession is null)
+        {
+            return;
+        }
+
+        var session = _recordingSession;
+        _recordingSession = null;
+
+        CloseRecordingOverlay();
+        SetControls(isRecording: true, isBusy: true);
+        SetStatus("녹화를 중지하는 중입니다.");
+
+        try
+        {
+            var segment = await session.StopAsync(CancellationToken.None);
+            var preparedSave = await PrepareRecordingSaveAsync(
+                segment.Duration,
+                segment.SourceRect,
+                segment.RawVideoPath,
+                includeSystemAudio: false,
+                segment.FrameRate);
+
+            if (preparedSave is null)
+            {
+                AppServices.RecordingStore.DeleteIfExists(segment.RawVideoPath);
+                return;
+            }
+
+            SetStatus("녹화 파일을 저장하는 중입니다.");
+            var runner = new FfmpegProcessRunner(AppServices.FfmpegPath!);
+            await runner.RunAsync(preparedSave.FfmpegArguments, CancellationToken.None);
+            AppServices.RecordingStore.DeleteIfExists(segment.RawVideoPath);
+
+            SetStatus($"녹화 저장 완료: {preparedSave.OutputPath}");
+        }
+        catch (Exception ex)
+        {
+            TryDeleteRawVideo(session.RawVideoPath);
+            SetStatus($"녹화 저장에 실패했습니다. {ex.Message}");
+        }
+        finally
+        {
+            await session.DisposeAsync();
+            SetControls(isRecording: false, isBusy: false);
+        }
     }
 
     private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync(
         TimeSpan actualDuration,
         ScreenRect sourceRect,
         string rawVideoPath,
-        bool includeSystemAudio)
+        bool includeSystemAudio,
+        int sourceFrameRate)
     {
         if (string.IsNullOrWhiteSpace(rawVideoPath))
         {
@@ -45,8 +235,8 @@ public sealed partial class RecordingPage : Page
             return null;
         }
 
-        var ffmpegArguments = BuildFfmpegArguments(rawVideoPath, outputPath, sourceRect, selection);
-        return new PreparedRecordingSave(outputPath, selection, ffmpegArguments);
+        var ffmpegArguments = BuildFfmpegArguments(rawVideoPath, outputPath, sourceRect, selection, sourceFrameRate);
+        return new PreparedRecordingSave(outputPath, selection, sourceFrameRate, ffmpegArguments);
     }
 
     private async Task<string?> PickSavePathAsync(RecordingSaveSelection selection)
@@ -73,15 +263,50 @@ public sealed partial class RecordingPage : Page
         string rawVideoPath,
         string outputPath,
         ScreenRect sourceRect,
-        RecordingSaveSelection selection)
+        RecordingSaveSelection selection,
+        int sourceFrameRate)
     {
         return selection.Format == RecordingSaveFormat.Gif
-            ? FfmpegCommandBuilder.BuildGifArgs(rawVideoPath, outputPath, sourceRect, selection.GifQuality)
-            : FfmpegCommandBuilder.BuildMp4Args(rawVideoPath, outputPath, sourceRect, selection.Mp4Quality);
+            ? FfmpegCommandBuilder.BuildGifArgs(rawVideoPath, outputPath, sourceRect, selection.GifQuality, sourceFrameRate)
+            : FfmpegCommandBuilder.BuildMp4Args(rawVideoPath, outputPath, sourceRect, selection.Mp4Quality, sourceFrameRate);
+    }
+
+    private void CloseRecordingOverlay()
+    {
+        _recordingOverlay?.Close();
+        _recordingOverlay = null;
+    }
+
+    private static void TryDeleteRawVideo(string rawVideoPath)
+    {
+        try
+        {
+            AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
+        }
+        catch (Exception)
+        {
+            // 저장 실패 후 임시 파일 정리에 실패해도 원래 오류 메시지를 유지합니다.
+        }
+    }
+
+    private void SetControls(bool isRecording, bool isBusy)
+    {
+        _isBusy = isBusy;
+
+        var canStart = !isBusy && !isRecording && AppServices.FfmpegPath is not null;
+        AreaRecordingButton.IsEnabled = canStart;
+        FullScreenRecordingButton.IsEnabled = canStart;
+        StopRecordingButton.IsEnabled = !isBusy && isRecording;
+    }
+
+    private void SetStatus(string message)
+    {
+        RecordingStatusText.Text = message;
     }
 }
 
 internal sealed record PreparedRecordingSave(
     string OutputPath,
     RecordingSaveSelection Selection,
+    int SourceFrameRate,
     string FfmpegArguments);

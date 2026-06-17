@@ -1,5 +1,6 @@
 using EzShot.Core.Capture;
 using EzShot.Core.History;
+using EzShot.Infrastructure.Recording;
 using Microsoft.UI.Xaml;
 
 namespace EzShot.App.Services;
@@ -12,7 +13,59 @@ public static class AppServices
 
     public static ScreenshotCaptureService ScreenshotCapture { get; } = new();
 
+    public static TempRecordingStore RecordingStore { get; } = new(
+        Path.Combine(Path.GetTempPath(), "EzShot", "Recordings"));
+
+    public static string? FfmpegPath { get; } = ResolveFfmpegPath();
+
     public static Window? MainWindow { get; set; }
 
     public static ScreenRect? LastCaptureRect { get; set; }
+
+    public static FfmpegScreenRecorder? CreateScreenRecorder()
+    {
+        return FfmpegPath is null ? null : new FfmpegScreenRecorder(FfmpegPath);
+    }
+
+    private static string? ResolveFfmpegPath()
+    {
+        var pathCommand = FindExecutableOnPath("ffmpeg.exe");
+        if (pathCommand is not null)
+        {
+            return pathCommand;
+        }
+
+        var commonPaths = new[]
+        {
+            @"C:\ffmpeg\bin\ffmpeg.exe",
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft",
+                "WinGet",
+                "Packages",
+                "ffmpeg.exe")
+        };
+
+        return commonPaths.FirstOrDefault(File.Exists);
+    }
+
+    private static string? FindExecutableOnPath(string fileName)
+    {
+        var pathValue = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathValue))
+        {
+            return null;
+        }
+
+        foreach (var directory in pathValue.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(directory.Trim(), fileName);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
 }

@@ -1,0 +1,252 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using EzShot.Core.Capture;
+using EzShot.Core.Recording;
+
+namespace EzShot.Infrastructure.Recording;
+
+public sealed class FfmpegScreenRecorder
+{
+    public const int DefaultFrameRate = 30;
+
+    private readonly string _ffmpegPath;
+
+    public FfmpegScreenRecorder(string ffmpegPath)
+    {
+        if (string.IsNullOrWhiteSpace(ffmpegPath))
+        {
+            throw new ArgumentException("FFmpeg 실행 파일 경로는 비어 있을 수 없습니다.", nameof(ffmpegPath));
+        }
+
+        _ffmpegPath = ffmpegPath;
+    }
+
+    public FfmpegRecordingSession StartRawVideoRecording(
+        string rawVideoPath,
+        ScreenRect sourceRect,
+        int frameRate = DefaultFrameRate,
+        bool drawMouse = true)
+    {
+        if (string.IsNullOrWhiteSpace(rawVideoPath))
+        {
+            throw new ArgumentException("원본 녹화 파일 경로는 비어 있을 수 없습니다.", nameof(rawVideoPath));
+        }
+
+        var arguments = FfmpegCommandBuilder.BuildGdiGrabRawVideoArgs(
+            rawVideoPath,
+            sourceRect,
+            frameRate,
+            drawMouse);
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            Arguments = arguments,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        try
+        {
+            var process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("FFmpeg 녹화 프로세스를 시작하지 못했습니다.");
+
+            return new FfmpegRecordingSession(process, rawVideoPath, sourceRect, frameRate);
+        }
+        catch (Win32Exception ex)
+        {
+            throw new InvalidOperationException("FFmpeg 실행 파일을 찾거나 시작하지 못했습니다.", ex);
+        }
+    }
+}
+
+public sealed class FfmpegRecordingSession : IAsyncDisposable
+{
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
+
+    private readonly Process _process;
+    private readonly string _rawVideoPath;
+    private readonly ScreenRect _sourceRect;
+    private readonly int _frameRate;
+    private readonly Stopwatch _stopwatch;
+    private readonly Task<string> _standardOutputTask;
+    private readonly Task<string> _standardErrorTask;
+
+    private bool _stopped;
+    private FfmpegRecordedSegment? _recordedSegment;
+
+    internal FfmpegRecordingSession(Process process, string rawVideoPath, ScreenRect sourceRect, int frameRate)
+    {
+        _process = process;
+        _rawVideoPath = rawVideoPath;
+        _sourceRect = sourceRect;
+        _frameRate = frameRate;
+        _stopwatch = Stopwatch.StartNew();
+        _standardOutputTask = process.StandardOutput.ReadToEndAsync();
+        _standardErrorTask = process.StandardError.ReadToEndAsync();
+    }
+
+    public string RawVideoPath => _rawVideoPath;
+
+    public bool IsRunning => !_stopped && !_process.HasExited;
+
+    public async Task<FfmpegRecordedSegment> StopAsync(CancellationToken cancellationToken)
+    {
+        if (_recordedSegment is not null)
+        {
+            return _recordedSegment;
+        }
+
+        _stopped = true;
+        _stopwatch.Stop();
+
+        await RequestStopAsync().ConfigureAwait(false);
+        await WaitForExitOrKillAsync(cancellationToken).ConfigureAwait(false);
+        var standardError = await ReadStandardErrorAsync().ConfigureAwait(false);
+
+        if (_process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(BuildFailureMessage(_process.ExitCode, standardError));
+        }
+
+        _recordedSegment = new FfmpegRecordedSegment(
+            _rawVideoPath,
+            _sourceRect,
+            _frameRate,
+            _stopwatch.Elapsed);
+        return _recordedSegment;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_recordedSegment is not null)
+        {
+            _process.Dispose();
+            return;
+        }
+
+        if (!_process.HasExited)
+        {
+            KillProcessTree(_process);
+            await WaitForExitAfterKillAsync(_process).ConfigureAwait(false);
+        }
+
+        _process.Dispose();
+    }
+
+    private async Task RequestStopAsync()
+    {
+        if (_process.HasExited)
+        {
+            return;
+        }
+
+        try
+        {
+            await _process.StandardInput.WriteLineAsync("q").ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync().ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            // 프로세스가 이미 종료된 경우 추가 처리가 필요하지 않습니다.
+        }
+        catch (IOException)
+        {
+            // 표준 입력 스트림이 먼저 닫힌 경우 종료 대기 단계에서 상태를 확인합니다.
+        }
+    }
+
+    private async Task WaitForExitOrKillAsync(CancellationToken cancellationToken)
+    {
+        if (_process.HasExited)
+        {
+            return;
+        }
+
+        using var timeout = new CancellationTokenSource(StopTimeout);
+        using var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+
+        try
+        {
+            await _process.WaitForExitAsync(linkedToken.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            KillProcessTree(_process);
+            await WaitForExitAfterKillAsync(_process).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<string> ReadStandardErrorAsync()
+    {
+        try
+        {
+            await Task.WhenAll(_standardOutputTask, _standardErrorTask).ConfigureAwait(false);
+            return _standardErrorTask.Result.Trim();
+        }
+        catch (ObjectDisposedException)
+        {
+            return string.Empty;
+        }
+        catch (InvalidOperationException)
+        {
+            return string.Empty;
+        }
+        catch (IOException)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string BuildFailureMessage(int exitCode, string standardError)
+    {
+        var message = $"FFmpeg 녹화가 종료 코드 {exitCode}(으)로 실패했습니다.";
+
+        if (string.IsNullOrWhiteSpace(standardError))
+        {
+            return message;
+        }
+
+        return $"{message}{Environment.NewLine}{standardError}";
+    }
+
+    private static void KillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // 프로세스가 이미 종료된 경우 추가 정리가 필요하지 않습니다.
+        }
+        catch (Win32Exception) when (process.HasExited)
+        {
+            // 종료 경합으로 Kill 호출이 실패한 경우입니다.
+        }
+    }
+
+    private static async Task WaitForExitAfterKillAsync(Process process)
+    {
+        try
+        {
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            // 프로세스 핸들이 이미 닫힌 경우입니다.
+        }
+    }
+}
+
+public sealed record FfmpegRecordedSegment(
+    string RawVideoPath,
+    ScreenRect SourceRect,
+    int FrameRate,
+    TimeSpan Duration);

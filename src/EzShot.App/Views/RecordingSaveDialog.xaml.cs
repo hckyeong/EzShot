@@ -75,16 +75,18 @@ public sealed partial class RecordingSaveDialog : ContentDialog
 
     private static Mp4Quality CreateMp4Quality(ScreenRect sourceRect, RecordingPreset preset, bool includeSystemAudio)
     {
-        var (fps, videoBitrate, audioBitrate) = preset switch
+        var (maxWidth, maxHeight, fps, videoBitrate, audioBitrate) = preset switch
         {
-            RecordingPreset.SmallSize => (24, 2_500_000, 128_000),
-            RecordingPreset.HighQuality => (60, 12_000_000, 192_000),
-            _ => (30, 6_000_000, 160_000)
+            RecordingPreset.SmallSize => (1280, 720, 24, 2_500_000, 128_000),
+            RecordingPreset.HighQuality => (2560, 1440, 60, 12_000_000, 192_000),
+            _ => (1920, 1080, 30, 6_000_000, 160_000)
         };
+        var (width, height) = FitWithin(sourceRect.Width, sourceRect.Height, maxWidth, maxHeight);
+        (width, height) = EnsureEvenDimensions(width, height);
 
         return new Mp4Quality(
-            sourceRect.Width,
-            sourceRect.Height,
+            width,
+            height,
             fps,
             videoBitrate,
             audioBitrate,
@@ -113,6 +115,21 @@ public sealed partial class RecordingSaveDialog : ContentDialog
 
         var scale = Math.Min((double)maxWidth / sourceWidth, (double)maxHeight / sourceHeight);
         return (Math.Max(1, (int)Math.Round(sourceWidth * scale)), Math.Max(1, (int)Math.Round(sourceHeight * scale)));
+    }
+
+    private static (int Width, int Height) EnsureEvenDimensions(int width, int height)
+    {
+        return (MakeEven(width), MakeEven(height));
+    }
+
+    private static int MakeEven(int value)
+    {
+        if (value <= 2)
+        {
+            return 2;
+        }
+
+        return value % 2 == 0 ? value : value - 1;
     }
 
     private static string FormatMp4Summary(Mp4Quality quality)
