@@ -25,6 +25,6 @@ public sealed record ScreenshotHistoryItem(
             throw new ArgumentException("이미지 데이터는 비어 있을 수 없습니다.", nameof(pngBytes));
         }
 
-        return new ScreenshotHistoryItem(Guid.NewGuid(), captureMode, pngBytes, clipboardCopied, capturedAt);
+        return new ScreenshotHistoryItem(Guid.NewGuid(), captureMode, pngBytes.ToArray(), clipboardCopied, capturedAt);
     }
 }
