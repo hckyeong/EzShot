@@ -19,15 +19,26 @@
 
             <StackPanel Spacing="12">
                 <Button
+                    x:Name="AreaCaptureButton"
                     MinWidth="180"
+                    Click="AreaCaptureButton_Click"
                     Content="영역 캡처" />
                 <Button
+                    x:Name="FixedRectangleCaptureButton"
                     MinWidth="180"
+                    Click="FixedRectangleCaptureButton_Click"
                     Content="사각형 캡처" />
                 <Button
+                    x:Name="FullScreenCaptureButton"
                     MinWidth="180"
+                    Click="FullScreenCaptureButton_Click"
                     Content="전체 화면 캡처" />
             </StackPanel>
+
+            <TextBlock
+                x:Name="CaptureStatusText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextWrapping="Wrap" />
         </StackPanel>
     </ScrollViewer>
 </Page>

@@ -1,3 +1,8 @@
+using EzShot.App.Overlays;
+using EzShot.App.Services;
+using EzShot.Core.Capture;
+using EzShot.Core.History;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace EzShot.App.Views;
@@ -7,5 +12,106 @@ public sealed partial class CapturePage : Page
     public CapturePage()
     {
         InitializeComponent();
+    }
+
+    private async void AreaCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunCaptureAsync(async () =>
+        {
+            var rect = await SelectCaptureRectAsync();
+            if (rect is null)
+            {
+                SetStatus("영역 캡처가 취소되었습니다.");
+                return;
+            }
+
+            AppServices.LastCaptureRect = rect.Value;
+            await Task.Delay(120);
+            await CaptureAndStoreAsync("영역 캡처", rect.Value);
+        });
+    }
+
+    private async void FixedRectangleCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunCaptureAsync(() =>
+        {
+            if (AppServices.LastCaptureRect is not { } rect)
+            {
+                SetStatus("저장된 사각형 영역이 없습니다. 먼저 영역 캡처를 실행하세요.");
+                return Task.CompletedTask;
+            }
+
+            return CaptureAndStoreAsync("사각형 캡처", rect);
+        });
+    }
+
+    private async void FullScreenCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunCaptureAsync(() =>
+        {
+            var pngBytes = AppServices.ScreenshotCapture.CaptureFullScreenPng();
+            return AddHistoryAsync("전체 화면 캡처", pngBytes);
+        });
+    }
+
+    private static async Task<ScreenRect?> SelectCaptureRectAsync()
+    {
+        var overlay = new CaptureOverlayWindow();
+        return await overlay.SelectAsync();
+    }
+
+    private async Task RunCaptureAsync(Func<Task> captureAction)
+    {
+        SetButtonsEnabled(false);
+        SetStatus("캡처 준비 중입니다.");
+
+        var mainWindow = AppServices.MainWindow;
+
+        try
+        {
+            mainWindow?.AppWindow.Hide();
+            await Task.Delay(120);
+            await captureAction();
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"캡처에 실패했습니다. {ex.Message}");
+        }
+        finally
+        {
+            mainWindow?.AppWindow.Show(true);
+            mainWindow?.Activate();
+            SetButtonsEnabled(true);
+        }
+    }
+
+    private Task CaptureAndStoreAsync(string captureMode, ScreenRect rect)
+    {
+        var pngBytes = AppServices.ScreenshotCapture.CaptureRegionPng(rect);
+        return AddHistoryAsync(captureMode, pngBytes);
+    }
+
+    private async Task AddHistoryAsync(string captureMode, byte[] pngBytes)
+    {
+        var clipboardCopied = await AppServices.Clipboard.CopyPngAsync(pngBytes);
+        var item = ScreenshotHistoryItem.Create(captureMode, pngBytes, clipboardCopied, DateTimeOffset.Now);
+        AppServices.History.Add(item);
+
+        var status = clipboardCopied
+            ? $"{captureMode} 완료: 클립보드에 복사되었습니다."
+            : $"{captureMode} 완료: 클립보드 복사에는 실패했지만 기록에 저장되었습니다.";
+        SetStatus(status);
+    }
+
+    private void SetButtonsEnabled(bool isEnabled)
+    {
+        AreaCaptureButton.IsEnabled = isEnabled;
+        FixedRectangleCaptureButton.IsEnabled = isEnabled;
+        FullScreenCaptureButton.IsEnabled = isEnabled;
+    }
+
+    private void SetStatus(string message)
+    {
+        CaptureStatusText.Text = message;
     }
 }
