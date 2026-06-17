@@ -4,6 +4,8 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 using WinRT.Interop;
@@ -12,16 +14,29 @@ namespace EzShot.App.Overlays;
 
 public sealed partial class CaptureOverlayWindow : Window
 {
+    private const int GwlExStyle = -20;
+    private const int IdcCross = 32515;
     private const int MinimumSelectionPixels = 8;
     private const int SmXVirtualScreen = 76;
     private const int SmYVirtualScreen = 77;
     private const int SmCxVirtualScreen = 78;
     private const int SmCyVirtualScreen = 79;
+    private const uint SwpFrameChanged = 0x0020;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoZOrder = 0x0004;
     private const uint SwpShowWindow = 0x0040;
+    private const uint WmSetCursor = 0x0020;
+    private const nint OverlaySubclassId = 2;
+    private const nint WsExLayered = 0x00080000;
+    private const nint WsExToolWindow = 0x00000080;
     private static readonly nint HwndTopmost = new(-1);
 
     private readonly TaskCompletionSource<ScreenRect?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SelectionSession _selectionSession = new();
+    private readonly SubclassProc _subclassProc;
+    private readonly nint _crossCursor;
     private readonly nint _hwnd;
     private RectInt32 _overlayBounds;
     private ScreenRect? _selectedRect;
@@ -37,6 +52,8 @@ public sealed partial class CaptureOverlayWindow : Window
         }
 
         _hwnd = WindowNative.GetWindowHandle(this);
+        _crossCursor = LoadCursor(nint.Zero, (nint)IdcCross);
+        _subclassProc = CaptureOverlaySubclassProc;
         _overlayBounds = GetVirtualScreenBounds();
 
         ConfigureWindow();
@@ -67,17 +84,38 @@ public sealed partial class CaptureOverlayWindow : Window
 
         AppWindow.IsShownInSwitchers = false;
         AppWindow.MoveAndResize(_overlayBounds);
+
+        var currentStyle = GetExtendedWindowStyle(_hwnd);
+        SetExtendedWindowStyle(_hwnd, currentStyle | WsExLayered | WsExToolWindow);
+        SetWindowPos(
+            _hwnd,
+            nint.Zero,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+
+        if (!SetWindowSubclass(_hwnd, _subclassProc, OverlaySubclassId, 0))
+        {
+            throw new InvalidOperationException("Capture overlay cursor setup failed.");
+        }
     }
 
     private void OverlayPage_Loaded(object sender, RoutedEventArgs e)
     {
+        UpdateOverlayMask(_selectedRect);
         ShowSelectedRect();
         _ = OverlayPage.Focus(FocusState.Programmatic);
     }
 
     private void OverlayPage_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        var point = ToScreenPoint(e);
+        var position = e.GetCurrentPoint(OverlayPage).Position;
+        UpdateCrosshair(position);
+        SetCrossCursor();
+
+        var point = ToScreenPoint(position);
         _selectionSession.Begin(point.X, point.Y);
         _isSelecting = true;
 
@@ -88,12 +126,16 @@ public sealed partial class CaptureOverlayWindow : Window
 
     private void OverlayPage_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        var position = e.GetCurrentPoint(OverlayPage).Position;
+        UpdateCrosshair(position);
+        SetCrossCursor();
+
         if (!_isSelecting)
         {
             return;
         }
 
-        var point = ToScreenPoint(e);
+        var point = ToScreenPoint(position);
         _selectionSession.Update(point.X, point.Y);
         UpdateSelectionRectangle(_selectionSession.CurrentRect);
     }
@@ -105,7 +147,10 @@ public sealed partial class CaptureOverlayWindow : Window
             return;
         }
 
-        var point = ToScreenPoint(e);
+        var position = e.GetCurrentPoint(OverlayPage).Position;
+        UpdateCrosshair(position);
+
+        var point = ToScreenPoint(position);
         _selectionSession.Update(point.X, point.Y);
         var rect = _selectionSession.Complete(MinimumSelectionPixels);
         _isSelecting = false;
@@ -152,7 +197,26 @@ public sealed partial class CaptureOverlayWindow : Window
         OverlayPage.Loaded -= OverlayPage_Loaded;
 
         _selectionSession.Cancel();
+        RemoveWindowSubclass(_hwnd, _subclassProc, OverlaySubclassId);
         _completion.TrySetResult(null);
+    }
+
+    private void OverlayPage_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        var position = e.GetCurrentPoint(OverlayPage).Position;
+        UpdateCrosshair(position);
+        SetCrossCursor();
+    }
+
+    private void OverlayPage_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isSelecting)
+        {
+            return;
+        }
+
+        HorizontalCrosshairLine.Visibility = Visibility.Collapsed;
+        VerticalCrosshairLine.Visibility = Visibility.Collapsed;
     }
 
     private void CancelSelection()
@@ -197,11 +261,96 @@ public sealed partial class CaptureOverlayWindow : Window
         Canvas.SetTop(SelectionRectangle, (rect.Y - _overlayBounds.Y) / scale);
         SelectionRectangle.Width = rect.Width / scale;
         SelectionRectangle.Height = rect.Height / scale;
+        UpdateOverlayMask(rect);
     }
 
-    private ScreenPoint ToScreenPoint(PointerRoutedEventArgs e)
+    private void UpdateOverlayMask(ScreenRect? rect)
     {
-        var position = e.GetCurrentPoint(OverlayPage).Position;
+        var scale = GetRasterizationScale();
+        var canvasWidth = _overlayBounds.Width / scale;
+        var canvasHeight = _overlayBounds.Height / scale;
+
+        if (rect is not { } selectedRect || selectedRect.Width <= 0 || selectedRect.Height <= 0)
+        {
+            SetRectangleBounds(TopMaskRectangle, 0, 0, canvasWidth, canvasHeight);
+            SetRectangleBounds(LeftMaskRectangle, 0, 0, 0, 0);
+            SetRectangleBounds(RightMaskRectangle, 0, 0, 0, 0);
+            SetRectangleBounds(BottomMaskRectangle, 0, 0, 0, 0);
+            return;
+        }
+
+        var left = Math.Clamp((selectedRect.X - _overlayBounds.X) / scale, 0, canvasWidth);
+        var top = Math.Clamp((selectedRect.Y - _overlayBounds.Y) / scale, 0, canvasHeight);
+        var right = Math.Clamp((selectedRect.X + selectedRect.Width - _overlayBounds.X) / scale, 0, canvasWidth);
+        var bottom = Math.Clamp((selectedRect.Y + selectedRect.Height - _overlayBounds.Y) / scale, 0, canvasHeight);
+        var selectionHeight = Math.Max(0, bottom - top);
+
+        SetRectangleBounds(TopMaskRectangle, 0, 0, canvasWidth, top);
+        SetRectangleBounds(LeftMaskRectangle, 0, top, left, selectionHeight);
+        SetRectangleBounds(RightMaskRectangle, right, top, canvasWidth - right, selectionHeight);
+        SetRectangleBounds(BottomMaskRectangle, 0, bottom, canvasWidth, canvasHeight - bottom);
+    }
+
+    private void UpdateCrosshair(Point position)
+    {
+        var scale = GetRasterizationScale();
+        var canvasWidth = _overlayBounds.Width / scale;
+        var canvasHeight = _overlayBounds.Height / scale;
+        var x = Math.Clamp(position.X, 0, canvasWidth);
+        var y = Math.Clamp(position.Y, 0, canvasHeight);
+
+        HorizontalCrosshairLine.X1 = 0;
+        HorizontalCrosshairLine.Y1 = y;
+        HorizontalCrosshairLine.X2 = canvasWidth;
+        HorizontalCrosshairLine.Y2 = y;
+        HorizontalCrosshairLine.Visibility = Visibility.Visible;
+
+        VerticalCrosshairLine.X1 = x;
+        VerticalCrosshairLine.Y1 = 0;
+        VerticalCrosshairLine.X2 = x;
+        VerticalCrosshairLine.Y2 = canvasHeight;
+        VerticalCrosshairLine.Visibility = Visibility.Visible;
+    }
+
+    private void SetCrossCursor()
+    {
+        if (_crossCursor != nint.Zero)
+        {
+            SetCursor(_crossCursor);
+        }
+    }
+
+    private nint CaptureOverlaySubclassProc(
+        nint hwnd,
+        uint message,
+        nint wParam,
+        nint lParam,
+        nint subclassId,
+        nint refData)
+    {
+        if (message == WmSetCursor && _crossCursor != nint.Zero)
+        {
+            SetCursor(_crossCursor);
+            return 1;
+        }
+
+        return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+
+    private static void SetRectangleBounds(Rectangle rectangle, double left, double top, double width, double height)
+    {
+        var safeWidth = Math.Max(0, width);
+        var safeHeight = Math.Max(0, height);
+
+        Canvas.SetLeft(rectangle, left);
+        Canvas.SetTop(rectangle, top);
+        rectangle.Width = safeWidth;
+        rectangle.Height = safeHeight;
+        rectangle.Visibility = safeWidth <= 0 || safeHeight <= 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private ScreenPoint ToScreenPoint(Point position)
+    {
         var scale = GetRasterizationScale();
 
         return new ScreenPoint(
@@ -218,6 +367,7 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         _overlayBounds = GetVirtualScreenBounds();
         AppWindow.MoveAndResize(_overlayBounds);
+        UpdateOverlayMask(_selectedRect);
         SetWindowPos(
             _hwnd,
             HwndTopmost,
@@ -237,8 +387,52 @@ public sealed partial class CaptureOverlayWindow : Window
             GetSystemMetrics(SmCyVirtualScreen));
     }
 
+    private delegate nint SubclassProc(
+        nint hwnd,
+        uint message,
+        nint wParam,
+        nint lParam,
+        nint subclassId,
+        nint refData);
+
+    private static nint GetExtendedWindowStyle(nint hwnd)
+    {
+        return nint.Size == 8
+            ? GetWindowLongPtr(hwnd, GwlExStyle)
+            : GetWindowLong(hwnd, GwlExStyle);
+    }
+
+    private static void SetExtendedWindowStyle(nint hwnd, nint style)
+    {
+        if (nint.Size == 8)
+        {
+            SetWindowLongPtr(hwnd, GwlExStyle, style);
+            return;
+        }
+
+        SetWindowLong(hwnd, GwlExStyle, style.ToInt32());
+    }
+
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    private static extern int GetWindowLong(nint hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern nint GetWindowLongPtr(nint hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    private static extern int SetWindowLong(nint hwnd, int index, int newLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint newLong);
+
+    [DllImport("user32.dll", EntryPoint = "LoadCursorW", SetLastError = true)]
+    private static extern nint LoadCursor(nint hInstance, nint lpCursorName);
+
+    [DllImport("user32.dll")]
+    private static extern nint SetCursor(nint cursor);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(
@@ -249,6 +443,22 @@ public sealed partial class CaptureOverlayWindow : Window
         int cx,
         int cy,
         uint flags);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    private static extern bool SetWindowSubclass(
+        nint hwnd,
+        SubclassProc subclassProc,
+        nint subclassId,
+        nint refData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    private static extern bool RemoveWindowSubclass(
+        nint hwnd,
+        SubclassProc subclassProc,
+        nint subclassId);
+
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint hwnd, uint message, nint wParam, nint lParam);
 
     private readonly record struct ScreenPoint(int X, int Y);
 }

@@ -12,6 +12,8 @@
         KeyDown="OverlayPage_KeyDown"
         PointerCanceled="OverlayPage_PointerCanceled"
         PointerCaptureLost="OverlayPage_PointerCaptureLost"
+        PointerEntered="OverlayPage_PointerEntered"
+        PointerExited="OverlayPage_PointerExited"
         PointerMoved="OverlayPage_PointerMoved"
         PointerPressed="OverlayPage_PointerPressed"
         PointerReleased="OverlayPage_PointerReleased"
@@ -21,10 +23,38 @@
                 x:Name="OverlayCanvas"
                 Background="Transparent">
                 <Rectangle
+                    x:Name="TopMaskRectangle"
+                    Fill="#38FFFFFF"
+                    IsHitTestVisible="False" />
+                <Rectangle
+                    x:Name="LeftMaskRectangle"
+                    Fill="#38FFFFFF"
+                    IsHitTestVisible="False" />
+                <Rectangle
+                    x:Name="RightMaskRectangle"
+                    Fill="#38FFFFFF"
+                    IsHitTestVisible="False" />
+                <Rectangle
+                    x:Name="BottomMaskRectangle"
+                    Fill="#38FFFFFF"
+                    IsHitTestVisible="False" />
+                <Rectangle
                     x:Name="SelectionRectangle"
-                    Fill="#262D8CFF"
+                    Fill="Transparent"
                     Stroke="#2D8CFF"
                     StrokeThickness="2"
+                    Visibility="Collapsed" />
+                <Line
+                    x:Name="HorizontalCrosshairLine"
+                    IsHitTestVisible="False"
+                    Stroke="#75E7F8"
+                    StrokeThickness="1"
+                    Visibility="Collapsed" />
+                <Line
+                    x:Name="VerticalCrosshairLine"
+                    IsHitTestVisible="False"
+                    Stroke="#75E7F8"
+                    StrokeThickness="1"
                     Visibility="Collapsed" />
             </Canvas>
         </Grid>
