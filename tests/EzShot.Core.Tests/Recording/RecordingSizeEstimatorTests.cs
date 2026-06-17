@@ -83,6 +83,34 @@ public sealed class RecordingSizeEstimatorTests
     }
 
     [Fact]
+    public void EstimateGifRange_Returns_Larger_Range_For_Higher_Palette_Quality()
+    {
+        var small = new GifQuality(1280, 720, 10, GifPaletteQuality.SmallSize);
+        var balanced = new GifQuality(1280, 720, 10, GifPaletteQuality.Balanced);
+        var high = new GifQuality(1280, 720, 10, GifPaletteQuality.HighQuality);
+
+        var smallRange = RecordingSizeEstimator.EstimateGifBytesRange(small, TimeSpan.FromSeconds(10));
+        var balancedRange = RecordingSizeEstimator.EstimateGifBytesRange(balanced, TimeSpan.FromSeconds(10));
+        var highRange = RecordingSizeEstimator.EstimateGifBytesRange(high, TimeSpan.FromSeconds(10));
+
+        Assert.True(balancedRange.MinBytes > smallRange.MinBytes);
+        Assert.True(balancedRange.MaxBytes > smallRange.MaxBytes);
+        Assert.True(highRange.MinBytes > balancedRange.MinBytes);
+        Assert.True(highRange.MaxBytes > balancedRange.MaxBytes);
+    }
+
+    [Fact]
+    public void EstimateGifRange_Saturates_For_Extreme_Inputs()
+    {
+        var quality = new GifQuality(int.MaxValue, int.MaxValue, int.MaxValue, GifPaletteQuality.HighQuality);
+
+        var range = RecordingSizeEstimator.EstimateGifBytesRange(quality, TimeSpan.MaxValue);
+
+        Assert.Equal(long.MaxValue, range.MinBytes);
+        Assert.Equal(long.MaxValue, range.MaxBytes);
+    }
+
+    [Fact]
     public void EstimateGifRange_Returns_Zero_Range_For_Non_Positive_Quality_Values()
     {
         var quality = new GifQuality(0, 720, 10, GifPaletteQuality.Balanced);
