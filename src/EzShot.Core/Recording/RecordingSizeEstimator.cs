@@ -32,20 +32,20 @@ public static class RecordingSizeEstimator
         }
 
         var (minBytesPerPixelFrame, maxBytesPerPixelFrame) = GetGifBytesPerPixelFrame(quality.PaletteQuality);
-        var pixelFrames = (decimal)quality.Width * quality.Height * quality.Fps * (decimal)duration.TotalSeconds;
+        var pixelFrames = (double)quality.Width * quality.Height * quality.Fps * duration.TotalSeconds;
         var minBytes = ToByteCount(pixelFrames * minBytesPerPixelFrame);
         var maxBytes = ToByteCount(pixelFrames * maxBytesPerPixelFrame);
 
         return new EstimatedByteRange(minBytes, Math.Max(minBytes, maxBytes));
     }
 
-    private static (decimal Min, decimal Max) GetGifBytesPerPixelFrame(GifPaletteQuality paletteQuality)
+    private static (double Min, double Max) GetGifBytesPerPixelFrame(GifPaletteQuality paletteQuality)
     {
         return paletteQuality switch
         {
-            GifPaletteQuality.SmallSize => (0.03m, 0.08m),
-            GifPaletteQuality.HighQuality => (0.14m, 0.32m),
-            _ => (0.08m, 0.18m)
+            GifPaletteQuality.SmallSize => (0.03d, 0.08d),
+            GifPaletteQuality.HighQuality => (0.14d, 0.32d),
+            _ => (0.08d, 0.18d)
         };
     }
 
@@ -57,6 +57,21 @@ public static class RecordingSizeEstimator
         }
 
         if (value >= long.MaxValue)
+        {
+            return long.MaxValue;
+        }
+
+        return (long)value;
+    }
+
+    private static long ToByteCount(double value)
+    {
+        if (double.IsNaN(value) || value <= 0)
+        {
+            return 0;
+        }
+
+        if (double.IsInfinity(value) || value >= long.MaxValue)
         {
             return long.MaxValue;
         }
