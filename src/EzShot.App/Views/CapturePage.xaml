@@ -6,7 +6,7 @@
     FontFamily="{StaticResource AppFontFamily}">
     <ScrollViewer>
         <StackPanel
-            MaxWidth="720"
+            MaxWidth="1040"
             Padding="32"
             HorizontalAlignment="Left"
             Spacing="20">
@@ -22,12 +22,12 @@
                     x:Name="AreaCaptureButton"
                     MinWidth="180"
                     Click="AreaCaptureButton_Click"
-                    Content="영역 캡처" />
+                    Content="직접 지정" />
                 <Button
                     x:Name="FixedRectangleCaptureButton"
                     MinWidth="180"
                     Click="FixedRectangleCaptureButton_Click"
-                    Content="사각형 캡처" />
+                    Content="영역 캡처" />
                 <Button
                     x:Name="FullScreenCaptureButton"
                     MinWidth="180"
@@ -39,6 +39,10 @@
                 x:Name="CaptureStatusText"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 TextWrapping="Wrap" />
+
+            <Frame
+                x:Name="HistoryFrame"
+                MinHeight="620" />
         </StackPanel>
     </ScrollViewer>
 </Page>

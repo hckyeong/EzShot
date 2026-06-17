@@ -12,6 +12,7 @@ public sealed partial class CapturePage : Page
     public CapturePage()
     {
         InitializeComponent();
+        HistoryFrame.Navigate(typeof(HistoryPage));
     }
 
     private async void AreaCaptureButton_Click(object sender, RoutedEventArgs e)
@@ -19,6 +20,23 @@ public sealed partial class CapturePage : Page
         await RunCaptureAsync(async () =>
         {
             var rect = await SelectCaptureRectAsync();
+            if (rect is null)
+            {
+                SetStatus("직접 지정이 취소되었습니다.");
+                return;
+            }
+
+            AppServices.LastCaptureRect = rect.Value;
+            await Task.Delay(120);
+            await CaptureAndStoreAsync("직접 지정", rect.Value);
+        });
+    }
+
+    private async void FixedRectangleCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunCaptureAsync(async () =>
+        {
+            var rect = await SelectCaptureRectAsync(AppServices.LastCaptureRect);
             if (rect is null)
             {
                 SetStatus("영역 캡처가 취소되었습니다.");
@@ -31,20 +49,6 @@ public sealed partial class CapturePage : Page
         });
     }
 
-    private async void FixedRectangleCaptureButton_Click(object sender, RoutedEventArgs e)
-    {
-        await RunCaptureAsync(() =>
-        {
-            if (AppServices.LastCaptureRect is not { } rect)
-            {
-                SetStatus("저장된 사각형 영역이 없습니다. 먼저 영역 캡처를 실행하세요.");
-                return Task.CompletedTask;
-            }
-
-            return CaptureAndStoreAsync("사각형 캡처", rect);
-        });
-    }
-
     private async void FullScreenCaptureButton_Click(object sender, RoutedEventArgs e)
     {
         await RunCaptureAsync(() =>
@@ -54,9 +58,9 @@ public sealed partial class CapturePage : Page
         });
     }
 
-    private static async Task<ScreenRect?> SelectCaptureRectAsync()
+    private static async Task<ScreenRect?> SelectCaptureRectAsync(ScreenRect? initialRect = null)
     {
-        var overlay = new CaptureOverlayWindow();
+        var overlay = new CaptureOverlayWindow(initialRect);
         return await overlay.SelectAsync();
     }
 
