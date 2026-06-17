@@ -19,6 +19,10 @@
         PointerReleased="OverlayPage_PointerReleased"
         UseSystemFocusVisuals="False">
         <Grid>
+            <Image
+                x:Name="DesktopSnapshotImage"
+                IsHitTestVisible="False"
+                Stretch="Fill" />
             <Canvas
                 x:Name="OverlayCanvas"
                 Background="Transparent">

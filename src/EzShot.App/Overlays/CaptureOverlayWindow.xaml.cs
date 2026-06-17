@@ -1,12 +1,15 @@
 using System.Runtime.InteropServices;
+using EzShot.App.Services;
 using EzShot.Core.Capture;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.Graphics;
+using Windows.Storage.Streams;
 using Windows.System;
 using WinRT.Interop;
 
@@ -29,7 +32,6 @@ public sealed partial class CaptureOverlayWindow : Window
     private const uint SwpShowWindow = 0x0040;
     private const uint WmSetCursor = 0x0020;
     private const nint OverlaySubclassId = 2;
-    private const nint WsExLayered = 0x00080000;
     private const nint WsExToolWindow = 0x00000080;
     private static readonly nint HwndTopmost = new(-1);
 
@@ -37,6 +39,7 @@ public sealed partial class CaptureOverlayWindow : Window
     private readonly SelectionSession _selectionSession = new();
     private readonly SubclassProc _subclassProc;
     private readonly nint _crossCursor;
+    private readonly byte[] _desktopSnapshotPng;
     private readonly nint _hwnd;
     private RectInt32 _overlayBounds;
     private ScreenRect? _selectedRect;
@@ -53,6 +56,7 @@ public sealed partial class CaptureOverlayWindow : Window
 
         _hwnd = WindowNative.GetWindowHandle(this);
         _crossCursor = LoadCursor(nint.Zero, (nint)IdcCross);
+        _desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureFullScreenPng();
         _subclassProc = CaptureOverlaySubclassProc;
         _overlayBounds = GetVirtualScreenBounds();
 
@@ -85,8 +89,7 @@ public sealed partial class CaptureOverlayWindow : Window
         AppWindow.IsShownInSwitchers = false;
         AppWindow.MoveAndResize(_overlayBounds);
 
-        var currentStyle = GetExtendedWindowStyle(_hwnd);
-        SetExtendedWindowStyle(_hwnd, currentStyle | WsExLayered | WsExToolWindow);
+        SetExtendedWindowStyle(_hwnd, GetExtendedWindowStyle(_hwnd) | WsExToolWindow);
         SetWindowPos(
             _hwnd,
             nint.Zero,
@@ -104,6 +107,7 @@ public sealed partial class CaptureOverlayWindow : Window
 
     private void OverlayPage_Loaded(object sender, RoutedEventArgs e)
     {
+        _ = LoadDesktopSnapshotAsync();
         UpdateOverlayMask(_selectedRect);
         ShowSelectedRect();
         _ = OverlayPage.Focus(FocusState.Programmatic);
@@ -262,6 +266,21 @@ public sealed partial class CaptureOverlayWindow : Window
         SelectionRectangle.Width = rect.Width / scale;
         SelectionRectangle.Height = rect.Height / scale;
         UpdateOverlayMask(rect);
+    }
+
+    private async Task LoadDesktopSnapshotAsync()
+    {
+        using var stream = new InMemoryRandomAccessStream();
+        using var writer = new DataWriter(stream);
+        writer.WriteBytes(_desktopSnapshotPng);
+        await writer.StoreAsync();
+        await writer.FlushAsync();
+        writer.DetachStream();
+        stream.Seek(0);
+
+        var bitmap = new BitmapImage();
+        await bitmap.SetSourceAsync(stream);
+        DesktopSnapshotImage.Source = bitmap;
     }
 
     private void UpdateOverlayMask(ScreenRect? rect)
