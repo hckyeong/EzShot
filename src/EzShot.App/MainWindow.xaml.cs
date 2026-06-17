@@ -14,6 +14,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AppServices.MainWindow = this;
         _trayService = new TrayService(this);
 
         ExtendsContentIntoTitleBar = true;
@@ -75,6 +76,8 @@ public sealed partial class MainWindow : Window
     {
         AppWindow.Closing -= MainWindow_Closing;
         Closed -= MainWindow_Closed;
+        AppServices.History.Clear();
+        AppServices.MainWindow = null;
         _trayService.Dispose();
     }
 }
