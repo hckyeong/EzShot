@@ -4,14 +4,54 @@ namespace EzShot.Core.Recording;
 
 public static class FfmpegCommandBuilder
 {
+    public static string BuildGdiGrabRawVideoArgs(
+        string outputPath,
+        ScreenRect sourceRect,
+        int frameRate,
+        bool drawMouse)
+    {
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateFrameRate(frameRate, nameof(frameRate));
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            "-f gdigrab",
+            $"-framerate {frameRate}",
+            $"-offset_x {sourceRect.X}",
+            $"-offset_y {sourceRect.Y}",
+            $"-video_size {sourceRect.Width}x{sourceRect.Height}",
+            $"-draw_mouse {(drawMouse ? 1 : 0)}",
+            "-i desktop",
+            "-pix_fmt bgra",
+            "-f rawvideo",
+            Quote(outputPath)
+        });
+    }
+
     public static string BuildMp4Args(
         string inputPath,
         string outputPath,
         ScreenRect sourceRect,
         Mp4Quality quality)
     {
+        return BuildMp4Args(inputPath, outputPath, sourceRect, quality, quality.Fps);
+    }
+
+    public static string BuildMp4Args(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        Mp4Quality quality,
+        int inputFrameRate)
+    {
         ValidatePath(inputPath, nameof(inputPath));
         ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateFrameRate(inputFrameRate, nameof(inputFrameRate));
+        ValidateMp4Quality(quality, nameof(quality));
+        var videoFilter = $"scale={quality.Width}:{quality.Height}:flags=lanczos,pad=ceil(iw/2)*2:ceil(ih/2)*2";
 
         return string.Join(' ', new[]
         {
@@ -19,11 +59,13 @@ public static class FfmpegCommandBuilder
             "-f rawvideo",
             "-pix_fmt bgra",
             $"-s {sourceRect.Width}x{sourceRect.Height}",
-            $"-r {quality.Fps}",
+            $"-r {inputFrameRate}",
             $"-i {Quote(inputPath)}",
             "-c:v libx264",
             "-preset veryfast",
             $"-b:v {quality.VideoBitrateBitsPerSecond}",
+            $"-r {quality.Fps}",
+            $"-vf {Quote(videoFilter)}",
             "-pix_fmt yuv420p",
             Quote(outputPath)
         });
@@ -35,8 +77,21 @@ public static class FfmpegCommandBuilder
         ScreenRect sourceRect,
         GifQuality quality)
     {
+        return BuildGifArgs(inputPath, outputPath, sourceRect, quality, quality.Fps);
+    }
+
+    public static string BuildGifArgs(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        GifQuality quality,
+        int inputFrameRate)
+    {
         ValidatePath(inputPath, nameof(inputPath));
         ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateFrameRate(inputFrameRate, nameof(inputFrameRate));
+        ValidateGifQuality(quality, nameof(quality));
 
         var scale = $"scale={quality.Width}:{quality.Height}:flags=lanczos";
         var filter = $"fps={quality.Fps},{scale},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse";
@@ -47,7 +102,7 @@ public static class FfmpegCommandBuilder
             "-f rawvideo",
             "-pix_fmt bgra",
             $"-s {sourceRect.Width}x{sourceRect.Height}",
-            $"-r {quality.Fps}",
+            $"-r {inputFrameRate}",
             $"-i {Quote(inputPath)}",
             $"-filter_complex {Quote(filter)}",
             Quote(outputPath)
@@ -60,6 +115,42 @@ public static class FfmpegCommandBuilder
         {
             throw new ArgumentException("파일 경로는 비어 있을 수 없습니다.", parameterName);
         }
+    }
+
+    private static void ValidateSourceRect(ScreenRect sourceRect, string parameterName)
+    {
+        if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "녹화 영역 크기는 0보다 커야 합니다.");
+        }
+    }
+
+    private static void ValidateFrameRate(int frameRate, string parameterName)
+    {
+        if (frameRate <= 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "FPS는 0보다 커야 합니다.");
+        }
+    }
+
+    private static void ValidateMp4Quality(Mp4Quality quality, string parameterName)
+    {
+        if (quality.Width <= 0 || quality.Height <= 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "MP4 해상도는 0보다 커야 합니다.");
+        }
+
+        ValidateFrameRate(quality.Fps, parameterName);
+    }
+
+    private static void ValidateGifQuality(GifQuality quality, string parameterName)
+    {
+        if (quality.Width <= 0 || quality.Height <= 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "GIF 해상도는 0보다 커야 합니다.");
+        }
+
+        ValidateFrameRate(quality.Fps, parameterName);
     }
 
     private static string Quote(string value)

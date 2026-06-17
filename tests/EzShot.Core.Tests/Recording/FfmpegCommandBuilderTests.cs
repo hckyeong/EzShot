@@ -6,6 +6,25 @@ namespace EzShot.Core.Tests.Recording;
 public sealed class FfmpegCommandBuilderTests
 {
     [Fact]
+    public void BuildGdiGrabRawVideoArgs_Includes_Region_FrameRate_And_Raw_Output()
+    {
+        var rect = new ScreenRect(-100, 20, 1280, 720);
+
+        var args = FfmpegCommandBuilder.BuildGdiGrabRawVideoArgs("temp.raw", rect, 30, drawMouse: true);
+
+        Assert.Contains("-f gdigrab", args);
+        Assert.Contains("-framerate 30", args);
+        Assert.Contains("-offset_x -100", args);
+        Assert.Contains("-offset_y 20", args);
+        Assert.Contains("-video_size 1280x720", args);
+        Assert.Contains("-draw_mouse 1", args);
+        Assert.Contains("-i desktop", args);
+        Assert.Contains("-pix_fmt bgra", args);
+        Assert.Contains("-f rawvideo", args);
+        Assert.Contains("\"temp.raw\"", args);
+    }
+
+    [Fact]
     public void BuildMp4Args_Includes_Region_Size_Fps_And_Bitrate()
     {
         var rect = new ScreenRect(10, 20, 1280, 720);
@@ -21,8 +40,22 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("-c:v libx264", args);
         Assert.Contains("-preset veryfast", args);
         Assert.Contains("-b:v 4000000", args);
+        Assert.Contains("scale=1280:720", args);
+        Assert.Contains("pad=ceil(iw/2)*2:ceil(ih/2)*2", args);
         Assert.Contains("-pix_fmt yuv420p", args);
         Assert.Contains("\"out.mp4\"", args);
+    }
+
+    [Fact]
+    public void BuildMp4Args_Uses_Source_Size_For_Input_And_Quality_Size_For_Output()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 160_000, false);
+
+        var args = FfmpegCommandBuilder.BuildMp4Args("temp.raw", "out.mp4", rect, quality);
+
+        Assert.Contains("-s 1920x1080", args);
+        Assert.Contains("scale=1280:720", args);
     }
 
     [Fact]
@@ -37,6 +70,18 @@ public sealed class FfmpegCommandBuilderTests
         AssertAppearsBefore(args, "-pix_fmt bgra", "-i \"temp.raw\"");
         AssertAppearsBefore(args, "-s 1280x720", "-i \"temp.raw\"");
         AssertAppearsBefore(args, "-r 30", "-i \"temp.raw\"");
+    }
+
+    [Fact]
+    public void BuildMp4Args_With_Input_FrameRate_Keeps_Input_And_Output_Rates_Separate()
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 24, 2_500_000, 128_000, false);
+
+        var args = FfmpegCommandBuilder.BuildMp4Args("temp.raw", "out.mp4", rect, quality, inputFrameRate: 60);
+
+        AssertAppearsBefore(args, "-r 60", "-i \"temp.raw\"");
+        AssertAppearsBefore(args, "-i \"temp.raw\"", "-r 24");
     }
 
     [Fact]
@@ -70,6 +115,19 @@ public sealed class FfmpegCommandBuilderTests
         AssertAppearsBefore(args, "-pix_fmt bgra", "-i \"temp.raw\"");
         AssertAppearsBefore(args, "-s 640x360", "-i \"temp.raw\"");
         AssertAppearsBefore(args, "-r 12", "-i \"temp.raw\"");
+    }
+
+    [Fact]
+    public void BuildGifArgs_With_Input_FrameRate_Uses_Filter_FrameRate_For_Output()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+        var quality = new GifQuality(960, 540, 12, GifPaletteQuality.SmallSize);
+
+        var args = FfmpegCommandBuilder.BuildGifArgs("temp.raw", "out.gif", rect, quality, inputFrameRate: 30);
+
+        AssertAppearsBefore(args, "-r 30", "-i \"temp.raw\"");
+        Assert.Contains("fps=12", args);
+        Assert.Contains("scale=960:540", args);
     }
 
     [Fact]
