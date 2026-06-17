@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentDialog
+    x:Class="EzShot.App.Views.RecordingSaveDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="녹화 저장"
+    CloseButtonText="취소"
+    DefaultButton="Primary"
+    FontFamily="{StaticResource AppFontFamily}"
+    PrimaryButtonText="저장 위치 선택">
+    <StackPanel Spacing="16">
+        <TextBlock
+            x:Name="DurationText"
+            FontWeight="SemiBold"
+            TextWrapping="Wrap" />
+
+        <ComboBox
+            x:Name="FormatComboBox"
+            MinWidth="280"
+            Header="파일 형식"
+            SelectedIndex="0">
+            <ComboBoxItem Content="MP4 동영상 (*.mp4)" />
+            <ComboBoxItem Content="GIF 이미지 (*.gif)" />
+        </ComboBox>
+
+        <ComboBox
+            x:Name="PresetComboBox"
+            MinWidth="280"
+            Header="품질 프리셋"
+            SelectedIndex="1">
+            <ComboBoxItem Content="작은 용량" />
+            <ComboBoxItem Content="균형" />
+            <ComboBoxItem Content="고화질" />
+        </ComboBox>
+
+        <StackPanel Spacing="6">
+            <TextBlock
+                x:Name="QualitySummaryText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextWrapping="Wrap" />
+            <TextBlock
+                x:Name="EstimatedSizeText"
+                FontSize="18"
+                FontWeight="SemiBold"
+                TextWrapping="Wrap" />
+            <TextBlock
+                x:Name="AudioPolicyText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </StackPanel>
+</ContentDialog>
