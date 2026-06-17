@@ -47,10 +47,6 @@
                     Icon="Video"
                     Tag="recording" />
                 <NavigationViewItem
-                    Content="기록"
-                    Icon="Pictures"
-                    Tag="history" />
-                <NavigationViewItem
                     Content="설정"
                     Icon="Setting"
                     Tag="settings" />

@@ -24,11 +24,17 @@ public sealed partial class CaptureOverlayWindow : Window
     private readonly SelectionSession _selectionSession = new();
     private readonly nint _hwnd;
     private RectInt32 _overlayBounds;
+    private ScreenRect? _selectedRect;
     private bool _isSelecting;
 
-    public CaptureOverlayWindow()
+    public CaptureOverlayWindow(ScreenRect? initialRect = null)
     {
         InitializeComponent();
+
+        if (initialRect is { } rect && !rect.IsTooSmall(MinimumSelectionPixels))
+        {
+            _selectedRect = rect;
+        }
 
         _hwnd = WindowNative.GetWindowHandle(this);
         _overlayBounds = GetVirtualScreenBounds();
@@ -65,6 +71,7 @@ public sealed partial class CaptureOverlayWindow : Window
 
     private void OverlayPage_Loaded(object sender, RoutedEventArgs e)
     {
+        ShowSelectedRect();
         _ = OverlayPage.Focus(FocusState.Programmatic);
     }
 
@@ -104,18 +111,29 @@ public sealed partial class CaptureOverlayWindow : Window
         _isSelecting = false;
 
         OverlayPage.ReleasePointerCapture(e.Pointer);
-        CompleteSelection(rect);
+
+        if (rect is not null)
+        {
+            _selectedRect = rect;
+        }
+
+        CompleteSelection(rect ?? _selectedRect);
     }
 
     private void OverlayPage_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Escape)
+        if (e.Key == VirtualKey.Escape)
         {
+            e.Handled = true;
+            CancelSelection();
             return;
         }
 
-        e.Handled = true;
-        CancelSelection();
+        if (e.Key == VirtualKey.Enter && _selectedRect is { } rect)
+        {
+            e.Handled = true;
+            CompleteSelection(rect);
+        }
     }
 
     private void OverlayPage_PointerCanceled(object sender, PointerRoutedEventArgs e)
@@ -159,6 +177,17 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         _completion.TrySetResult(rect);
         Close();
+    }
+
+    private void ShowSelectedRect()
+    {
+        if (_selectedRect is not { } rect)
+        {
+            return;
+        }
+
+        SelectionRectangle.Visibility = Visibility.Visible;
+        UpdateSelectionRectangle(rect);
     }
 
     private void UpdateSelectionRectangle(ScreenRect rect)

@@ -44,7 +44,6 @@ public sealed partial class MainWindow : Window
         {
             "capture" => typeof(CapturePage),
             "recording" => typeof(RecordingPage),
-            "history" => typeof(HistoryPage),
             "settings" => typeof(SettingsPage),
             _ => typeof(CapturePage)
         };
