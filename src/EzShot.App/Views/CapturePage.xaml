@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="EzShot.App.Views.CapturePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    FontFamily="{StaticResource AppFontFamily}">
+    <ScrollViewer>
+        <StackPanel
+            MaxWidth="720"
+            Padding="32"
+            HorizontalAlignment="Left"
+            Spacing="20">
+            <StackPanel Spacing="6">
+                <TextBlock
+                    FontSize="28"
+                    FontWeight="SemiBold"
+                    Text="캡처" />
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+                <Button
+                    MinWidth="180"
+                    Content="영역 캡처" />
+                <Button
+                    MinWidth="180"
+                    Content="사각형 캡처" />
+                <Button
+                    MinWidth="180"
+                    Content="전체 화면 캡처" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

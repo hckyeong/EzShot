@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="EzShot.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    FontFamily="{StaticResource AppFontFamily}">
+    <ScrollViewer>
+        <StackPanel
+            MaxWidth="720"
+            Padding="32"
+            HorizontalAlignment="Left"
+            Spacing="24">
+            <StackPanel Spacing="6">
+                <TextBlock
+                    FontSize="28"
+                    FontWeight="SemiBold"
+                    Text="설정" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    FontSize="16"
+                    FontWeight="SemiBold"
+                    Text="단축키" />
+                <Grid ColumnSpacing="24" RowSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="160" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="영역 캡처" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="없음" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="전체 화면 캡처" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="없음" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="영역 녹화" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="없음" />
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="전체 화면 녹화" />
+                    <TextBlock Grid.Row="3" Grid.Column="1" Text="없음" />
+                </Grid>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    FontSize="16"
+                    FontWeight="SemiBold"
+                    Text="품질 프리셋" />
+                <ComboBox
+                    MinWidth="220"
+                    Header="녹화 품질"
+                    SelectedIndex="1">
+                    <ComboBoxItem Content="작은 용량" />
+                    <ComboBoxItem Content="균형" />
+                    <ComboBoxItem Content="고화질" />
+                </ComboBox>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="EzShot.App.Views.HistoryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    FontFamily="{StaticResource AppFontFamily}">
+    <Grid Padding="32">
+        <StackPanel
+            MaxWidth="720"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Spacing="12">
+            <TextBlock
+                FontSize="28"
+                FontWeight="SemiBold"
+                Text="기록" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="현재 임시 저장된 스크린샷이 없습니다." />
+        </StackPanel>
+    </Grid>
+</Page>

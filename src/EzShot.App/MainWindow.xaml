@@ -6,7 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:EzShot.App"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    Title="EzShot.App"
+    Title="EzShot"
     mc:Ignorable="d">
     <Window.SystemBackdrop>
         <MicaBackdrop />
@@ -18,12 +18,45 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TitleBar x:Name="AppTitleBar" Title="EzShot.App">
+        <TitleBar
+            x:Name="AppTitleBar"
+            FontFamily="{StaticResource AppFontFamily}"
+            Title="EzShot">
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="Assets/AppIcon.ico" />
             </TitleBar.IconSource>
         </TitleBar>
 
-        <Frame x:Name="RootFrame" Grid.Row="1" />
+        <NavigationView
+            x:Name="RootNavigation"
+            Grid.Row="1"
+            FontFamily="{StaticResource AppFontFamily}"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            PaneDisplayMode="Left"
+            PaneTitle="EzShot"
+            SelectionChanged="RootNavigation_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem
+                    x:Name="CaptureNavigationItem"
+                    Content="캡처"
+                    Icon="Camera"
+                    Tag="capture" />
+                <NavigationViewItem
+                    Content="녹화"
+                    Icon="Video"
+                    Tag="recording" />
+                <NavigationViewItem
+                    Content="기록"
+                    Icon="Pictures"
+                    Tag="history" />
+                <NavigationViewItem
+                    Content="설정"
+                    Icon="Setting"
+                    Tag="settings" />
+            </NavigationView.MenuItems>
+
+            <Frame x:Name="ContentFrame" />
+        </NavigationView>
     </Grid>
 </Window>
