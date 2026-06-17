@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace EzShot.Core.Settings;
 
 public sealed record HotkeyGesture
@@ -29,8 +31,10 @@ public sealed record HotkeyGesture
         init => _key = NormalizeKey(value);
     }
 
+    [JsonIgnore]
     public bool IsAssigned => Key.Length > 0;
 
+    [JsonIgnore]
     public string DisplayText
     {
         get
