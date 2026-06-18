@@ -7,8 +7,14 @@
     CloseButtonText="취소"
     DefaultButton="Primary"
     FontFamily="{StaticResource AppFontFamily}"
-    MinWidth="900"
-    PrimaryButtonText="저장 위치 선택">
+    MinHeight="620"
+    MinWidth="1120"
+    PrimaryButtonText="저장 위치 선택"
+    Width="1120">
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">1120</x:Double>
+    </ContentDialog.Resources>
+
     <Grid RowSpacing="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -25,8 +31,10 @@
                     FontWeight="SemiBold"
                     Text="미리보기" />
                 <Grid
-                    MinHeight="260"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    x:Name="PreviewViewport"
+                    Width="640"
+                    Height="360"
+                    Background="Black"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
                     CornerRadius="8">
@@ -34,6 +42,9 @@
                         x:Name="PreviewPlayer"
                         AreTransportControlsEnabled="True"
                         AutoPlay="False"
+                        Width="640"
+                        Height="360"
+                        Stretch="Uniform"
                         Visibility="Collapsed" />
                     <TextBlock
                         x:Name="PreviewStatusText"
@@ -63,14 +74,40 @@
                 </ComboBox>
 
                 <ComboBox
-                    x:Name="PresetComboBox"
+                    x:Name="ResolutionScaleComboBox"
                     MinWidth="280"
-                    Header="용량 프리셋"
-                    SelectedIndex="1">
-                    <ComboBoxItem Content="작은 용량" />
-                    <ComboBoxItem Content="균형" />
-                    <ComboBoxItem Content="고화질" />
+                    Header="해상도 배율"
+                    SelectedIndex="0">
+                    <ComboBoxItem Content="x1.0" />
+                    <ComboBoxItem Content="x0.75" />
+                    <ComboBoxItem Content="x0.5" />
                 </ComboBox>
+
+                <ComboBox
+                    x:Name="OutputFrameRateComboBox"
+                    MinWidth="280"
+                    Header="저장 FPS" />
+
+                <StackPanel x:Name="BitratePanel" Spacing="6">
+                    <TextBlock
+                        FontWeight="SemiBold"
+                        Text="비트레이트" />
+                    <Slider
+                        x:Name="BitrateSlider"
+                        Maximum="50"
+                        Minimum="1"
+                        StepFrequency="0.1"
+                        ValueChanged="BitrateSlider_ValueChanged" />
+                    <TextBlock
+                        x:Name="BitrateValueText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="RecommendedBitrateText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="추천 비트레이트: 계산 중"
+                        TextWrapping="Wrap" />
+                </StackPanel>
 
                 <StackPanel Spacing="6">
                     <TextBlock
@@ -79,8 +116,8 @@
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="EstimatedSizeText"
-                        FontSize="18"
-                        FontWeight="SemiBold"
+                        FontSize="13"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="AudioPolicyText"
@@ -88,16 +125,6 @@
                         TextWrapping="Wrap" />
                 </StackPanel>
 
-                <Button
-                    x:Name="OpenLastFolderButton"
-                    Click="OpenLastFolderButton_Click"
-                    Content="최근 저장 폴더 열기"
-                    HorizontalAlignment="Left" />
-
-                <TextBlock
-                    x:Name="FolderStatusText"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
     </Grid>

@@ -68,7 +68,7 @@
                     Text="저장 흐름" />
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="녹화를 중지하면 실제 녹화 시간 기준으로 저장 대화상자를 열고, MP4 또는 GIF 형식과 품질 프리셋을 선택한 뒤 Windows 저장 대화상자로 파일 위치를 선택합니다."
+                    Text="녹화를 중지하면 실제 녹화 시간 기준으로 저장 대화상자를 열고, MP4 또는 GIF 형식과 해상도, FPS, 비트레이트를 선택한 뒤 Windows 저장 대화상자로 파일 위치를 선택합니다."
                     TextWrapping="Wrap" />
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
