@@ -74,6 +74,39 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.True(restoreIndex < openHistoryIndex);
     }
 
+    [Fact]
+    public void HistoryPage_Hides_Save_Accelerator_Hint_And_Selects_Latest_Item()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "HistoryPage.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "HistoryPage.xaml.cs"));
+
+        Assert.Contains("KeyDown=\"HistoryPage_KeyDown\"", xaml);
+        Assert.DoesNotContain("KeyboardAccelerator", code);
+        Assert.DoesNotContain("KeyboardAccelerators.Add", code);
+        Assert.Contains("GetAsyncKeyState", code);
+        Assert.Contains("VirtualKey.S", code);
+        Assert.Contains("HistoryListView.SelectedIndex = 0;", code);
+    }
+
+    [Fact]
+    public void HistoryPage_Preview_Supports_Mouse_Wheel_Zoom_And_Drag_Pan()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "HistoryPage.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "HistoryPage.xaml.cs"));
+
+        Assert.Contains("x:Name=\"PreviewSurface\"", xaml);
+        Assert.Contains("PointerWheelChanged=\"PreviewSurface_PointerWheelChanged\"", xaml);
+        Assert.Contains("PointerPressed=\"PreviewSurface_PointerPressed\"", xaml);
+        Assert.Contains("PointerMoved=\"PreviewSurface_PointerMoved\"", xaml);
+        Assert.Contains("PointerReleased=\"PreviewSurface_PointerReleased\"", xaml);
+        Assert.Contains("PointerCaptureLost=\"PreviewSurface_PointerCaptureLost\"", xaml);
+        Assert.Contains("x:Name=\"PreviewTransform\"", xaml);
+        Assert.Contains("CompositeTransform", xaml);
+        Assert.Contains("PreviewTransform.ScaleX", code);
+        Assert.Contains("PreviewTransform.TranslateX", code);
+        Assert.Contains("PreviewSurface.CapturePointer", code);
+    }
+
     private static XElement FindElementByName(XElement root, string name)
     {
         return root
