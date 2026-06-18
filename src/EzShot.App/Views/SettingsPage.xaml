@@ -21,6 +21,23 @@
                 <TextBlock
                     FontSize="16"
                     FontWeight="SemiBold"
+                    Text="녹화" />
+                <ComboBox
+                    x:Name="RecordingFrameRateComboBox"
+                    MinWidth="220"
+                    Header="원본 녹화 FPS"
+                    SelectionChanged="RecordingFrameRateComboBox_SelectionChanged">
+                    <ComboBoxItem Content="15" />
+                    <ComboBoxItem Content="24" />
+                    <ComboBoxItem Content="30" />
+                    <ComboBoxItem Content="60" />
+                </ComboBox>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    FontSize="16"
+                    FontWeight="SemiBold"
                     Text="단축키" />
                 <Grid ColumnSpacing="24" RowSpacing="8">
                     <Grid.ColumnDefinitions>
@@ -32,33 +49,60 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="직접 지정" />
-                    <TextBlock Grid.Row="0" Grid.Column="1" Text="없음" />
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="전체 화면 캡처" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="없음" />
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="영역 녹화" />
-                    <TextBlock Grid.Row="2" Grid.Column="1" Text="없음" />
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="전체 화면 녹화" />
-                    <TextBlock Grid.Row="3" Grid.Column="1" Text="없음" />
+                    <Button
+                        x:Name="DirectCaptureHotkeyButton"
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        Click="DirectCaptureHotkeyButton_Click" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="영역 캡처" />
+                    <Button
+                        x:Name="RegionCaptureHotkeyButton"
+                        Grid.Row="1"
+                        Grid.Column="1"
+                        Click="RegionCaptureHotkeyButton_Click" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="전체 화면 캡처" />
+                    <Button
+                        x:Name="FullscreenCaptureHotkeyButton"
+                        Grid.Row="2"
+                        Grid.Column="1"
+                        Click="FullscreenCaptureHotkeyButton_Click" />
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="선택 모니터 캡처" />
+                    <Button
+                        x:Name="MonitorCaptureHotkeyButton"
+                        Grid.Row="3"
+                        Grid.Column="1"
+                        Click="MonitorCaptureHotkeyButton_Click" />
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="영역 녹화" />
+                    <Button
+                        x:Name="AreaRecordingHotkeyButton"
+                        Grid.Row="4"
+                        Grid.Column="1"
+                        Click="AreaRecordingHotkeyButton_Click" />
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="선택 모니터 녹화" />
+                    <Button
+                        x:Name="MonitorRecordingHotkeyButton"
+                        Grid.Row="5"
+                        Grid.Column="1"
+                        Click="MonitorRecordingHotkeyButton_Click" />
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="캡처 기록" />
+                    <Button
+                        x:Name="CaptureHistoryHotkeyButton"
+                        Grid.Row="6"
+                        Grid.Column="1"
+                        Click="CaptureHistoryHotkeyButton_Click" />
                 </Grid>
             </StackPanel>
 
-            <StackPanel Spacing="8">
-                <TextBlock
-                    FontSize="16"
-                    FontWeight="SemiBold"
-                    Text="품질 프리셋" />
-                <ComboBox
-                    MinWidth="220"
-                    Header="녹화 품질"
-                    SelectedIndex="1">
-                    <ComboBoxItem Content="작은 용량" />
-                    <ComboBoxItem Content="균형" />
-                    <ComboBoxItem Content="고화질" />
-                </ComboBox>
-            </StackPanel>
+            <TextBlock
+                x:Name="SettingsStatusText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextWrapping="Wrap" />
         </StackPanel>
     </ScrollViewer>
 </Page>

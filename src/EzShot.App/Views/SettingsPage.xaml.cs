@@ -1,11 +1,191 @@
+using EzShot.App.Services;
+using EzShot.Core.Settings;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace EzShot.App.Views;
 
 public sealed partial class SettingsPage : Page
 {
+    private AppSettings _settings;
+    private bool _isLoading;
+
     public SettingsPage()
     {
         InitializeComponent();
+        _settings = AppServices.CurrentSettings;
+        LoadSettingsToControls();
+    }
+
+    private void LoadSettingsToControls()
+    {
+        _isLoading = true;
+        SelectFrameRate(_settings.RecordingFrameRate);
+        RefreshHotkeyButtons();
+        _isLoading = false;
+    }
+
+    private async void RecordingFrameRateComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading)
+        {
+            return;
+        }
+
+        if (RecordingFrameRateComboBox.SelectedItem is ComboBoxItem item
+            && int.TryParse(item.Content?.ToString(), out var frameRate)
+            && frameRate > 0)
+        {
+            await SaveSettingsAsync(_settings with { RecordingFrameRate = frameRate });
+        }
+    }
+
+    private async void DirectCaptureHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.DirectCapture);
+    }
+
+    private async void RegionCaptureHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.RegionCapture);
+    }
+
+    private async void FullscreenCaptureHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.FullscreenCapture);
+    }
+
+    private async void MonitorCaptureHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.MonitorCapture);
+    }
+
+    private async void AreaRecordingHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.AreaRecording);
+    }
+
+    private async void MonitorRecordingHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.MonitorRecording);
+    }
+
+    private async void CaptureHistoryHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.CaptureHistory);
+    }
+
+    private async Task EditHotkeyAsync(AppCommandKind commandKind)
+    {
+        var dialog = new HotkeyEditorDialog(GetHotkey(commandKind))
+        {
+            XamlRoot = XamlRoot
+        };
+
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary && !dialog.WasCleared)
+        {
+            return;
+        }
+
+        var updatedSettings = SetHotkey(_settings, commandKind, dialog.SelectedGesture);
+        if (HasDuplicateHotkeys(updatedSettings))
+        {
+            SettingsStatusText.Text = "같은 단축키가 이미 설정되어 있습니다.";
+            return;
+        }
+
+        await SaveSettingsAsync(updatedSettings);
+    }
+
+    private async Task SaveSettingsAsync(AppSettings settings)
+    {
+        _settings = settings;
+        await AppServices.SaveSettingsAsync(settings);
+        RefreshHotkeyButtons();
+        SelectFrameRate(_settings.RecordingFrameRate);
+        SettingsStatusText.Text = "설정이 저장되었습니다.";
+    }
+
+    private void RefreshHotkeyButtons()
+    {
+        DirectCaptureHotkeyButton.Content = _settings.DirectCaptureHotkey.DisplayText;
+        RegionCaptureHotkeyButton.Content = _settings.RegionCaptureHotkey.DisplayText;
+        FullscreenCaptureHotkeyButton.Content = _settings.FullscreenCaptureHotkey.DisplayText;
+        MonitorCaptureHotkeyButton.Content = _settings.MonitorCaptureHotkey.DisplayText;
+        AreaRecordingHotkeyButton.Content = _settings.AreaRecordingHotkey.DisplayText;
+        MonitorRecordingHotkeyButton.Content = _settings.MonitorRecordingHotkey.DisplayText;
+        CaptureHistoryHotkeyButton.Content = _settings.CaptureHistoryHotkey.DisplayText;
+    }
+
+    private void SelectFrameRate(int frameRate)
+    {
+        _isLoading = true;
+        for (var index = 0; index < RecordingFrameRateComboBox.Items.Count; index++)
+        {
+            if (RecordingFrameRateComboBox.Items[index] is ComboBoxItem item
+                && int.TryParse(item.Content?.ToString(), out var itemFrameRate)
+                && itemFrameRate == frameRate)
+            {
+                RecordingFrameRateComboBox.SelectedIndex = index;
+                _isLoading = false;
+                return;
+            }
+        }
+
+        RecordingFrameRateComboBox.SelectedIndex = 2;
+        _isLoading = false;
+    }
+
+    private HotkeyGesture GetHotkey(AppCommandKind commandKind)
+    {
+        return commandKind switch
+        {
+            AppCommandKind.DirectCapture => _settings.DirectCaptureHotkey,
+            AppCommandKind.RegionCapture => _settings.RegionCaptureHotkey,
+            AppCommandKind.FullscreenCapture => _settings.FullscreenCaptureHotkey,
+            AppCommandKind.MonitorCapture => _settings.MonitorCaptureHotkey,
+            AppCommandKind.AreaRecording => _settings.AreaRecordingHotkey,
+            AppCommandKind.MonitorRecording => _settings.MonitorRecordingHotkey,
+            AppCommandKind.CaptureHistory => _settings.CaptureHistoryHotkey,
+            _ => HotkeyGesture.None
+        };
+    }
+
+    private static AppSettings SetHotkey(
+        AppSettings settings,
+        AppCommandKind commandKind,
+        HotkeyGesture gesture)
+    {
+        return commandKind switch
+        {
+            AppCommandKind.DirectCapture => settings with { DirectCaptureHotkey = gesture },
+            AppCommandKind.RegionCapture => settings with { RegionCaptureHotkey = gesture },
+            AppCommandKind.FullscreenCapture => settings with { FullscreenCaptureHotkey = gesture },
+            AppCommandKind.MonitorCapture => settings with { MonitorCaptureHotkey = gesture },
+            AppCommandKind.AreaRecording => settings with { AreaRecordingHotkey = gesture },
+            AppCommandKind.MonitorRecording => settings with { MonitorRecordingHotkey = gesture },
+            AppCommandKind.CaptureHistory => settings with { CaptureHistoryHotkey = gesture },
+            _ => settings
+        };
+    }
+
+    private static bool HasDuplicateHotkeys(AppSettings settings)
+    {
+        var assignedHotkeys = new[]
+            {
+                settings.DirectCaptureHotkey,
+                settings.RegionCaptureHotkey,
+                settings.FullscreenCaptureHotkey,
+                settings.MonitorCaptureHotkey,
+                settings.AreaRecordingHotkey,
+                settings.MonitorRecordingHotkey,
+                settings.CaptureHistoryHotkey
+            }
+            .Where(gesture => gesture.IsAssigned)
+            .Select(gesture => gesture.DisplayText)
+            .ToArray();
+
+        return assignedHotkeys.Length != assignedHotkeys.Distinct(StringComparer.Ordinal).Count();
     }
 }

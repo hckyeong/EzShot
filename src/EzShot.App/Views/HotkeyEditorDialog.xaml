@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentDialog
+    x:Class="EzShot.App.Views.HotkeyEditorDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="단축키 설정"
+    CloseButtonText="취소"
+    DefaultButton="Primary"
+    FontFamily="{StaticResource AppFontFamily}"
+    PrimaryButtonText="저장">
+    <StackPanel Spacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+            <CheckBox x:Name="CtrlCheckBox" Content="Ctrl" />
+            <CheckBox x:Name="ShiftCheckBox" Content="Shift" />
+            <CheckBox x:Name="AltCheckBox" Content="Alt" />
+            <CheckBox x:Name="WinCheckBox" Content="Win" />
+        </StackPanel>
+
+        <ComboBox
+            x:Name="KeyComboBox"
+            MinWidth="180"
+            Header="키" />
+
+        <Button
+            x:Name="ClearHotkeyButton"
+            HorizontalAlignment="Left"
+            Click="ClearHotkeyButton_Click"
+            Content="없음으로 설정" />
+    </StackPanel>
+</ContentDialog>
