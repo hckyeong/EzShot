@@ -1,18 +1,22 @@
-using EzShot.Core.Recording;
-
 namespace EzShot.Core.Settings;
 
 public sealed record AppSettings
 {
-    public HotkeyGesture AreaCaptureHotkey { get; init; } = HotkeyGesture.None;
+    public HotkeyGesture DirectCaptureHotkey { get; init; } = HotkeyGesture.None;
+
+    public HotkeyGesture RegionCaptureHotkey { get; init; } = HotkeyGesture.None;
 
     public HotkeyGesture FullscreenCaptureHotkey { get; init; } = HotkeyGesture.None;
 
+    public HotkeyGesture MonitorCaptureHotkey { get; init; } = HotkeyGesture.None;
+
     public HotkeyGesture AreaRecordingHotkey { get; init; } = HotkeyGesture.None;
 
-    public HotkeyGesture FullscreenRecordingHotkey { get; init; } = HotkeyGesture.None;
+    public HotkeyGesture MonitorRecordingHotkey { get; init; } = HotkeyGesture.None;
 
-    public RecordingPreset RecordingPreset { get; init; } = RecordingPreset.Balanced;
+    public HotkeyGesture CaptureHistoryHotkey { get; init; } = HotkeyGesture.None;
+
+    public int RecordingFrameRate { get; init; } = 30;
 
     public bool CopyScreenshotToClipboard { get; init; } = true;
 
