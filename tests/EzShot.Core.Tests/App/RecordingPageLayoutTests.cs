@@ -11,12 +11,15 @@ public sealed class RecordingPageLayoutTests
     public void RecordingPage_Removes_Source_Fps_And_Aligns_Monitor_Recording_Controls()
     {
         var xaml = XDocument.Load(FindRecordingPageXamlPath());
+        var xamlText = File.ReadAllText(FindRecordingPageXamlPath());
 
         Assert.Null(FindOptionalElementByName(xaml.Root!, "RecordingFrameRateComboBox"));
         Assert.NotNull(FindElementByName(xaml.Root!, "RecordingMonitorComboBox"));
         Assert.NotNull(FindElementByName(xaml.Root!, "MonitorRecordingButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "AreaRecordingButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "OpenSaveFolderButton"));
+        Assert.DoesNotContain("저장 흐름", xamlText);
+        Assert.DoesNotContain("녹화를 중지하면", xamlText);
 
         var monitorRecordingRow = FindElementByName(xaml.Root!, "MonitorRecordingRow");
         var columnWidths = monitorRecordingRow
@@ -25,23 +28,23 @@ public sealed class RecordingPageLayoutTests
             .Select(element => (string?)element.Attribute("Width"))
             .ToArray();
 
-        Assert.Equal(new[] { "*", "*" }, columnWidths);
-
-        var monitorComboBox = FindElementByName(xaml.Root!, "RecordingMonitorComboBox");
-        Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));
-        Assert.Equal("0", (string?)monitorComboBox.Attribute("Grid.Column"));
-        Assert.Equal("1", (string?)monitorComboBox.Attribute("Grid.Row"));
-        Assert.Equal("0", (string?)monitorComboBox.Attribute("MinWidth"));
-        Assert.Equal("36", (string?)monitorComboBox.Attribute("Height"));
-        Assert.Equal("Stretch", (string?)monitorComboBox.Attribute("HorizontalAlignment"));
+        Assert.Equal(new[] { "Auto", "Auto" }, columnWidths);
 
         var monitorRecordingButton = FindElementByName(xaml.Root!, "MonitorRecordingButton");
         Assert.Equal("선택 모니터 녹화", (string?)monitorRecordingButton.Attribute("Content"));
-        Assert.Equal("1", (string?)monitorRecordingButton.Attribute("Grid.Column"));
-        Assert.Equal("1", (string?)monitorRecordingButton.Attribute("Grid.Row"));
-        Assert.Equal("0", (string?)monitorRecordingButton.Attribute("MinWidth"));
-        Assert.Equal("36", (string?)monitorRecordingButton.Attribute("Height"));
-        Assert.Equal("Stretch", (string?)monitorRecordingButton.Attribute("HorizontalAlignment"));
+        Assert.Equal("0", (string?)monitorRecordingButton.Attribute("Grid.Column"));
+        Assert.Equal("180", (string?)monitorRecordingButton.Attribute("Width"));
+        Assert.Equal("32", (string?)monitorRecordingButton.Attribute("Height"));
+
+        var monitorComboBox = FindElementByName(xaml.Root!, "RecordingMonitorComboBox");
+        Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));
+        Assert.Equal("1", (string?)monitorComboBox.Attribute("Grid.Column"));
+        Assert.Equal("180", (string?)monitorComboBox.Attribute("Width"));
+        Assert.Equal("32", (string?)monitorComboBox.Attribute("Height"));
+        Assert.Null(monitorComboBox.Attribute("Header"));
+        Assert.Empty(monitorRecordingRow
+            .Elements(Presentation + "TextBlock")
+            .Where(element => (string?)element.Attribute("Text") == "모니터 선택"));
 
         var code = File.ReadAllText(FindRecordingPageCodePath());
         Assert.DoesNotContain("RecordingFrameRateComboBox", code);

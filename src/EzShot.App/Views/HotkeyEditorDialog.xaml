@@ -9,17 +9,12 @@
     FontFamily="{StaticResource AppFontFamily}"
     PrimaryButtonText="저장">
     <StackPanel Spacing="12">
-        <StackPanel Orientation="Horizontal" Spacing="12">
-            <CheckBox x:Name="CtrlCheckBox" Content="Ctrl" />
-            <CheckBox x:Name="ShiftCheckBox" Content="Shift" />
-            <CheckBox x:Name="AltCheckBox" Content="Alt" />
-            <CheckBox x:Name="WinCheckBox" Content="Win" />
-        </StackPanel>
-
-        <ComboBox
-            x:Name="KeyComboBox"
-            MinWidth="180"
-            Header="키" />
+        <TextBox
+            x:Name="HotkeyInputBox"
+            MinWidth="260"
+            Header="단축키"
+            IsReadOnly="True"
+            KeyDown="HotkeyInputBox_KeyDown" />
 
         <Button
             x:Name="ClearHotkeyButton"

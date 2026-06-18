@@ -1,16 +1,26 @@
 using EzShot.Core.Settings;
+using Microsoft.UI.Xaml.Input;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.System;
 
 namespace EzShot.App.Views;
 
 public sealed partial class HotkeyEditorDialog : ContentDialog
 {
+    private const int KeyStatePressed = 0x8000;
+    private const int VirtualKeyControl = 0x11;
+    private const int VirtualKeyShift = 0x10;
+    private const int VirtualKeyAlt = 0x12;
+    private const int VirtualKeyLeftWin = 0x5B;
+    private const int VirtualKeyRightWin = 0x5C;
+
     public HotkeyEditorDialog(HotkeyGesture currentGesture)
     {
         InitializeComponent();
-        PopulateKeys();
         ApplyGesture(currentGesture ?? HotkeyGesture.None);
+        Loaded += HotkeyEditorDialog_Loaded;
     }
 
     public HotkeyGesture SelectedGesture { get; private set; } = HotkeyGesture.None;
@@ -19,18 +29,36 @@ public sealed partial class HotkeyEditorDialog : ContentDialog
 
     private void HotkeyEditorDialog_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
-        if (KeyComboBox.SelectedItem is not string key)
+        SelectedGesture = SelectedGesture.IsAssigned ? SelectedGesture : HotkeyGesture.None;
+    }
+
+    private void HotkeyEditorDialog_Loaded(object sender, RoutedEventArgs e)
+    {
+        HotkeyInputBox.Focus(FocusState.Programmatic);
+    }
+
+    private void HotkeyInputBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        e.Handled = true;
+
+        if (e.Key is VirtualKey.Back or VirtualKey.Delete)
         {
-            SelectedGesture = HotkeyGesture.None;
+            ApplyGesture(HotkeyGesture.None);
             return;
         }
 
-        SelectedGesture = new HotkeyGesture(
-            CtrlCheckBox.IsChecked == true,
-            ShiftCheckBox.IsChecked == true,
-            AltCheckBox.IsChecked == true,
-            WinCheckBox.IsChecked == true,
-            key);
+        var key = NormalizeHotkeyKey(e.Key);
+        if (key is null)
+        {
+            return;
+        }
+
+        ApplyGesture(new HotkeyGesture(
+            IsPressed(VirtualKeyControl),
+            IsPressed(VirtualKeyShift),
+            IsPressed(VirtualKeyAlt),
+            IsPressed(VirtualKeyLeftWin) || IsPressed(VirtualKeyRightWin),
+            key));
     }
 
     private void ClearHotkeyButton_Click(object sender, RoutedEventArgs e)
@@ -47,26 +75,34 @@ public sealed partial class HotkeyEditorDialog : ContentDialog
         PrimaryButtonClick += HotkeyEditorDialog_PrimaryButtonClick;
     }
 
-    private void PopulateKeys()
+    private static string? NormalizeHotkeyKey(VirtualKey key)
     {
-        foreach (var key in Enumerable.Range('A', 26).Select(value => ((char)value).ToString()))
+        var keyValue = (int)key;
+
+        if (keyValue is >= 'A' and <= 'Z')
         {
-            KeyComboBox.Items.Add(key);
+            return ((char)keyValue).ToString();
         }
 
-        foreach (var key in Enumerable.Range('0', 10).Select(value => ((char)value).ToString()))
+        if (keyValue is >= '0' and <= '9')
         {
-            KeyComboBox.Items.Add(key);
+            return ((char)keyValue).ToString();
         }
+
+        return null;
     }
 
     private void ApplyGesture(HotkeyGesture gesture)
     {
-        CtrlCheckBox.IsChecked = gesture.Ctrl;
-        ShiftCheckBox.IsChecked = gesture.Shift;
-        AltCheckBox.IsChecked = gesture.Alt;
-        WinCheckBox.IsChecked = gesture.Win;
-        KeyComboBox.SelectedItem = gesture.IsAssigned ? gesture.Key : null;
         SelectedGesture = gesture;
+        HotkeyInputBox.Text = gesture.DisplayText;
     }
+
+    private static bool IsPressed(int virtualKey)
+    {
+        return (GetAsyncKeyState(virtualKey) & KeyStatePressed) != 0;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
 }

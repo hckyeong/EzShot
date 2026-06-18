@@ -100,12 +100,24 @@ public sealed partial class CapturePage : Page
 
     public async Task OpenHistoryDialogAsync()
     {
+        var dialogRoot = ResolveDialogXamlRoot();
+        if (dialogRoot is null)
+        {
+            SetStatus("캡처 기록창을 열 수 없습니다.");
+            return;
+        }
+
         var dialog = new CaptureHistoryDialog
         {
-            XamlRoot = XamlRoot
+            XamlRoot = dialogRoot
         };
 
         await dialog.ShowAsync();
+    }
+
+    private XamlRoot? ResolveDialogXamlRoot()
+    {
+        return XamlRoot ?? AppServices.MainWindow?.Content?.XamlRoot;
     }
 
     private void LoadMonitorList()

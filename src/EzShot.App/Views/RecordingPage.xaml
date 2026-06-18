@@ -25,77 +25,48 @@
             <StackPanel Spacing="12">
                 <Button
                     x:Name="AreaRecordingButton"
-                    MinWidth="180"
+                    Width="180"
+                    Height="32"
+                    HorizontalAlignment="Left"
                     Click="AreaRecordingButton_Click"
                     Content="영역 녹화" />
                 <Button
                     x:Name="FullScreenRecordingButton"
-                    MinWidth="180"
+                    Width="180"
+                    Height="32"
+                    HorizontalAlignment="Left"
                     Click="FullScreenRecordingButton_Click"
                     Content="전체 화면 녹화" />
                 <Grid
                     x:Name="MonitorRecordingRow"
-                    ColumnSpacing="12"
-                    RowSpacing="6">
+                    HorizontalAlignment="Left"
+                    ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock
-                        Grid.Row="0"
-                        Grid.Column="0"
-                        FontWeight="SemiBold"
-                        Text="모니터 선택" />
-                    <TextBlock
-                        Grid.Row="0"
-                        Grid.Column="1"
-                        IsHitTestVisible="False"
-                        Opacity="0"
-                        Text="모니터 선택" />
-                    <ComboBox
-                        x:Name="RecordingMonitorComboBox"
-                        Grid.Row="1"
-                        Grid.Column="0"
-                        Height="36"
-                        MinWidth="0"
-                        HorizontalAlignment="Stretch"
-                        DisplayMemberPath="Name" />
                     <Button
                         x:Name="MonitorRecordingButton"
-                        Grid.Row="1"
-                        Grid.Column="1"
-                        Height="36"
-                        MinWidth="0"
-                        HorizontalAlignment="Stretch"
+                        Grid.Column="0"
+                        Width="180"
+                        Height="32"
                         Click="MonitorRecordingButton_Click"
                         Content="선택 모니터 녹화" />
+                    <ComboBox
+                        x:Name="RecordingMonitorComboBox"
+                        Grid.Column="1"
+                        Width="180"
+                        Height="32"
+                        DisplayMemberPath="Name" />
                 </Grid>
                 <Button
                     x:Name="OpenSaveFolderButton"
-                    MinWidth="180"
+                    Width="180"
+                    Height="32"
+                    HorizontalAlignment="Left"
                     Click="OpenSaveFolderButton_Click"
                     Content="저장폴더 열기"
                     IsEnabled="False" />
-            </StackPanel>
-
-            <StackPanel Spacing="8">
-                <TextBlock
-                    FontSize="16"
-                    FontWeight="SemiBold"
-                    Text="저장 흐름" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="녹화를 중지하면 실제 녹화 시간 기준으로 저장 대화상자를 열고, MP4 또는 GIF 형식과 해상도, FPS, 비트레이트를 선택한 뒤 Windows 저장 대화상자로 파일 위치를 선택합니다."
-                    TextWrapping="Wrap" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="예상 용량은 녹화 중에는 표시하지 않고 저장 직전에만 표시합니다. GIF 저장은 오디오를 포함하지 않습니다."
-                    TextWrapping="Wrap" />
             </StackPanel>
         </StackPanel>
     </ScrollViewer>
