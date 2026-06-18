@@ -56,6 +56,7 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         _includeSystemAudio = includeSystemAudio;
         _createPreviewAsync = createPreviewAsync ?? throw new ArgumentNullException(nameof(createPreviewAsync));
 
+        ConfigureBitrateSlider();
         DurationText.Text = $"녹화 시간: {FormatDuration(_duration)}";
         FormatComboBox.SelectionChanged += SaveOption_SelectionChanged;
         ResolutionScaleComboBox.SelectionChanged += SaveOption_SelectionChanged;
@@ -197,6 +198,14 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         QualitySummaryText.Text = FormatGifSummary(selection.GifQuality);
         EstimatedSizeText.Text = $"예상 용량: {FormatBytes(range.MinBytes)} - {FormatBytes(range.MaxBytes)}";
         AudioPolicyText.Text = "GIF 저장은 오디오를 포함하지 않습니다.";
+    }
+
+    private void ConfigureBitrateSlider()
+    {
+        BitrateSlider.Value = 1d;
+        BitrateSlider.Minimum = 1d;
+        BitrateSlider.Maximum = 50d;
+        BitrateSlider.StepFrequency = 0.1d;
     }
 
     private int SelectedOutputFrameRate

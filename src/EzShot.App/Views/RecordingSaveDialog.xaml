@@ -94,9 +94,6 @@
                         Text="비트레이트" />
                     <Slider
                         x:Name="BitrateSlider"
-                        Maximum="50"
-                        Minimum="1"
-                        StepFrequency="0.1"
                         ValueChanged="BitrateSlider_ValueChanged" />
                     <TextBlock
                         x:Name="BitrateValueText"
