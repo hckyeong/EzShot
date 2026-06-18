@@ -10,6 +10,8 @@ namespace EzShot.App.Views;
 
 public sealed partial class CapturePage : Page
 {
+    private bool _openHistoryAfterCapture;
+
     public CapturePage()
     {
         InitializeComponent();
@@ -157,6 +159,7 @@ public sealed partial class CapturePage : Page
     {
         SetButtonsEnabled(false);
         SetStatus("캡처 준비 중입니다.");
+        _openHistoryAfterCapture = false;
 
         var mainWindow = AppServices.MainWindow;
 
@@ -178,6 +181,12 @@ public sealed partial class CapturePage : Page
             mainWindow?.AppWindow.Show(true);
             mainWindow?.Activate();
             SetButtonsEnabled(true);
+
+            if (_openHistoryAfterCapture)
+            {
+                _openHistoryAfterCapture = false;
+                await OpenHistoryDialogAsync();
+            }
         }
     }
 
@@ -197,6 +206,7 @@ public sealed partial class CapturePage : Page
             ? $"{captureMode} 완료: 클립보드에 복사되었습니다."
             : $"{captureMode} 완료: 클립보드 복사에는 실패했지만 기록에 저장되었습니다.";
         SetStatus(status);
+        _openHistoryAfterCapture = true;
     }
 
     private void SetButtonsEnabled(bool isEnabled)
