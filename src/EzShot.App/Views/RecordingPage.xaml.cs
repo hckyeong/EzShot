@@ -349,6 +349,7 @@ public sealed partial class RecordingPage : Page
             actualDuration,
             sourceRect,
             includeSystemAudio,
+            sourceFrameRate,
             cancellationToken => CreateRecordingPreviewAsync(
                 rawVideoPath,
                 sourceRect,

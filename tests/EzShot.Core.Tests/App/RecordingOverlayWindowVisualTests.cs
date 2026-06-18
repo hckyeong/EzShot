@@ -168,15 +168,64 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void RecordingSaveDialog_Contains_Preview_Player_And_Save_Folder_Button()
+    public void RecordingSaveDialog_Uses_Fixed_Letterboxed_Preview_Viewport()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
 
         Assert.Contains("MediaPlayerElement", xaml);
         Assert.Contains("PreviewStatusText", xaml);
-        Assert.Contains("미리보기 생성 중...", xaml);
-        Assert.Contains("최근 저장 폴더 열기", xaml);
+        Assert.Contains("ContentDialogMaxWidth", xaml);
+        Assert.Contains("MinWidth=\"1120\"", xaml);
+        Assert.Contains("Width=\"1120\"", xaml);
+        Assert.Contains("MinHeight=\"620\"", xaml);
+        Assert.Contains("x:Name=\"PreviewViewport\"", xaml);
+        Assert.Contains("Width=\"640\"", xaml);
+        Assert.Contains("Height=\"360\"", xaml);
+        Assert.Contains("Background=\"Black\"", xaml);
+        Assert.Contains("Stretch=\"Uniform\"", xaml);
+        Assert.DoesNotContain("MinWidth=\"640\"", xaml);
+        Assert.DoesNotContain("MinHeight=\"360\"", xaml);
+        Assert.DoesNotContain("OpenLastFolderButton", xaml);
+        Assert.DoesNotContain("최근 저장 폴더 열기", xaml);
+        Assert.DoesNotContain("저장폴더 열기", xaml);
         Assert.Contains("저장 위치 선택", xaml);
+    }
+
+    [Fact]
+    public void RecordingSaveDialog_Uses_Manual_Save_Quality_Controls()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+
+        Assert.DoesNotContain("PresetComboBox", xaml);
+        Assert.DoesNotContain("용량 프리셋", xaml);
+        Assert.Contains("ResolutionScaleComboBox", xaml);
+        Assert.Contains("해상도 배율", xaml);
+        Assert.Contains("x1.0", xaml);
+        Assert.Contains("x0.75", xaml);
+        Assert.Contains("x0.5", xaml);
+        Assert.Contains("OutputFrameRateComboBox", xaml);
+        Assert.Contains("저장 FPS", xaml);
+        Assert.Contains("BitrateSlider", xaml);
+        Assert.Contains("RecommendedBitrateText", xaml);
+        Assert.Contains("추천 비트레이트", xaml);
+        Assert.Contains("FontSize=\"13\"", xaml);
+        Assert.Contains("Foreground=\"{ThemeResource TextFillColorSecondaryBrush}\"", xaml);
+        Assert.Contains("RecordingSaveQualityFactory.CreateMp4Quality", code);
+        Assert.Contains("RecordingSaveQualityFactory.CreateGifQuality", code);
+        Assert.Contains("SelectedResolutionScale", code);
+        Assert.Contains("SelectedOutputFrameRate", code);
+        Assert.DoesNotContain("SelectedPreset", code);
+    }
+
+    [Fact]
+    public void RecordingPage_Contains_Save_Folder_Button_In_Recording_View()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml"));
+
+        Assert.Contains("OpenSaveFolderButton", xaml);
+        Assert.Contains("OpenSaveFolderButton_Click", xaml);
+        Assert.Contains("저장폴더 열기", xaml);
     }
 
     [Fact]
@@ -197,6 +246,8 @@ public sealed class RecordingOverlayWindowVisualTests
 
         Assert.Contains("UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);", code);
         Assert.Contains("AppServices.LastRecordingSaveDirectory", code);
+        Assert.Contains("OpenSaveFolderButton_Click", code);
+        Assert.Contains("CanOpenRecordingSaveFolder", code);
     }
 
     private static string FindAppFilePath(string directoryName, string fileName)

@@ -2,7 +2,6 @@ using EzShot.Core.Capture;
 using EzShot.Core.Recording;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using System.Diagnostics;
 using Windows.Media.Core;
 using Windows.Storage;
 
@@ -12,22 +11,23 @@ public sealed partial class RecordingSaveDialog : ContentDialog
 {
     private readonly TimeSpan _duration;
     private readonly ScreenRect _sourceRect;
+    private readonly int _sourceFrameRate;
     private readonly bool _includeSystemAudio;
     private readonly Func<CancellationToken, Task<string>> _createPreviewAsync;
-    private readonly string? _lastRecordingSaveDirectory;
     private readonly CancellationTokenSource _previewCancellation = new();
 
     private string? _previewPath;
     private bool _isClosed;
+    private bool _isLoadingOptions;
 
     public RecordingSaveDialog(TimeSpan duration, ScreenRect sourceRect, bool includeSystemAudio)
         : this(
             duration,
             sourceRect,
             includeSystemAudio,
+            sourceFrameRate: 30,
             _ => Task.FromException<string>(
-                new InvalidOperationException("미리보기 생성 함수가 연결되지 않았습니다.")),
-            null)
+                new InvalidOperationException("미리보기 생성 함수가 연결되지 않았습니다.")))
     {
     }
 
@@ -35,28 +35,35 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         TimeSpan duration,
         ScreenRect sourceRect,
         bool includeSystemAudio,
-        Func<CancellationToken, Task<string>> createPreviewAsync,
-        string? lastRecordingSaveDirectory)
+        int sourceFrameRate,
+        Func<CancellationToken, Task<string>> createPreviewAsync)
     {
         if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(sourceRect), "녹화 영역 크기는 0보다 커야 합니다.");
         }
 
+        if (sourceFrameRate <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(sourceFrameRate), "원본 FPS는 0보다 커야 합니다.");
+        }
+
         InitializeComponent();
 
         _duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
         _sourceRect = sourceRect;
+        _sourceFrameRate = sourceFrameRate;
         _includeSystemAudio = includeSystemAudio;
         _createPreviewAsync = createPreviewAsync ?? throw new ArgumentNullException(nameof(createPreviewAsync));
-        _lastRecordingSaveDirectory = lastRecordingSaveDirectory;
 
         DurationText.Text = $"녹화 시간: {FormatDuration(_duration)}";
         FormatComboBox.SelectionChanged += SaveOption_SelectionChanged;
-        PresetComboBox.SelectionChanged += SaveOption_SelectionChanged;
+        ResolutionScaleComboBox.SelectionChanged += SaveOption_SelectionChanged;
+        OutputFrameRateComboBox.SelectionChanged += SaveOption_SelectionChanged;
         Loaded += RecordingSaveDialog_Loaded;
         Closed += RecordingSaveDialog_Closed;
-        OpenLastFolderButton.IsEnabled = CanOpenFolder(_lastRecordingSaveDirectory);
+        PopulateOutputFrameRates();
+        InitializeBitrate();
         UpdateEstimate();
     }
 
@@ -64,21 +71,37 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         ? RecordingSaveFormat.Gif
         : RecordingSaveFormat.Mp4;
 
-    public RecordingPreset SelectedPreset => PresetComboBox.SelectedIndex switch
+    public RecordingResolutionScale SelectedResolutionScale => ResolutionScaleComboBox.SelectedIndex switch
     {
-        0 => RecordingPreset.SmallSize,
-        2 => RecordingPreset.HighQuality,
-        _ => RecordingPreset.Balanced
+        1 => RecordingResolutionScale.ThreeQuarter,
+        2 => RecordingResolutionScale.Half,
+        _ => RecordingResolutionScale.Full
     };
 
     public string? PreviewPath => _previewPath;
 
     public RecordingSaveSelection CreateSelection()
     {
-        var preset = SelectedPreset;
         return SelectedFormat == RecordingSaveFormat.Gif
-            ? RecordingSaveSelection.ForGif(preset, CreateGifQuality(_sourceRect, preset))
-            : RecordingSaveSelection.ForMp4(preset, CreateMp4Quality(_sourceRect, preset, _includeSystemAudio));
+            ? RecordingSaveSelection.ForGif(
+                SelectedResolutionScale,
+                SelectedOutputFrameRate,
+                RecordingSaveQualityFactory.CreateGifQuality(
+                    _sourceRect,
+                    SelectedResolutionScale,
+                    SelectedOutputFrameRate,
+                    _sourceFrameRate))
+            : RecordingSaveSelection.ForMp4(
+                SelectedResolutionScale,
+                SelectedOutputFrameRate,
+                SelectedBitrateBitsPerSecond,
+                RecordingSaveQualityFactory.CreateMp4Quality(
+                    _sourceRect,
+                    SelectedResolutionScale,
+                    SelectedOutputFrameRate,
+                    _sourceFrameRate,
+                    SelectedBitrateBitsPerSecond,
+                    _includeSystemAudio));
     }
 
     private void RecordingSaveDialog_Loaded(object sender, RoutedEventArgs e)
@@ -134,31 +157,22 @@ public sealed partial class RecordingSaveDialog : ContentDialog
 
     private void SaveOption_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        UpdateEstimate();
-    }
-
-    private void OpenLastFolderButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (!CanOpenFolder(_lastRecordingSaveDirectory))
+        if (_isLoadingOptions)
         {
-            FolderStatusText.Text = "최근 저장 폴더가 없습니다.";
-            OpenLastFolderButton.IsEnabled = false;
             return;
         }
 
-        try
+        UpdateEstimate();
+    }
+
+    private void BitrateSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_isLoadingOptions)
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = _lastRecordingSaveDirectory!,
-                UseShellExecute = true
-            });
-            FolderStatusText.Text = string.Empty;
+            return;
         }
-        catch (Exception ex)
-        {
-            FolderStatusText.Text = $"저장 폴더를 열 수 없습니다. {ex.Message}";
-        }
+
+        UpdateEstimate();
     }
 
     private void UpdateEstimate()
@@ -166,8 +180,11 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         var selection = CreateSelection();
         if (selection.Format == RecordingSaveFormat.Mp4)
         {
+            BitratePanel.Visibility = Visibility.Visible;
             var bytes = RecordingSizeEstimator.EstimateMp4Bytes(selection.Mp4Quality, _duration);
             QualitySummaryText.Text = FormatMp4Summary(selection.Mp4Quality);
+            BitrateValueText.Text = $"선택 비트레이트: {FormatMbps(selection.Mp4Quality.VideoBitrateBitsPerSecond)}";
+            RecommendedBitrateText.Text = $"추천 비트레이트: {FormatMbps(GetRecommendedBitrateBitsPerSecond())}";
             EstimatedSizeText.Text = $"예상 용량: {FormatBytes(bytes)}";
             AudioPolicyText.Text = selection.Mp4Quality.IncludeSystemAudio
                 ? "MP4 예상 용량은 시스템 소리 비트레이트를 포함합니다."
@@ -175,74 +192,82 @@ public sealed partial class RecordingSaveDialog : ContentDialog
             return;
         }
 
+        BitratePanel.Visibility = Visibility.Collapsed;
         var range = RecordingSizeEstimator.EstimateGifBytesRange(selection.GifQuality, _duration);
         QualitySummaryText.Text = FormatGifSummary(selection.GifQuality);
         EstimatedSizeText.Text = $"예상 용량: {FormatBytes(range.MinBytes)} - {FormatBytes(range.MaxBytes)}";
         AudioPolicyText.Text = "GIF 저장은 오디오를 포함하지 않습니다.";
     }
 
-    private static bool CanOpenFolder(string? folderPath)
+    private int SelectedOutputFrameRate
     {
-        return !string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath);
+        get
+        {
+            if (OutputFrameRateComboBox.SelectedItem is ComboBoxItem item
+                && int.TryParse(item.Content?.ToString(), out var frameRate)
+                && frameRate > 0)
+            {
+                return frameRate;
+            }
+
+            return _sourceFrameRate;
+        }
     }
 
-    private static Mp4Quality CreateMp4Quality(ScreenRect sourceRect, RecordingPreset preset, bool includeSystemAudio)
+    private int SelectedBitrateBitsPerSecond
     {
-        var (maxWidth, maxHeight, fps, videoBitrate, audioBitrate) = preset switch
+        get
         {
-            RecordingPreset.SmallSize => (1280, 720, 24, 2_500_000, 128_000),
-            RecordingPreset.HighQuality => (2560, 1440, 60, 12_000_000, 192_000),
-            _ => (1920, 1080, 30, 6_000_000, 160_000)
+            var bitrateMbps = Math.Max(1d, BitrateSlider.Value);
+            return (int)Math.Round(bitrateMbps * 1_000_000d, MidpointRounding.AwayFromZero);
+        }
+    }
+
+    private void PopulateOutputFrameRates()
+    {
+        _isLoadingOptions = true;
+        OutputFrameRateComboBox.Items.Clear();
+
+        var frameRates = new SortedSet<int>(
+            new[] { 10, 12, 15, 24, 30, 60 }
+                .Where(frameRate => frameRate <= _sourceFrameRate))
+        {
+            _sourceFrameRate
         };
-        var (width, height) = FitWithin(sourceRect.Width, sourceRect.Height, maxWidth, maxHeight);
-        (width, height) = EnsureEvenDimensions(width, height);
 
-        return new Mp4Quality(
-            width,
-            height,
-            fps,
-            videoBitrate,
-            audioBitrate,
-            includeSystemAudio);
-    }
-
-    private static GifQuality CreateGifQuality(ScreenRect sourceRect, RecordingPreset preset)
-    {
-        var (maxWidth, maxHeight, fps, paletteQuality) = preset switch
+        foreach (var frameRate in frameRates)
         {
-            RecordingPreset.SmallSize => (960, 540, 8, GifPaletteQuality.SmallSize),
-            RecordingPreset.HighQuality => (1920, 1080, 15, GifPaletteQuality.HighQuality),
-            _ => (1280, 720, 12, GifPaletteQuality.Balanced)
-        };
-        var (width, height) = FitWithin(sourceRect.Width, sourceRect.Height, maxWidth, maxHeight);
-
-        return new GifQuality(width, height, fps, paletteQuality);
-    }
-
-    private static (int Width, int Height) FitWithin(int sourceWidth, int sourceHeight, int maxWidth, int maxHeight)
-    {
-        if (sourceWidth <= maxWidth && sourceHeight <= maxHeight)
-        {
-            return (sourceWidth, sourceHeight);
+            OutputFrameRateComboBox.Items.Add(new ComboBoxItem
+            {
+                Content = frameRate.ToString()
+            });
         }
 
-        var scale = Math.Min((double)maxWidth / sourceWidth, (double)maxHeight / sourceHeight);
-        return (Math.Max(1, (int)Math.Round(sourceWidth * scale)), Math.Max(1, (int)Math.Round(sourceHeight * scale)));
+        OutputFrameRateComboBox.SelectedIndex = Math.Max(0, OutputFrameRateComboBox.Items.Count - 1);
+        _isLoadingOptions = false;
     }
 
-    private static (int Width, int Height) EnsureEvenDimensions(int width, int height)
+    private void InitializeBitrate()
     {
-        return (MakeEven(width), MakeEven(height));
+        _isLoadingOptions = true;
+        BitrateSlider.Value = GetRecommendedBitrateBitsPerSecond() / 1_000_000d;
+        _isLoadingOptions = false;
     }
 
-    private static int MakeEven(int value)
+    private int GetRecommendedBitrateBitsPerSecond()
     {
-        if (value <= 2)
-        {
-            return 2;
-        }
+        var quality = RecordingSaveQualityFactory.CreateMp4Quality(
+            _sourceRect,
+            SelectedResolutionScale,
+            SelectedOutputFrameRate,
+            _sourceFrameRate,
+            1_000_000,
+            _includeSystemAudio);
 
-        return value % 2 == 0 ? value : value - 1;
+        return RecordingSaveQualityFactory.RecommendBitrateBitsPerSecond(
+            quality.Width,
+            quality.Height,
+            quality.Fps);
     }
 
     private static string FormatMp4Summary(Mp4Quality quality)
@@ -295,6 +320,11 @@ public sealed partial class RecordingSaveDialog : ContentDialog
 
         return value >= 10 ? $"{value:F0} {units[unitIndex]}" : $"{value:F1} {units[unitIndex]}";
     }
+
+    private static string FormatMbps(int bitsPerSecond)
+    {
+        return $"{bitsPerSecond / 1_000_000d:F1} Mbps";
+    }
 }
 
 public enum RecordingSaveFormat
@@ -305,7 +335,9 @@ public enum RecordingSaveFormat
 
 public sealed record RecordingSaveSelection(
     RecordingSaveFormat Format,
-    RecordingPreset Preset,
+    RecordingResolutionScale ResolutionScale,
+    int OutputFrameRate,
+    int VideoBitrateBitsPerSecond,
     Mp4Quality Mp4Quality,
     GifQuality GifQuality)
 {
@@ -315,20 +347,31 @@ public sealed record RecordingSaveSelection(
         ? "GIF 이미지"
         : "MP4 동영상";
 
-    public static RecordingSaveSelection ForMp4(RecordingPreset preset, Mp4Quality quality)
+    public static RecordingSaveSelection ForMp4(
+        RecordingResolutionScale resolutionScale,
+        int outputFrameRate,
+        int videoBitrateBitsPerSecond,
+        Mp4Quality quality)
     {
         return new RecordingSaveSelection(
             RecordingSaveFormat.Mp4,
-            preset,
+            resolutionScale,
+            outputFrameRate,
+            videoBitrateBitsPerSecond,
             quality,
             default);
     }
 
-    public static RecordingSaveSelection ForGif(RecordingPreset preset, GifQuality quality)
+    public static RecordingSaveSelection ForGif(
+        RecordingResolutionScale resolutionScale,
+        int outputFrameRate,
+        GifQuality quality)
     {
         return new RecordingSaveSelection(
             RecordingSaveFormat.Gif,
-            preset,
+            resolutionScale,
+            outputFrameRate,
+            0,
             default,
             quality);
     }
