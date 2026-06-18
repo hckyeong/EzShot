@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 namespace EzShot.Infrastructure.Recording;
 
-public sealed class FfmpegProcessRunner
+public sealed class FfmpegProcessRunner : IRecordingProcessRunner
 {
     private readonly string _ffmpegPath;
 

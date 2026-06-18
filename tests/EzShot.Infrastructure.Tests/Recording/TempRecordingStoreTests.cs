@@ -38,6 +38,24 @@ public sealed class TempRecordingStoreTests : IDisposable
     }
 
     [Fact]
+    public void CreatePreviewVideoPath_Creates_Directory_And_Returns_Unique_Preview_Paths()
+    {
+        var directory = Path.Combine(_testDirectory, "recordings");
+        var store = new TempRecordingStore(directory);
+
+        var firstPath = store.CreatePreviewVideoPath();
+        var secondPath = store.CreatePreviewVideoPath();
+
+        Assert.True(Directory.Exists(directory));
+        Assert.NotEqual(firstPath, secondPath);
+        Assert.Equal(".mp4", Path.GetExtension(firstPath));
+        Assert.EndsWith(".preview.mp4", firstPath, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".preview.mp4", secondPath, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(Path.GetFullPath(directory), firstPath, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(Path.GetFullPath(directory), secondPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void DeleteIfExists_Deletes_Existing_File_And_Ignores_Missing_File()
     {
         var store = new TempRecordingStore(_testDirectory);
