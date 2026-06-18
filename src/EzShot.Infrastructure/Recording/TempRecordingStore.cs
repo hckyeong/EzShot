@@ -26,6 +26,14 @@ public sealed class TempRecordingStore
         return path;
     }
 
+    public string CreatePreviewVideoPath()
+    {
+        var path = Path.Combine(_directory, $"{Guid.NewGuid():N}.preview.mp4");
+        DeleteIfExists(path);
+
+        return path;
+    }
+
     public void DeleteIfExists(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
