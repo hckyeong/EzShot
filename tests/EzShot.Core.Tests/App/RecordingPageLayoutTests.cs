@@ -41,6 +41,17 @@ public sealed class RecordingPageLayoutTests
         Assert.Empty(xaml.Descendants().Where(element => (string?)element.Attribute(Xaml + "Name") == "StopRecordingButton"));
     }
 
+    [Fact]
+    public void RecordingPage_Disables_Monitor_Recording_When_Monitor_Load_Fails()
+    {
+        var code = File.ReadAllText(FindRecordingPageCodePath());
+
+        Assert.Contains("catch (InvalidOperationException ex)", code);
+        Assert.Contains("MonitorRecordingButton.IsEnabled = false;", code);
+        Assert.Contains("RecordingMonitorComboBox.IsEnabled = false;", code);
+        Assert.Contains("모니터 목록을 불러올 수 없습니다.", code);
+    }
+
     private static XElement FindElementByName(XElement root, string name)
     {
         return root
@@ -50,16 +61,27 @@ public sealed class RecordingPageLayoutTests
 
     private static string FindRecordingPageXamlPath()
     {
+        return FindAppFilePath("Views", "RecordingPage.xaml");
+    }
+
+    private static string FindRecordingPageCodePath()
+    {
+        return FindAppFilePath("Views", "RecordingPage.xaml.cs");
+    }
+
+    private static string FindAppFilePath(params string[] relativePathParts)
+    {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
 
         while (directory is not null)
         {
-            var path = Path.Combine(
+            var parts = new[]
+            {
                 directory.FullName,
                 "src",
-                "EzShot.App",
-                "Views",
-                "RecordingPage.xaml");
+                "EzShot.App"
+            }.Concat(relativePathParts).ToArray();
+            var path = Path.Combine(parts);
 
             if (File.Exists(path))
             {
@@ -69,6 +91,6 @@ public sealed class RecordingPageLayoutTests
             directory = directory.Parent;
         }
 
-        throw new FileNotFoundException("RecordingPage.xaml was not found.");
+        throw new FileNotFoundException($"{Path.Combine(relativePathParts)} was not found.");
     }
 }
