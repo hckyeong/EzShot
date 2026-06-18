@@ -2,12 +2,19 @@ using EzShot.Core.Capture;
 using EzShot.Core.History;
 using EzShot.Core.Settings;
 using EzShot.Infrastructure.Recording;
+using EzShot.Infrastructure.Settings;
 using Microsoft.UI.Xaml;
 
 namespace EzShot.App.Services;
 
 public static class AppServices
 {
+    private static readonly JsonSettingsStore SettingsStore = new(
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "EzShot",
+            "settings.json"));
+
     public static SessionHistoryStore History { get; } = new();
 
     public static ClipboardService Clipboard { get; } = new();
@@ -28,6 +35,17 @@ public static class AppServices
     public static string? LastRecordingSaveDirectory { get; set; }
 
     public static AppSettings CurrentSettings { get; private set; } = new();
+
+    public static async Task LoadSettingsAsync()
+    {
+        CurrentSettings = await SettingsStore.LoadAsync();
+    }
+
+    public static async Task SaveSettingsAsync(AppSettings settings)
+    {
+        CurrentSettings = settings ?? throw new ArgumentNullException(nameof(settings));
+        await SettingsStore.SaveAsync(CurrentSettings);
+    }
 
     public static FfmpegScreenRecorder? CreateScreenRecorder()
     {

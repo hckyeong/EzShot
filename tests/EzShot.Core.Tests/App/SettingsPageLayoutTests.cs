@@ -1,0 +1,105 @@
+using System.Xml.Linq;
+
+namespace EzShot.Core.Tests.App;
+
+public sealed class SettingsPageLayoutTests
+{
+    private static readonly XNamespace Presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+    private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    [Fact]
+    public void SettingsPage_Removes_Recording_Quality_Preset_And_Shows_Source_Fps()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml"));
+        var document = XDocument.Parse(xaml);
+
+        Assert.DoesNotContain("품질 프리셋", xaml);
+        Assert.DoesNotContain("녹화 품질", xaml);
+
+        var frameRateComboBox = FindElementByName(document.Root!, "RecordingFrameRateComboBox");
+        Assert.Equal("원본 녹화 FPS", (string?)frameRateComboBox.Attribute("Header"));
+        Assert.Contains("RecordingFrameRateComboBox_SelectionChanged", xaml);
+
+        var frameRates = frameRateComboBox
+            .Elements(Presentation + "ComboBoxItem")
+            .Select(element => (string?)element.Attribute("Content"))
+            .ToArray();
+
+        Assert.Contains("15", frameRates);
+        Assert.Contains("24", frameRates);
+        Assert.Contains("30", frameRates);
+        Assert.Contains("60", frameRates);
+    }
+
+    [Fact]
+    public void SettingsPage_Contains_User_Configurable_Hotkey_Buttons()
+    {
+        var xaml = XDocument.Load(FindAppFilePath("Views", "SettingsPage.xaml"));
+
+        Assert.NotNull(FindElementByName(xaml.Root!, "DirectCaptureHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "RegionCaptureHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "FullscreenCaptureHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "MonitorCaptureHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "AreaRecordingHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "MonitorRecordingHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "CaptureHistoryHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "SettingsStatusText"));
+    }
+
+    [Fact]
+    public void HotkeyEditorDialog_Provides_Modifier_Key_And_Clear_Controls()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "HotkeyEditorDialog.xaml"));
+
+        Assert.Contains("CtrlCheckBox", xaml);
+        Assert.Contains("ShiftCheckBox", xaml);
+        Assert.Contains("AltCheckBox", xaml);
+        Assert.Contains("WinCheckBox", xaml);
+        Assert.Contains("KeyComboBox", xaml);
+        Assert.Contains("ClearHotkeyButton", xaml);
+        Assert.Contains("없음으로 설정", xaml);
+    }
+
+    [Fact]
+    public void SettingsPage_Code_Saves_Settings_And_Prevents_Duplicate_Hotkeys()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml.cs"));
+
+        Assert.Contains("AppServices.SaveSettingsAsync", code);
+        Assert.Contains("HasDuplicateHotkeys", code);
+        Assert.Contains("같은 단축키가 이미 설정되어 있습니다.", code);
+        Assert.Contains("HotkeyEditorDialog", code);
+    }
+
+    private static XElement FindElementByName(XElement root, string name)
+    {
+        return root
+            .Descendants()
+            .Single(element => (string?)element.Attribute(Xaml + "Name") == name);
+    }
+
+    private static string FindAppFilePath(params string[] relativePathParts)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null)
+        {
+            var parts = new[]
+            {
+                directory.FullName,
+                "src",
+                "EzShot.App"
+            }.Concat(relativePathParts).ToArray();
+            var path = Path.Combine(parts);
+
+            if (File.Exists(path))
+            {
+                return path;
+            }
+
+            directory = directory.Parent;
+        }
+
+        throw new FileNotFoundException($"{Path.Combine(relativePathParts)} was not found.");
+    }
+}
