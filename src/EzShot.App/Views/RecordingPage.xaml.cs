@@ -172,12 +172,14 @@ public sealed partial class RecordingPage : Page
         SetControls(isRecording: true, isBusy: true);
         SetStatus("녹화를 중지하는 중입니다.");
 
+        PreparedRecordingSave? preparedSave = null;
+
         try
         {
             var segment = await session.StopAsync(CancellationToken.None);
             RestoreMainWindowAfterRecording();
 
-            var preparedSave = await PrepareRecordingSaveAsync(
+            preparedSave = await PrepareRecordingSaveAsync(
                 segment.Duration,
                 segment.SourceRect,
                 segment.RawVideoPath,
@@ -194,6 +196,8 @@ public sealed partial class RecordingPage : Page
             var runner = new FfmpegProcessRunner(AppServices.FfmpegPath!);
             await runner.RunAsync(preparedSave.FfmpegArguments, CancellationToken.None);
             AppServices.RecordingStore.DeleteIfExists(segment.RawVideoPath);
+            DeletePreviewIfExists(preparedSave.PreviewPath);
+            UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);
 
             SetStatus($"녹화 저장 완료: {preparedSave.OutputPath}");
         }
@@ -201,6 +205,7 @@ public sealed partial class RecordingPage : Page
         {
             RestoreMainWindowAfterRecording();
             TryDeleteRawVideo(session.RawVideoPath);
+            DeletePreviewIfExists(preparedSave?.PreviewPath);
             SetStatus($"녹화 저장에 실패했습니다. {ex.Message}");
         }
         finally
@@ -223,7 +228,16 @@ public sealed partial class RecordingPage : Page
             throw new ArgumentException("원본 녹화 파일 경로는 비어 있을 수 없습니다.", nameof(rawVideoPath));
         }
 
-        var dialog = new RecordingSaveDialog(actualDuration, sourceRect, includeSystemAudio)
+        var dialog = new RecordingSaveDialog(
+            actualDuration,
+            sourceRect,
+            includeSystemAudio,
+            cancellationToken => CreateRecordingPreviewAsync(
+                rawVideoPath,
+                sourceRect,
+                sourceFrameRate,
+                cancellationToken),
+            AppServices.LastRecordingSaveDirectory)
         {
             XamlRoot = XamlRoot
         };
@@ -231,20 +245,46 @@ public sealed partial class RecordingPage : Page
         var dialogResult = await dialog.ShowAsync();
         if (dialogResult != ContentDialogResult.Primary)
         {
+            DeletePreviewIfExists(dialog.PreviewPath);
             RecordingStatusText.Text = "녹화 저장이 취소되었습니다.";
             return null;
         }
 
-        var selection = dialog.CreateSelection();
-        var outputPath = await PickSavePathAsync(selection);
-        if (outputPath is null)
+        try
         {
-            RecordingStatusText.Text = "녹화 저장 위치 선택이 취소되었습니다.";
-            return null;
-        }
+            var selection = dialog.CreateSelection();
+            var outputPath = await PickSavePathAsync(selection);
+            if (outputPath is null)
+            {
+                DeletePreviewIfExists(dialog.PreviewPath);
+                RecordingStatusText.Text = "녹화 저장 위치 선택이 취소되었습니다.";
+                return null;
+            }
 
-        var ffmpegArguments = BuildFfmpegArguments(rawVideoPath, outputPath, sourceRect, selection, sourceFrameRate);
-        return new PreparedRecordingSave(outputPath, selection, sourceFrameRate, ffmpegArguments);
+            var ffmpegArguments = BuildFfmpegArguments(rawVideoPath, outputPath, sourceRect, selection, sourceFrameRate);
+            return new PreparedRecordingSave(outputPath, selection, sourceFrameRate, ffmpegArguments, dialog.PreviewPath);
+        }
+        catch
+        {
+            DeletePreviewIfExists(dialog.PreviewPath);
+            throw;
+        }
+    }
+
+    private static async Task<string> CreateRecordingPreviewAsync(
+        string rawVideoPath,
+        ScreenRect sourceRect,
+        int sourceFrameRate,
+        CancellationToken cancellationToken)
+    {
+        var previewService = AppServices.CreateRecordingPreviewService()
+            ?? throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없어 미리보기를 생성할 수 없습니다.");
+
+        return await previewService.CreatePreviewAsync(
+            rawVideoPath,
+            sourceRect,
+            sourceFrameRate,
+            cancellationToken);
     }
 
     private async Task<string?> PickSavePathAsync(RecordingSaveSelection selection)
@@ -383,6 +423,32 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    private static void DeletePreviewIfExists(string? previewPath)
+    {
+        if (string.IsNullOrWhiteSpace(previewPath))
+        {
+            return;
+        }
+
+        try
+        {
+            AppServices.RecordingStore.DeleteIfExists(previewPath);
+        }
+        catch (Exception)
+        {
+            // 저장 흐름의 주 오류를 유지하기 위해 미리보기 정리 실패는 무시합니다.
+        }
+    }
+
+    private static void UpdateLastRecordingSaveDirectory(string outputPath)
+    {
+        var directory = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            AppServices.LastRecordingSaveDirectory = directory;
+        }
+    }
+
     private void SetControls(bool isRecording, bool isBusy)
     {
         _isBusy = isBusy;
@@ -467,4 +533,5 @@ internal sealed record PreparedRecordingSave(
     string OutputPath,
     RecordingSaveSelection Selection,
     int SourceFrameRate,
-    string FfmpegArguments);
+    string FfmpegArguments,
+    string? PreviewPath);
