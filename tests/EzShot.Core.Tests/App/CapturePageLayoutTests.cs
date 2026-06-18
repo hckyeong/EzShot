@@ -8,7 +8,7 @@ public sealed class CapturePageLayoutTests
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     [Fact]
-    public void CapturePage_Places_CaptureControls_And_HistoryFrame_In_Two_Columns()
+    public void CapturePage_Uses_Control_Column_Without_Embedded_History_Frame()
     {
         var xaml = XDocument.Load(FindCapturePageXamlPath());
         var layoutGrid = FindLayoutGrid(xaml);
@@ -19,18 +19,32 @@ public sealed class CapturePageLayoutTests
             .ToArray();
 
         Assert.NotNull(columns);
-        Assert.Equal(2, columns.Length);
+        Assert.Single(columns);
 
         var controlColumn = FindElementByName(layoutGrid, "CaptureControlsPanel");
-        var historyFrame = FindElementByName(layoutGrid, "HistoryFrame");
 
         Assert.Equal("0", (string?)controlColumn.Attribute("Grid.Column") ?? "0");
-        Assert.Equal("1", (string?)historyFrame.Attribute("Grid.Column"));
 
         Assert.NotNull(FindElementByName(controlColumn, "AreaCaptureButton"));
         Assert.NotNull(FindElementByName(controlColumn, "FixedRectangleCaptureButton"));
         Assert.NotNull(FindElementByName(controlColumn, "FullScreenCaptureButton"));
+        Assert.NotNull(FindElementByName(controlColumn, "CaptureMonitorComboBox"));
+        Assert.NotNull(FindElementByName(controlColumn, "MonitorCaptureButton"));
+        Assert.NotNull(FindElementByName(controlColumn, "OpenCaptureHistoryButton"));
         Assert.NotNull(FindElementByName(controlColumn, "CaptureStatusText"));
+        Assert.DoesNotContain(
+            layoutGrid.Descendants(Presentation + "Frame"),
+            element => (string?)element.Attribute(Xaml + "Name") == "HistoryFrame");
+
+        var monitorComboBox = FindElementByName(controlColumn, "CaptureMonitorComboBox");
+        Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));
+        Assert.Equal("모니터 선택", (string?)monitorComboBox.Attribute("Header"));
+
+        var monitorCaptureButton = FindElementByName(controlColumn, "MonitorCaptureButton");
+        var openHistoryButton = FindElementByName(controlColumn, "OpenCaptureHistoryButton");
+
+        Assert.Equal("선택 모니터 캡처", (string?)monitorCaptureButton.Attribute("Content"));
+        Assert.Equal("기록 보기", (string?)openHistoryButton.Attribute("Content"));
     }
 
     [Fact]
@@ -41,12 +55,11 @@ public sealed class CapturePageLayoutTests
             .Descendants(Presentation + "ScrollViewer")
             .Single();
         var layoutGrid = FindLayoutGrid(xaml);
-        var historyFrame = FindElementByName(layoutGrid, "HistoryFrame");
 
         Assert.Equal("Auto", (string?)scrollViewer.Attribute("HorizontalScrollBarVisibility"));
         Assert.Equal("Auto", (string?)scrollViewer.Attribute("VerticalScrollBarVisibility"));
-        Assert.True(ReadDoubleAttribute(layoutGrid, "MinWidth") >= 900);
-        Assert.True(ReadDoubleAttribute(historyFrame, "MinWidth") >= 520);
+        Assert.True(ReadDoubleAttribute(layoutGrid, "MinWidth") >= 280);
+        Assert.True(ReadDoubleAttribute(layoutGrid, "MaxWidth") <= 720);
     }
 
     private static XElement FindLayoutGrid(XDocument xaml)

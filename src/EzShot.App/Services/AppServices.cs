@@ -1,5 +1,6 @@
 using EzShot.Core.Capture;
 using EzShot.Core.History;
+using EzShot.Core.Settings;
 using EzShot.Infrastructure.Recording;
 using Microsoft.UI.Xaml;
 
@@ -13,6 +14,8 @@ public static class AppServices
 
     public static ScreenshotCaptureService ScreenshotCapture { get; } = new();
 
+    public static DisplayMonitorService DisplayMonitors { get; } = new();
+
     public static TempRecordingStore RecordingStore { get; } = new(
         Path.Combine(Path.GetTempPath(), "EzShot", "Recordings"));
 
@@ -23,6 +26,8 @@ public static class AppServices
     public static ScreenRect? LastCaptureRect { get; set; }
 
     public static string? LastRecordingSaveDirectory { get; set; }
+
+    public static AppSettings CurrentSettings { get; private set; } = new();
 
     public static FfmpegScreenRecorder? CreateScreenRecorder()
     {

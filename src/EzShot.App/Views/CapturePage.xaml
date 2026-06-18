@@ -10,14 +10,12 @@
         VerticalScrollBarVisibility="Auto">
         <Grid
             x:Name="CaptureLayoutGrid"
-            MinWidth="1040"
-            MaxWidth="1280"
+            MinWidth="320"
+            MaxWidth="560"
             Padding="32"
-            ColumnSpacing="24"
             HorizontalAlignment="Left">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="280" />
-                <ColumnDefinition Width="*" MinWidth="640" />
+                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <StackPanel
@@ -47,6 +45,21 @@
                         MinWidth="180"
                         Click="FullScreenCaptureButton_Click"
                         Content="전체 화면 캡처" />
+                    <ComboBox
+                        x:Name="CaptureMonitorComboBox"
+                        MinWidth="220"
+                        DisplayMemberPath="Name"
+                        Header="모니터 선택" />
+                    <Button
+                        x:Name="MonitorCaptureButton"
+                        MinWidth="180"
+                        Click="MonitorCaptureButton_Click"
+                        Content="선택 모니터 캡처" />
+                    <Button
+                        x:Name="OpenCaptureHistoryButton"
+                        MinWidth="180"
+                        Click="OpenCaptureHistoryButton_Click"
+                        Content="기록 보기" />
                 </StackPanel>
 
                 <TextBlock
@@ -54,12 +67,6 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap" />
             </StackPanel>
-
-            <Frame
-                x:Name="HistoryFrame"
-                Grid.Column="1"
-                MinWidth="640"
-                MinHeight="620" />
         </Grid>
     </ScrollViewer>
 </Page>

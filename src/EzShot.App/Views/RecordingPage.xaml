@@ -23,6 +23,16 @@
             </StackPanel>
 
             <StackPanel Spacing="12">
+                <ComboBox
+                    x:Name="RecordingFrameRateComboBox"
+                    MinWidth="220"
+                    Header="원본 녹화 FPS"
+                    SelectedIndex="2">
+                    <ComboBoxItem Content="15" />
+                    <ComboBoxItem Content="24" />
+                    <ComboBoxItem Content="30" />
+                    <ComboBoxItem Content="60" />
+                </ComboBox>
                 <Button
                     x:Name="AreaRecordingButton"
                     MinWidth="180"
@@ -33,11 +43,21 @@
                     MinWidth="180"
                     Click="FullScreenRecordingButton_Click"
                     Content="전체 화면 녹화" />
+                <ComboBox
+                    x:Name="RecordingMonitorComboBox"
+                    MinWidth="220"
+                    DisplayMemberPath="Name"
+                    Header="모니터 선택" />
                 <Button
-                    x:Name="StopRecordingButton"
+                    x:Name="MonitorRecordingButton"
                     MinWidth="180"
-                    Click="StopRecordingButton_Click"
-                    Content="녹화 중지"
+                    Click="MonitorRecordingButton_Click"
+                    Content="선택 모니터 녹화" />
+                <Button
+                    x:Name="OpenSaveFolderButton"
+                    MinWidth="180"
+                    Click="OpenSaveFolderButton_Click"
+                    Content="저장폴더 열기"
                     IsEnabled="False" />
             </StackPanel>
 

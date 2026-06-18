@@ -1,6 +1,7 @@
 using EzShot.App.Overlays;
 using EzShot.App.Services;
 using EzShot.Core.Capture;
+using EzShot.Core.Display;
 using EzShot.Core.History;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,7 +13,7 @@ public sealed partial class CapturePage : Page
     public CapturePage()
     {
         InitializeComponent();
-        HistoryFrame.Navigate(typeof(HistoryPage));
+        LoadMonitorList();
     }
 
     private async void AreaCaptureButton_Click(object sender, RoutedEventArgs e)
@@ -56,6 +57,40 @@ public sealed partial class CapturePage : Page
             var pngBytes = AppServices.ScreenshotCapture.CaptureFullScreenPng();
             return AddHistoryAsync("전체 화면 캡처", pngBytes);
         }, hideMainWindowBeforeAction: true);
+    }
+
+    private async void MonitorCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunCaptureAsync(async () =>
+        {
+            if (CaptureMonitorComboBox.SelectedItem is not DisplayMonitor monitor)
+            {
+                SetStatus("캡처할 모니터를 선택하세요.");
+                return;
+            }
+
+            await CaptureAndStoreAsync("선택 모니터 캡처", monitor.Bounds);
+        }, hideMainWindowBeforeAction: true);
+    }
+
+    private void OpenCaptureHistoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetStatus("기록 보기 창은 다음 작업에서 연결됩니다.");
+    }
+
+    private void LoadMonitorList()
+    {
+        var monitors = AppServices.DisplayMonitors.GetMonitors();
+        CaptureMonitorComboBox.ItemsSource = monitors;
+
+        if (monitors.Count > 0)
+        {
+            CaptureMonitorComboBox.SelectedIndex = 0;
+            return;
+        }
+
+        MonitorCaptureButton.IsEnabled = false;
+        SetStatus("검색된 모니터가 없습니다.");
     }
 
     private static async Task<ScreenRect?> SelectCaptureRectAsync(ScreenRect? initialRect = null)
@@ -114,6 +149,8 @@ public sealed partial class CapturePage : Page
         AreaCaptureButton.IsEnabled = isEnabled;
         FixedRectangleCaptureButton.IsEnabled = isEnabled;
         FullScreenCaptureButton.IsEnabled = isEnabled;
+        MonitorCaptureButton.IsEnabled = isEnabled && CaptureMonitorComboBox.SelectedItem is not null;
+        OpenCaptureHistoryButton.IsEnabled = isEnabled;
     }
 
     private void SetStatus(string message)
