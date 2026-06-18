@@ -36,14 +36,34 @@ public sealed class CapturePageLayoutTests
             layoutGrid.Descendants(Presentation + "Frame"),
             element => (string?)element.Attribute(Xaml + "Name") == "HistoryFrame");
 
-        var monitorComboBox = FindElementByName(controlColumn, "CaptureMonitorComboBox");
-        Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));
-        Assert.Equal("모니터 선택", (string?)monitorComboBox.Attribute("Header"));
+        var monitorCaptureRow = FindElementByName(controlColumn, "MonitorCaptureRow");
+        var columnWidths = monitorCaptureRow
+            .Element(Presentation + "Grid.ColumnDefinitions")!
+            .Elements(Presentation + "ColumnDefinition")
+            .Select(element => (string?)element.Attribute("Width"))
+            .ToArray();
+
+        Assert.Equal(new[] { "Auto", "Auto" }, columnWidths);
 
         var monitorCaptureButton = FindElementByName(controlColumn, "MonitorCaptureButton");
-        var openHistoryButton = FindElementByName(controlColumn, "OpenCaptureHistoryButton");
-
         Assert.Equal("선택 모니터 캡처", (string?)monitorCaptureButton.Attribute("Content"));
+        Assert.Equal("0", (string?)monitorCaptureButton.Attribute("Grid.Column"));
+        Assert.Equal("180", (string?)monitorCaptureButton.Attribute("Width"));
+        Assert.Equal("32", (string?)monitorCaptureButton.Attribute("Height"));
+
+        var monitorComboBox = FindElementByName(controlColumn, "CaptureMonitorComboBox");
+        Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));
+        Assert.Equal("1", (string?)monitorComboBox.Attribute("Grid.Column"));
+        Assert.Equal("180", (string?)monitorComboBox.Attribute("Width"));
+        Assert.Equal("32", (string?)monitorComboBox.Attribute("Height"));
+        Assert.Null(monitorComboBox.Attribute("Header"));
+        Assert.Empty(monitorCaptureRow
+            .Elements(Presentation + "TextBlock")
+            .Where(element => (string?)element.Attribute("Text") == "모니터 선택"));
+
+        var openHistoryButton = FindElementByName(controlColumn, "OpenCaptureHistoryButton");
+        Assert.Equal("180", (string?)openHistoryButton.Attribute("Width"));
+        Assert.Equal("32", (string?)openHistoryButton.Attribute("Height"));
         Assert.Equal("기록 보기", (string?)openHistoryButton.Attribute("Content"));
     }
 

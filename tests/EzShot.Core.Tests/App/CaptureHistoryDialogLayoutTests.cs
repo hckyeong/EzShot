@@ -32,7 +32,8 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("public async Task OpenHistoryDialogAsync()", code);
         Assert.Contains("await OpenHistoryDialogAsync();", code);
         Assert.Contains("new CaptureHistoryDialog", code);
-        Assert.Contains("XamlRoot = XamlRoot", code);
+        Assert.Contains("ResolveDialogXamlRoot", code);
+        Assert.Contains("AppServices.MainWindow?.Content?.XamlRoot", code);
         Assert.Contains("await dialog.ShowAsync();", code);
         Assert.DoesNotContain("다음 작업", code);
         Assert.True(

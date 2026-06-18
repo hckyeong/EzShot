@@ -47,17 +47,20 @@ public sealed class SettingsPageLayoutTests
     }
 
     [Fact]
-    public void HotkeyEditorDialog_Provides_Modifier_Key_And_Clear_Controls()
+    public void HotkeyEditorDialog_Captures_Keyboard_Input_And_Clear_Control()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "HotkeyEditorDialog.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "HotkeyEditorDialog.xaml.cs"));
 
-        Assert.Contains("CtrlCheckBox", xaml);
-        Assert.Contains("ShiftCheckBox", xaml);
-        Assert.Contains("AltCheckBox", xaml);
-        Assert.Contains("WinCheckBox", xaml);
-        Assert.Contains("KeyComboBox", xaml);
+        Assert.Contains("HotkeyInputBox", xaml);
+        Assert.Contains("KeyDown=\"HotkeyInputBox_KeyDown\"", xaml);
+        Assert.Contains("IsReadOnly=\"True\"", xaml);
         Assert.Contains("ClearHotkeyButton", xaml);
         Assert.Contains("없음으로 설정", xaml);
+        Assert.DoesNotContain("CtrlCheckBox", xaml);
+        Assert.DoesNotContain("KeyComboBox", xaml);
+        Assert.Contains("GetAsyncKeyState", code);
+        Assert.Contains("ApplyGesture(HotkeyGesture.None);", code);
     }
 
     [Fact]

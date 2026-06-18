@@ -32,32 +32,53 @@
                 <StackPanel Spacing="12">
                     <Button
                         x:Name="AreaCaptureButton"
-                        MinWidth="180"
+                        Width="180"
+                        Height="32"
+                        HorizontalAlignment="Left"
                         Click="AreaCaptureButton_Click"
                         Content="직접 지정" />
                     <Button
                         x:Name="FixedRectangleCaptureButton"
-                        MinWidth="180"
+                        Width="180"
+                        Height="32"
+                        HorizontalAlignment="Left"
                         Click="FixedRectangleCaptureButton_Click"
                         Content="영역 캡처" />
                     <Button
                         x:Name="FullScreenCaptureButton"
-                        MinWidth="180"
+                        Width="180"
+                        Height="32"
+                        HorizontalAlignment="Left"
                         Click="FullScreenCaptureButton_Click"
                         Content="전체 화면 캡처" />
-                    <ComboBox
-                        x:Name="CaptureMonitorComboBox"
-                        MinWidth="220"
-                        DisplayMemberPath="Name"
-                        Header="모니터 선택" />
-                    <Button
-                        x:Name="MonitorCaptureButton"
-                        MinWidth="180"
-                        Click="MonitorCaptureButton_Click"
-                        Content="선택 모니터 캡처" />
+                    <Grid
+                        x:Name="MonitorCaptureRow"
+                        HorizontalAlignment="Left"
+                        ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button
+                            x:Name="MonitorCaptureButton"
+                            Grid.Column="0"
+                            Width="180"
+                            Height="32"
+                            Click="MonitorCaptureButton_Click"
+                            Content="선택 모니터 캡처" />
+                        <ComboBox
+                            x:Name="CaptureMonitorComboBox"
+                            Grid.Column="1"
+                            Width="180"
+                            Height="32"
+                            DisplayMemberPath="Name" />
+                    </Grid>
                     <Button
                         x:Name="OpenCaptureHistoryButton"
-                        MinWidth="180"
+                        Width="180"
+                        Height="32"
+                        HorizontalAlignment="Left"
                         Click="OpenCaptureHistoryButton_Click"
                         Content="기록 보기" />
                 </StackPanel>
