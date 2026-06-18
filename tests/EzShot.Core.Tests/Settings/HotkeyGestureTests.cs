@@ -1,4 +1,3 @@
-using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 
 namespace EzShot.Core.Tests.Settings;
@@ -67,7 +66,10 @@ public sealed class HotkeyGestureTests
     [Fact]
     public void Key_Throws_When_Normalized_Key_Has_Multiple_Characters()
     {
-        Assert.Throws<ArgumentException>(() => new HotkeyGesture(false, false, false, false, "F12"));
+        var exception = Assert.Throws<ArgumentException>(
+            () => new HotkeyGesture(false, false, false, false, "F12"));
+
+        Assert.Contains("단축키는 한 글자만 지원합니다.", exception.Message);
     }
 
     [Fact]
@@ -75,22 +77,21 @@ public sealed class HotkeyGestureTests
     {
         var settings = new AppSettings();
 
-        Assert.Equal(HotkeyGesture.None, settings.AreaCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.DirectCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.RegionCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.FullscreenCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.MonitorCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.AreaRecordingHotkey);
-        Assert.Equal(HotkeyGesture.None, settings.FullscreenRecordingHotkey);
-        Assert.Equal("없음", settings.AreaCaptureHotkey.DisplayText);
-        Assert.Equal("없음", settings.FullscreenCaptureHotkey.DisplayText);
-        Assert.Equal("없음", settings.AreaRecordingHotkey.DisplayText);
-        Assert.Equal("없음", settings.FullscreenRecordingHotkey.DisplayText);
+        Assert.Equal(HotkeyGesture.None, settings.MonitorRecordingHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.CaptureHistoryHotkey);
     }
 
     [Fact]
-    public void AppSettings_Defaults_To_Copy_Screenshot_And_Balanced_Recording()
+    public void AppSettings_Defaults_To_Copy_Screenshot_And_Thirty_Fps_Recording()
     {
         var settings = new AppSettings();
 
         Assert.True(settings.CopyScreenshotToClipboard);
-        Assert.Equal(RecordingPreset.Balanced, settings.RecordingPreset);
+        Assert.Equal(30, settings.RecordingFrameRate);
     }
 }

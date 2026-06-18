@@ -78,7 +78,7 @@ public sealed record HotkeyGesture
 
         if (normalizedKey.Length > 1)
         {
-            throw new ArgumentException("단축키 키는 단일 문자만 지원합니다.", nameof(key));
+            throw new ArgumentException("단축키는 한 글자만 지원합니다.", nameof(key));
         }
 
         return normalizedKey;
