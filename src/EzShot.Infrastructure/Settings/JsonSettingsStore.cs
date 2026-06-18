@@ -1,6 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 
 namespace EzShot.Infrastructure.Settings;
@@ -9,11 +7,7 @@ public sealed class JsonSettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        WriteIndented = true,
-        Converters =
-        {
-            new JsonStringEnumConverter<RecordingPreset>()
-        }
+        WriteIndented = true
     };
 
     private readonly string _settingsPath;
@@ -64,10 +58,14 @@ public sealed class JsonSettingsStore
 
         return settings with
         {
-            AreaCaptureHotkey = settings.AreaCaptureHotkey ?? HotkeyGesture.None,
+            DirectCaptureHotkey = settings.DirectCaptureHotkey ?? HotkeyGesture.None,
+            RegionCaptureHotkey = settings.RegionCaptureHotkey ?? HotkeyGesture.None,
             FullscreenCaptureHotkey = settings.FullscreenCaptureHotkey ?? HotkeyGesture.None,
+            MonitorCaptureHotkey = settings.MonitorCaptureHotkey ?? HotkeyGesture.None,
             AreaRecordingHotkey = settings.AreaRecordingHotkey ?? HotkeyGesture.None,
-            FullscreenRecordingHotkey = settings.FullscreenRecordingHotkey ?? HotkeyGesture.None
+            MonitorRecordingHotkey = settings.MonitorRecordingHotkey ?? HotkeyGesture.None,
+            CaptureHistoryHotkey = settings.CaptureHistoryHotkey ?? HotkeyGesture.None,
+            RecordingFrameRate = settings.RecordingFrameRate > 0 ? settings.RecordingFrameRate : 30
         };
     }
 }

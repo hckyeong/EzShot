@@ -1,5 +1,4 @@
 using System.Text.Json;
-using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 using EzShot.Infrastructure.Settings;
 
@@ -15,17 +14,20 @@ public sealed class JsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveAsync_And_LoadAsync_Preserves_AppSettings_Values()
+    public async Task SaveAsync_And_LoadAsync_Preserves_New_AppSettings_Values()
     {
         var settingsPath = Path.Combine(_testDirectory, "nested", "settings.json");
         var store = new JsonSettingsStore(settingsPath);
         var settings = new AppSettings
         {
-            AreaCaptureHotkey = new HotkeyGesture(true, false, false, false, "a"),
-            FullscreenCaptureHotkey = new HotkeyGesture(false, true, false, false, "b"),
-            AreaRecordingHotkey = new HotkeyGesture(false, false, true, false, "c"),
-            FullscreenRecordingHotkey = new HotkeyGesture(false, false, false, true, "d"),
-            RecordingPreset = RecordingPreset.HighQuality,
+            DirectCaptureHotkey = new HotkeyGesture(true, false, false, false, "a"),
+            RegionCaptureHotkey = new HotkeyGesture(false, true, false, false, "b"),
+            FullscreenCaptureHotkey = new HotkeyGesture(false, false, true, false, "c"),
+            MonitorCaptureHotkey = new HotkeyGesture(false, false, false, true, "d"),
+            AreaRecordingHotkey = new HotkeyGesture(true, true, false, false, "e"),
+            MonitorRecordingHotkey = new HotkeyGesture(true, false, true, false, "f"),
+            CaptureHistoryHotkey = new HotkeyGesture(false, true, true, false, "g"),
+            RecordingFrameRate = 60,
             CopyScreenshotToClipboard = false,
             IncludeSystemAudio = true
         };
@@ -37,23 +39,50 @@ public sealed class JsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveAsync_Does_Not_Write_Computed_Hotkey_Properties()
+    public async Task SaveAsync_Does_Not_Write_Removed_RecordingPreset()
     {
         var settingsPath = Path.Combine(_testDirectory, "settings.json");
         var store = new JsonSettingsStore(settingsPath);
         var settings = new AppSettings
         {
-            AreaCaptureHotkey = new HotkeyGesture(true, true, false, false, "s"),
-            RecordingPreset = RecordingPreset.HighQuality
+            DirectCaptureHotkey = new HotkeyGesture(true, true, false, false, "s"),
+            RecordingFrameRate = 60
         };
 
         await store.SaveAsync(settings);
         var json = await File.ReadAllTextAsync(settingsPath);
 
         Assert.Contains(Environment.NewLine, json);
-        Assert.Contains("\"RecordingPreset\": \"HighQuality\"", json);
+        Assert.Contains("\"RecordingFrameRate\": 60", json);
+        Assert.DoesNotContain("RecordingPreset", json);
         Assert.DoesNotContain(nameof(HotkeyGesture.IsAssigned), json);
         Assert.DoesNotContain(nameof(HotkeyGesture.DisplayText), json);
+    }
+
+    [Fact]
+    public async Task LoadAsync_Ignores_Legacy_RecordingPreset()
+    {
+        var settingsPath = Path.Combine(_testDirectory, "settings.json");
+        Directory.CreateDirectory(_testDirectory);
+        await File.WriteAllTextAsync(settingsPath, """
+        {
+          "RecordingPreset": "HighQuality",
+          "RecordingFrameRate": 24,
+          "DirectCaptureHotkey": {
+            "Ctrl": true,
+            "Shift": false,
+            "Alt": false,
+            "Win": false,
+            "Key": "d"
+          }
+        }
+        """);
+        var store = new JsonSettingsStore(settingsPath);
+
+        var settings = await store.LoadAsync();
+
+        Assert.Equal(24, settings.RecordingFrameRate);
+        Assert.Equal("Ctrl + D", settings.DirectCaptureHotkey.DisplayText);
     }
 
     [Fact]
@@ -80,17 +109,20 @@ public sealed class JsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadAsync_Normalizes_Null_Hotkeys_To_None()
+    public async Task LoadAsync_Normalizes_Null_Hotkeys_To_None_For_All_New_Slots()
     {
         var settingsPath = Path.Combine(_testDirectory, "settings.json");
         Directory.CreateDirectory(_testDirectory);
         var json = JsonSerializer.Serialize(new
         {
-            AreaCaptureHotkey = (object?)null,
+            DirectCaptureHotkey = (object?)null,
+            RegionCaptureHotkey = (object?)null,
             FullscreenCaptureHotkey = (object?)null,
+            MonitorCaptureHotkey = (object?)null,
             AreaRecordingHotkey = (object?)null,
-            FullscreenRecordingHotkey = (object?)null,
-            RecordingPreset = RecordingPreset.SmallSize,
+            MonitorRecordingHotkey = (object?)null,
+            CaptureHistoryHotkey = (object?)null,
+            RecordingFrameRate = 0,
             CopyScreenshotToClipboard = false,
             IncludeSystemAudio = true
         });
@@ -99,11 +131,14 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         var settings = await store.LoadAsync();
 
-        Assert.Equal(HotkeyGesture.None, settings.AreaCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.DirectCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.RegionCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.FullscreenCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.MonitorCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.AreaRecordingHotkey);
-        Assert.Equal(HotkeyGesture.None, settings.FullscreenRecordingHotkey);
-        Assert.Equal(RecordingPreset.SmallSize, settings.RecordingPreset);
+        Assert.Equal(HotkeyGesture.None, settings.MonitorRecordingHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.CaptureHistoryHotkey);
+        Assert.Equal(30, settings.RecordingFrameRate);
         Assert.False(settings.CopyScreenshotToClipboard);
         Assert.True(settings.IncludeSystemAudio);
     }
