@@ -11,6 +11,7 @@ namespace EzShot.App.Views;
 public sealed partial class CapturePage : Page
 {
     private bool _openHistoryAfterCapture;
+    private bool _isCaptureBusy;
 
     public CapturePage()
     {
@@ -102,24 +103,14 @@ public sealed partial class CapturePage : Page
 
     public async Task OpenHistoryDialogAsync()
     {
-        var dialogRoot = ResolveDialogXamlRoot();
-        if (dialogRoot is null)
+        try
         {
-            SetStatus("캡처 기록창을 열 수 없습니다.");
-            return;
+            await CaptureHistoryDialog.OpenOrActivateAsync();
         }
-
-        var dialog = new CaptureHistoryDialog
+        catch (Exception ex)
         {
-            XamlRoot = dialogRoot
-        };
-
-        await dialog.ShowAsync();
-    }
-
-    private XamlRoot? ResolveDialogXamlRoot()
-    {
-        return XamlRoot ?? AppServices.MainWindow?.Content?.XamlRoot;
+            SetStatus($"캡처 기록창을 열 수 없습니다. {ex.Message}");
+        }
     }
 
     private void LoadMonitorList()
@@ -157,36 +148,61 @@ public sealed partial class CapturePage : Page
 
     private async Task RunCaptureAsync(Func<Task> captureAction, bool hideMainWindowBeforeAction = false)
     {
+        if (_isCaptureBusy)
+        {
+            SetStatus("캡처가 이미 진행 중입니다.");
+            return;
+        }
+
+        _isCaptureBusy = true;
         SetButtonsEnabled(false);
         SetStatus("캡처 준비 중입니다.");
         _openHistoryAfterCapture = false;
 
         var mainWindow = AppServices.MainWindow;
+        var shouldOpenHistory = false;
+        var shouldRestoreHistory = CaptureHistoryDialog.HideForCaptureOrRecording();
 
         try
         {
-            if (hideMainWindowBeforeAction)
+            try
             {
-                await AreaSelectionService.HideMainWindowForAreaSelectionAsync(mainWindow);
-            }
+                if (hideMainWindowBeforeAction)
+                {
+                    await AreaSelectionService.HideMainWindowForAreaSelectionAsync(mainWindow);
+                }
 
-            await captureAction();
-        }
-        catch (Exception ex)
-        {
-            SetStatus($"캡처에 실패했습니다. {ex.Message}");
+                await captureAction();
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"캡처에 실패했습니다. {ex.Message}");
+            }
+            finally
+            {
+                mainWindow?.AppWindow.Show(true);
+                mainWindow?.Activate();
+                SetButtonsEnabled(true);
+
+                if (_openHistoryAfterCapture)
+                {
+                    _openHistoryAfterCapture = false;
+                    shouldOpenHistory = true;
+                }
+            }
         }
         finally
         {
-            mainWindow?.AppWindow.Show(true);
-            mainWindow?.Activate();
-            SetButtonsEnabled(true);
+            _isCaptureBusy = false;
+        }
 
-            if (_openHistoryAfterCapture)
-            {
-                _openHistoryAfterCapture = false;
-                await OpenHistoryDialogAsync();
-            }
+        if (shouldOpenHistory)
+        {
+            _ = OpenHistoryDialogAsync();
+        }
+        else if (shouldRestoreHistory)
+        {
+            CaptureHistoryDialog.RestoreAfterCaptureOrRecording();
         }
     }
 

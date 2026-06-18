@@ -8,33 +8,52 @@ public sealed class CaptureHistoryDialogLayoutTests
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     [Fact]
-    public void CaptureHistoryDialog_Is_ContentDialog_That_Hosts_HistoryPage_Frame()
+    public void CaptureHistoryDialog_Is_Independent_Window_That_Hosts_HistoryPage_Frame()
     {
         var xaml = XDocument.Load(FindAppFilePath("Views", "CaptureHistoryDialog.xaml"));
         var code = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
 
-        Assert.Equal(Presentation + "ContentDialog", xaml.Root!.Name);
+        Assert.Equal(Presentation + "Window", xaml.Root!.Name);
         Assert.Equal("EzShot.App.Views.CaptureHistoryDialog", (string?)xaml.Root.Attribute(Xaml + "Class"));
-        Assert.Equal("캡처 기록", (string?)xaml.Root.Attribute("Title"));
-        Assert.Equal("닫기", (string?)xaml.Root.Attribute("CloseButtonText"));
+        Assert.Equal(string.Empty, (string?)xaml.Root.Attribute("Title"));
+        Assert.Contains("new SizeInt32(1040, 720)", code);
+        Assert.Contains("AppWindow.Resize", code);
+        Assert.Contains("OpenOrActivateAsync", code);
+        Assert.Contains("Activate();", code);
+        Assert.Contains("HistoryRoot_KeyDown", code);
+        Assert.Contains("VirtualKey.Escape", code);
+        Assert.Contains("HideForCaptureOrRecording", code);
+        Assert.Contains("RestoreAfterCaptureOrRecording", code);
+        Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
+        Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
+        Assert.Contains("_windowDragMoveController = new WindowDragMoveController(this, HistoryWindowRoot);", code);
+        Assert.Contains("HistoryWindowRoot_SizeChanged", code);
+        Assert.Contains("_windowDragMoveController.UpdateDragRegions();", code);
+        Assert.Contains("_windowDragMoveController.Dispose();", code);
 
+        var windowRoot = FindElementByName(xaml.Root, "HistoryWindowRoot");
+        Assert.Equal(Presentation + "Grid", windowRoot.Name);
+        Assert.Equal("HistoryWindowRoot_SizeChanged", (string?)windowRoot.Attribute("SizeChanged"));
+        var hiddenTitleBar = FindElementByName(xaml.Root, "HiddenTitleBar");
+        Assert.Equal(Presentation + "Grid", hiddenTitleBar.Name);
         var historyFrame = FindElementByName(xaml.Root, "HistoryFrame");
         Assert.Equal(Presentation + "Frame", historyFrame.Name);
         Assert.Contains("HistoryFrame.Navigate(typeof(HistoryPage));", NormalizeWhitespace(code));
     }
 
     [Fact]
-    public void CapturePage_Opens_HistoryDialog_Through_Public_Method_Without_Stub_Message()
+    public void CapturePage_Opens_Independent_HistoryWindow_Through_Public_Method_Without_Stub_Message()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
         var normalizedCode = NormalizeWhitespace(code);
 
         Assert.Contains("public async Task OpenHistoryDialogAsync()", code);
         Assert.Contains("await OpenHistoryDialogAsync();", code);
-        Assert.Contains("new CaptureHistoryDialog", code);
-        Assert.Contains("ResolveDialogXamlRoot", code);
-        Assert.Contains("AppServices.MainWindow?.Content?.XamlRoot", code);
-        Assert.Contains("await dialog.ShowAsync();", code);
+        Assert.Contains("await CaptureHistoryDialog.OpenOrActivateAsync();", code);
+        Assert.DoesNotContain("ResolveDialogXamlRoot", code);
+        Assert.DoesNotContain("AppServices.MainWindow?.Content?.XamlRoot", code);
+        Assert.DoesNotContain("XamlRoot", code);
+        Assert.DoesNotContain("ShowAsync", code);
         Assert.DoesNotContain("다음 작업", code);
         Assert.True(
             normalizedCode.IndexOf("OpenCaptureHistoryButton_Click", StringComparison.Ordinal)
@@ -42,7 +61,7 @@ public sealed class CaptureHistoryDialogLayoutTests
     }
 
     [Fact]
-    public void CapturePage_Opens_HistoryDialog_After_Main_Window_Is_Restored_When_Capture_Is_Added()
+    public void CapturePage_Queues_HistoryDialog_After_Main_Window_Is_Restored_When_Capture_Is_Added()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
         var addHistoryStart = code.IndexOf("private async Task AddHistoryAsync", StringComparison.Ordinal);
@@ -67,11 +86,20 @@ public sealed class CaptureHistoryDialogLayoutTests
 
         var runCaptureMethod = code[runCaptureStart..captureAndStoreStart];
         var restoreIndex = runCaptureMethod.IndexOf("mainWindow?.AppWindow.Show(true);", StringComparison.Ordinal);
-        var openHistoryIndex = runCaptureMethod.IndexOf("await OpenHistoryDialogAsync();", StringComparison.Ordinal);
+        var shouldOpenIndex = runCaptureMethod.IndexOf("shouldOpenHistory = true;", StringComparison.Ordinal);
+        var clearBusyIndex = runCaptureMethod.IndexOf("_isCaptureBusy = false;", StringComparison.Ordinal);
+        var openHistoryIndex = runCaptureMethod.IndexOf("_ = OpenHistoryDialogAsync();", StringComparison.Ordinal);
 
         Assert.True(restoreIndex >= 0);
+        Assert.True(shouldOpenIndex >= 0);
+        Assert.True(clearBusyIndex >= 0);
         Assert.True(openHistoryIndex >= 0);
-        Assert.True(restoreIndex < openHistoryIndex);
+        Assert.True(restoreIndex < shouldOpenIndex);
+        Assert.True(shouldOpenIndex < clearBusyIndex);
+        Assert.True(clearBusyIndex < openHistoryIndex);
+        Assert.DoesNotContain("await OpenHistoryDialogAsync();", runCaptureMethod);
+        Assert.Contains("CaptureHistoryDialog.HideForCaptureOrRecording();", runCaptureMethod);
+        Assert.Contains("CaptureHistoryDialog.RestoreAfterCaptureOrRecording();", runCaptureMethod);
     }
 
     [Fact]
@@ -100,8 +128,11 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("PointerMoved=\"PreviewSurface_PointerMoved\"", xaml);
         Assert.Contains("PointerReleased=\"PreviewSurface_PointerReleased\"", xaml);
         Assert.Contains("PointerCaptureLost=\"PreviewSurface_PointerCaptureLost\"", xaml);
+        Assert.Contains("SizeChanged=\"PreviewSurface_SizeChanged\"", xaml);
         Assert.Contains("x:Name=\"PreviewTransform\"", xaml);
         Assert.Contains("CompositeTransform", xaml);
+        Assert.Contains("PreviewSurface.Clip = new RectangleGeometry", code);
+        Assert.Contains("new Rect(0, 0, e.NewSize.Width, e.NewSize.Height)", code);
         Assert.Contains("PreviewTransform.ScaleX", code);
         Assert.Contains("PreviewTransform.TranslateX", code);
         Assert.Contains("PreviewSurface.CapturePointer", code);

@@ -5,7 +5,9 @@ using EzShot.Core.History;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Foundation;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
@@ -60,6 +62,14 @@ public sealed partial class HistoryPage : Page
     private async void SaveSelectedButton_Click(object sender, RoutedEventArgs e)
     {
         await SaveSelectedItemAsync();
+    }
+
+    private void PreviewSurface_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        PreviewSurface.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
+        };
     }
 
     private async void HistoryPage_KeyDown(object sender, KeyRoutedEventArgs e)

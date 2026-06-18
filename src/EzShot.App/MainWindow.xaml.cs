@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Runtime.InteropServices;
+using Windows.Graphics;
 using WinRT.Interop;
 
 namespace EzShot.App;
@@ -11,6 +12,7 @@ namespace EzShot.App;
 public sealed partial class MainWindow : Window
 {
     private const int WmHotkey = 0x0312;
+    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(540, 435);
 
     private readonly HotkeyRegistrationManager _hotkeyRegistrationManager = new();
     private readonly SubclassProc _subclassProc;
@@ -30,6 +32,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
 
+        AppWindow.Resize(InitialWindowSize);
         AppWindow.SetIcon("Assets/AppIcon.ico");
         AppWindow.Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
@@ -109,6 +112,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task ExecuteHotkeyCommandAsync(AppCommandKind commandKind)
+    {
+        try
+        {
+            await ExecuteCommandAsync(commandKind);
+        }
+        catch (Exception)
+        {
+            // 전역 단축키 실행 예외가 UI 스레드 밖으로 전파되어 앱을 종료하지 않도록 막습니다.
+        }
+    }
+
     private async Task ExecuteCaptureCommandAsync(Func<CapturePage, Task> action)
     {
         NavigateToPage(typeof(CapturePage));
@@ -138,7 +153,7 @@ public sealed partial class MainWindow : Window
         if (message == WmHotkey
             && _hotkeyRegistrationManager.TryGetCommand(wParam.ToInt32(), out var commandKind))
         {
-            _ = DispatcherQueue.TryEnqueue(async () => await ExecuteCommandAsync(commandKind));
+            _ = DispatcherQueue.TryEnqueue(async () => await ExecuteHotkeyCommandAsync(commandKind));
             return nint.Zero;
         }
 

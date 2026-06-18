@@ -76,7 +76,8 @@
                     PointerMoved="PreviewSurface_PointerMoved"
                     PointerPressed="PreviewSurface_PointerPressed"
                     PointerReleased="PreviewSurface_PointerReleased"
-                    PointerWheelChanged="PreviewSurface_PointerWheelChanged">
+                    PointerWheelChanged="PreviewSurface_PointerWheelChanged"
+                    SizeChanged="PreviewSurface_SizeChanged">
                     <Image
                         x:Name="PreviewImage"
                         RenderTransformOrigin="0.5,0.5"

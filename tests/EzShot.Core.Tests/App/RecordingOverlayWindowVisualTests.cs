@@ -168,16 +168,34 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void RecordingSaveDialog_Uses_Fixed_Letterboxed_Preview_Viewport()
+    public void RecordingPage_Hides_Capture_History_Window_While_Recording()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("HideCaptureHistoryForRecording();", code);
+        Assert.Contains("RestoreCaptureHistoryAfterRecording();", code);
+        Assert.Contains("CaptureHistoryDialog.HideForCaptureOrRecording", code);
+        Assert.Contains("CaptureHistoryDialog.RestoreAfterCaptureOrRecording();", code);
+    }
+
+    [Fact]
+    public void RecordingSaveDialog_Is_Independent_Window_With_Fixed_Letterboxed_Preview_Viewport()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
 
+        Assert.Contains("<Window", xaml);
+        Assert.DoesNotContain("<ContentDialog", xaml);
+        Assert.Contains("new SizeInt32(1120, 620)", code);
+        Assert.Contains("AppWindow.Resize", code);
+        Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
+        Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
+        Assert.Contains("SetBorderAndTitleBar(true, false)", code);
+        Assert.Contains("x:Name=\"HiddenTitleBar\"", xaml);
+        Assert.Contains("x:Name=\"SaveWindowRoot\"", xaml);
+        Assert.Contains("SizeChanged=\"SaveWindowRoot_SizeChanged\"", xaml);
         Assert.Contains("MediaPlayerElement", xaml);
         Assert.Contains("PreviewStatusText", xaml);
-        Assert.Contains("ContentDialogMaxWidth", xaml);
-        Assert.Contains("MinWidth=\"1120\"", xaml);
-        Assert.Contains("Width=\"1120\"", xaml);
-        Assert.Contains("MinHeight=\"620\"", xaml);
         Assert.Contains("x:Name=\"PreviewViewport\"", xaml);
         Assert.Contains("Width=\"640\"", xaml);
         Assert.Contains("Height=\"360\"", xaml);
@@ -188,7 +206,38 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.DoesNotContain("OpenLastFolderButton", xaml);
         Assert.DoesNotContain("최근 저장 폴더 열기", xaml);
         Assert.DoesNotContain("저장폴더 열기", xaml);
+        Assert.Contains("SaveRecordingButton", xaml);
+        Assert.Contains("CancelRecordingSaveButton", xaml);
         Assert.Contains("저장 위치 선택", xaml);
+    }
+
+    [Fact]
+    public void RecordingSaveDialog_Closes_With_Escape_And_Uses_Blank_Surface_Window_Drag()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+
+        Assert.Contains("SaveWindowRoot_KeyDown", code);
+        Assert.Contains("VirtualKey.Escape", code);
+        Assert.Contains("CancelSaveAndClose();", code);
+        Assert.Contains("_windowDragMoveController = new WindowDragMoveController(this, SaveWindowRoot);", code);
+        Assert.Contains("SaveWindowRoot_SizeChanged", code);
+        Assert.Contains("_windowDragMoveController.UpdateDragRegions();", code);
+        Assert.Contains("_windowDragMoveController.Dispose();", code);
+    }
+
+    [Fact]
+    public void IndependentSaveWindows_Use_Shared_Blank_Surface_Drag_Controller()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "WindowDragMoveController.cs"));
+
+        Assert.Contains("InputNonClientPointerSource.GetForWindowId(window.AppWindow.Id)", code);
+        Assert.Contains("SetRegionRects(NonClientRegionKind.Caption", code);
+        Assert.Contains("ClearRegionRects(NonClientRegionKind.Caption)", code);
+        Assert.Contains("AddCaptionRegion", code);
+        Assert.Contains("WindowRoot_SizeChanged", code);
+        Assert.DoesNotContain("AppWindow.Move", code);
+        Assert.DoesNotContain("GetCursorPos", code);
+        Assert.DoesNotContain("IsInteractiveSource", code);
     }
 
     [Fact]
@@ -230,6 +279,17 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.True(
             normalizedCode.IndexOf("BitrateSlider.Value = 1d;", StringComparison.Ordinal)
             < normalizedCode.IndexOf("BitrateSlider.Minimum = 1d;", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RecordingPage_Uses_Independent_Save_Window_Result_Instead_Of_ContentDialog()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("await dialog.ShowSaveWindowAsync();", code);
+        Assert.DoesNotContain("dialog.ShowAsync()", code);
+        Assert.DoesNotContain("ContentDialogResult", code);
+        Assert.DoesNotContain("XamlRoot = XamlRoot", code);
     }
 
     [Fact]

@@ -1,24 +1,29 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<ContentDialog
+<Window
     x:Class="EzShot.App.Views.RecordingSaveDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="녹화 저장"
-    CloseButtonText="취소"
-    DefaultButton="Primary"
-    FontFamily="{StaticResource AppFontFamily}"
-    MinHeight="620"
-    MinWidth="1120"
-    PrimaryButtonText="저장 위치 선택"
-    Width="1120">
-    <ContentDialog.Resources>
-        <x:Double x:Key="ContentDialogMaxWidth">1120</x:Double>
-    </ContentDialog.Resources>
+    Title="녹화 저장">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
 
-    <Grid RowSpacing="16">
+    <Grid
+        x:Name="SaveWindowRoot"
+        Padding="24"
+        Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+        RowSpacing="18"
+        SizeChanged="SaveWindowRoot_SizeChanged">
         <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+
+        <Grid
+            x:Name="HiddenTitleBar"
+            Height="1"
+            VerticalAlignment="Top"
+            Background="Transparent" />
 
         <Grid ColumnSpacing="18">
             <Grid.ColumnDefinitions>
@@ -121,8 +126,29 @@
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap" />
                 </StackPanel>
-
             </StackPanel>
         </Grid>
+
+        <Grid
+            Grid.Row="1"
+            ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Button
+                x:Name="SaveRecordingButton"
+                Grid.Column="0"
+                HorizontalAlignment="Stretch"
+                Click="SaveRecordingButton_Click"
+                Content="저장 위치 선택" />
+            <Button
+                x:Name="CancelRecordingSaveButton"
+                Grid.Column="1"
+                HorizontalAlignment="Stretch"
+                Click="CancelRecordingSaveButton_Click"
+                Content="취소" />
+        </Grid>
     </Grid>
-</ContentDialog>
+</Window>
