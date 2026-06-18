@@ -7,46 +7,98 @@
     CloseButtonText="취소"
     DefaultButton="Primary"
     FontFamily="{StaticResource AppFontFamily}"
+    MinWidth="900"
     PrimaryButtonText="저장 위치 선택">
-    <StackPanel Spacing="16">
-        <TextBlock
-            x:Name="DurationText"
-            FontWeight="SemiBold"
-            TextWrapping="Wrap" />
+    <Grid RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-        <ComboBox
-            x:Name="FormatComboBox"
-            MinWidth="280"
-            Header="파일 형식"
-            SelectedIndex="0">
-            <ComboBoxItem Content="MP4 동영상 (*.mp4)" />
-            <ComboBoxItem Content="GIF 이미지 (*.gif)" />
-        </ComboBox>
+        <Grid ColumnSpacing="18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.35*" />
+                <ColumnDefinition Width="0.9*" />
+            </Grid.ColumnDefinitions>
 
-        <ComboBox
-            x:Name="PresetComboBox"
-            MinWidth="280"
-            Header="품질 프리셋"
-            SelectedIndex="1">
-            <ComboBoxItem Content="작은 용량" />
-            <ComboBoxItem Content="균형" />
-            <ComboBoxItem Content="고화질" />
-        </ComboBox>
+            <StackPanel Grid.Column="0" Spacing="8">
+                <TextBlock
+                    FontWeight="SemiBold"
+                    Text="미리보기" />
+                <Grid
+                    MinHeight="260"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <MediaPlayerElement
+                        x:Name="PreviewPlayer"
+                        AreTransportControlsEnabled="True"
+                        AutoPlay="False"
+                        Visibility="Collapsed" />
+                    <TextBlock
+                        x:Name="PreviewStatusText"
+                        Margin="18"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="미리보기 생성 중..."
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                </Grid>
+            </StackPanel>
 
-        <StackPanel Spacing="6">
-            <TextBlock
-                x:Name="QualitySummaryText"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                TextWrapping="Wrap" />
-            <TextBlock
-                x:Name="EstimatedSizeText"
-                FontSize="18"
-                FontWeight="SemiBold"
-                TextWrapping="Wrap" />
-            <TextBlock
-                x:Name="AudioPolicyText"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                TextWrapping="Wrap" />
-        </StackPanel>
-    </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="16">
+                <TextBlock
+                    x:Name="DurationText"
+                    FontWeight="SemiBold"
+                    TextWrapping="Wrap" />
+
+                <ComboBox
+                    x:Name="FormatComboBox"
+                    MinWidth="280"
+                    Header="파일 형식"
+                    SelectedIndex="0">
+                    <ComboBoxItem Content="MP4 동영상 (*.mp4)" />
+                    <ComboBoxItem Content="GIF 이미지 (*.gif)" />
+                </ComboBox>
+
+                <ComboBox
+                    x:Name="PresetComboBox"
+                    MinWidth="280"
+                    Header="용량 프리셋"
+                    SelectedIndex="1">
+                    <ComboBoxItem Content="작은 용량" />
+                    <ComboBoxItem Content="균형" />
+                    <ComboBoxItem Content="고화질" />
+                </ComboBox>
+
+                <StackPanel Spacing="6">
+                    <TextBlock
+                        x:Name="QualitySummaryText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="EstimatedSizeText"
+                        FontSize="18"
+                        FontWeight="SemiBold"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="AudioPolicyText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <Button
+                    x:Name="OpenLastFolderButton"
+                    Click="OpenLastFolderButton_Click"
+                    Content="최근 저장 폴더 열기"
+                    HorizontalAlignment="Left" />
+
+                <TextBlock
+                    x:Name="FolderStatusText"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+    </Grid>
 </ContentDialog>

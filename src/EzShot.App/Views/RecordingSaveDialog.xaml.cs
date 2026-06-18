@@ -1,6 +1,10 @@
 using EzShot.Core.Capture;
 using EzShot.Core.Recording;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using System.Diagnostics;
+using Windows.Media.Core;
+using Windows.Storage;
 
 namespace EzShot.App.Views;
 
@@ -9,8 +13,30 @@ public sealed partial class RecordingSaveDialog : ContentDialog
     private readonly TimeSpan _duration;
     private readonly ScreenRect _sourceRect;
     private readonly bool _includeSystemAudio;
+    private readonly Func<CancellationToken, Task<string>> _createPreviewAsync;
+    private readonly string? _lastRecordingSaveDirectory;
+    private readonly CancellationTokenSource _previewCancellation = new();
+
+    private string? _previewPath;
+    private bool _isClosed;
 
     public RecordingSaveDialog(TimeSpan duration, ScreenRect sourceRect, bool includeSystemAudio)
+        : this(
+            duration,
+            sourceRect,
+            includeSystemAudio,
+            _ => Task.FromException<string>(
+                new InvalidOperationException("미리보기 생성 함수가 연결되지 않았습니다.")),
+            null)
+    {
+    }
+
+    public RecordingSaveDialog(
+        TimeSpan duration,
+        ScreenRect sourceRect,
+        bool includeSystemAudio,
+        Func<CancellationToken, Task<string>> createPreviewAsync,
+        string? lastRecordingSaveDirectory)
     {
         if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
         {
@@ -22,10 +48,15 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         _duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
         _sourceRect = sourceRect;
         _includeSystemAudio = includeSystemAudio;
+        _createPreviewAsync = createPreviewAsync ?? throw new ArgumentNullException(nameof(createPreviewAsync));
+        _lastRecordingSaveDirectory = lastRecordingSaveDirectory;
 
         DurationText.Text = $"녹화 시간: {FormatDuration(_duration)}";
         FormatComboBox.SelectionChanged += SaveOption_SelectionChanged;
         PresetComboBox.SelectionChanged += SaveOption_SelectionChanged;
+        Loaded += RecordingSaveDialog_Loaded;
+        Closed += RecordingSaveDialog_Closed;
+        OpenLastFolderButton.IsEnabled = CanOpenFolder(_lastRecordingSaveDirectory);
         UpdateEstimate();
     }
 
@@ -40,6 +71,8 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         _ => RecordingPreset.Balanced
     };
 
+    public string? PreviewPath => _previewPath;
+
     public RecordingSaveSelection CreateSelection()
     {
         var preset = SelectedPreset;
@@ -48,9 +81,84 @@ public sealed partial class RecordingSaveDialog : ContentDialog
             : RecordingSaveSelection.ForMp4(preset, CreateMp4Quality(_sourceRect, preset, _includeSystemAudio));
     }
 
+    private void RecordingSaveDialog_Loaded(object sender, RoutedEventArgs e)
+    {
+        _ = LoadPreviewAsync();
+    }
+
+    private void RecordingSaveDialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        _isClosed = true;
+        _previewCancellation.Cancel();
+        PreviewPlayer.Source = null;
+        _previewCancellation.Dispose();
+    }
+
+    private async Task LoadPreviewAsync()
+    {
+        var cancellationToken = _previewCancellation.Token;
+        PreviewPlayer.Visibility = Visibility.Collapsed;
+        PreviewStatusText.Visibility = Visibility.Visible;
+        PreviewStatusText.Text = "미리보기 생성 중...";
+
+        try
+        {
+            _previewPath = await _createPreviewAsync(cancellationToken).ConfigureAwait(true);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_isClosed)
+            {
+                return;
+            }
+
+            var file = await StorageFile.GetFileFromPathAsync(_previewPath);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_isClosed)
+            {
+                return;
+            }
+
+            PreviewPlayer.Source = MediaSource.CreateFromStorageFile(file);
+            PreviewPlayer.Visibility = Visibility.Visible;
+            PreviewStatusText.Visibility = Visibility.Collapsed;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            PreviewPlayer.Visibility = Visibility.Collapsed;
+            PreviewStatusText.Visibility = Visibility.Visible;
+            PreviewStatusText.Text = $"미리보기를 생성할 수 없습니다. 저장은 계속 진행할 수 있습니다.{Environment.NewLine}{ex.Message}";
+        }
+    }
+
     private void SaveOption_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         UpdateEstimate();
+    }
+
+    private void OpenLastFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanOpenFolder(_lastRecordingSaveDirectory))
+        {
+            FolderStatusText.Text = "최근 저장 폴더가 없습니다.";
+            OpenLastFolderButton.IsEnabled = false;
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = _lastRecordingSaveDirectory!,
+                UseShellExecute = true
+            });
+            FolderStatusText.Text = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            FolderStatusText.Text = $"저장 폴더를 열 수 없습니다. {ex.Message}";
+        }
     }
 
     private void UpdateEstimate()
@@ -71,6 +179,11 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         QualitySummaryText.Text = FormatGifSummary(selection.GifQuality);
         EstimatedSizeText.Text = $"예상 용량: {FormatBytes(range.MinBytes)} - {FormatBytes(range.MaxBytes)}";
         AudioPolicyText.Text = "GIF 저장은 오디오를 포함하지 않습니다.";
+    }
+
+    private static bool CanOpenFolder(string? folderPath)
+    {
+        return !string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath);
     }
 
     private static Mp4Quality CreateMp4Quality(ScreenRect sourceRect, RecordingPreset preset, bool includeSystemAudio)
