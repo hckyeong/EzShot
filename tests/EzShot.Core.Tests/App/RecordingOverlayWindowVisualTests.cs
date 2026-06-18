@@ -167,6 +167,38 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("TryStopRecordingFromEscape", code);
     }
 
+    [Fact]
+    public void RecordingSaveDialog_Contains_Preview_Player_And_Save_Folder_Button()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+
+        Assert.Contains("MediaPlayerElement", xaml);
+        Assert.Contains("PreviewStatusText", xaml);
+        Assert.Contains("미리보기 생성 중...", xaml);
+        Assert.Contains("최근 저장 폴더 열기", xaml);
+        Assert.Contains("저장 위치 선택", xaml);
+    }
+
+    [Fact]
+    public void RecordingPage_Passes_Async_Preview_Creation_To_Save_Dialog()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("CreateRecordingPreviewAsync", code);
+        Assert.Contains("AppServices.CreateRecordingPreviewService()", code);
+        Assert.Contains("dialog.PreviewPath", code);
+        Assert.Contains("DeletePreviewIfExists", code);
+    }
+
+    [Fact]
+    public void RecordingPage_Updates_Last_Save_Folder_After_Successful_Save()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);", code);
+        Assert.Contains("AppServices.LastRecordingSaveDirectory", code);
+    }
+
     private static string FindAppFilePath(string directoryName, string fileName)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
