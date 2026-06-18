@@ -1,11 +1,13 @@
 using EzShot.App.Overlays;
 using EzShot.App.Services;
 using EzShot.Core.Capture;
+using EzShot.Core.Display;
 using EzShot.Core.Recording;
 using EzShot.Infrastructure.Recording;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -14,8 +16,6 @@ namespace EzShot.App.Views;
 
 public sealed partial class RecordingPage : Page
 {
-    private const int RawRecordingFrameRate = FfmpegScreenRecorder.DefaultFrameRate;
-
     private FfmpegRecordingSession? _recordingSession;
     private RecordingOverlayWindow? _recordingOverlay;
     private RecordingEscapeStopHook? _escapeStopHook;
@@ -25,6 +25,8 @@ public sealed partial class RecordingPage : Page
     public RecordingPage()
     {
         InitializeComponent();
+        SelectConfiguredRecordingFrameRate();
+        LoadMonitorList();
         InitializeRecordingState();
     }
 
@@ -51,9 +53,32 @@ public sealed partial class RecordingPage : Page
         await StartFullScreenRecordingAsync();
     }
 
-    private async void StopRecordingButton_Click(object sender, RoutedEventArgs e)
+    private async void MonitorRecordingButton_Click(object sender, RoutedEventArgs e)
     {
-        await StopRecordingAsync();
+        await StartMonitorRecordingAsync();
+    }
+
+    private void OpenSaveFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanOpenRecordingSaveFolder())
+        {
+            SetStatus("저장 폴더가 없습니다.");
+            OpenSaveFolderButton.IsEnabled = false;
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = AppServices.LastRecordingSaveDirectory!,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"저장 폴더를 열 수 없습니다. {ex.Message}");
+        }
     }
 
     private async Task StartAreaRecordingAsync()
@@ -121,6 +146,37 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    private async Task StartMonitorRecordingAsync()
+    {
+        if (_isBusy || _recordingSession is not null)
+        {
+            return;
+        }
+
+        if (RecordingMonitorComboBox.SelectedItem is not DisplayMonitor monitor)
+        {
+            SetStatus("녹화할 모니터를 선택하세요.");
+            return;
+        }
+
+        var mainWindow = AppServices.MainWindow;
+
+        try
+        {
+            SetControls(isRecording: false, isBusy: true);
+            MinimizeMainWindowForRecording(mainWindow);
+            await Task.Delay(120);
+
+            StartRecording(monitor.Bounds, "선택 모니터 녹화");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
+            RestoreMainWindowIfNotRecording(mainWindow);
+            SetControls(isRecording: false, isBusy: false);
+        }
+    }
+
     private void StartRecording(ScreenRect rect, string modeName)
     {
         var recorder = AppServices.CreateScreenRecorder();
@@ -141,7 +197,7 @@ public sealed partial class RecordingPage : Page
             _recordingSession = recorder.StartRawVideoRecording(
                 rawVideoPath,
                 rect,
-                RawRecordingFrameRate,
+                SelectedRecordingFrameRate,
                 drawMouse: true);
 
             SetStatus($"{modeName} 중입니다. 중지하면 저장 옵션을 선택합니다.");
@@ -154,6 +210,47 @@ public sealed partial class RecordingPage : Page
             CloseRecordingOverlay();
             AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
             throw;
+        }
+    }
+
+    private int SelectedRecordingFrameRate
+    {
+        get
+        {
+            if (RecordingFrameRateComboBox.SelectedItem is ComboBoxItem item
+                && int.TryParse(item.Content?.ToString(), out var frameRate)
+                && frameRate > 0)
+            {
+                return frameRate;
+            }
+
+            return AppServices.CurrentSettings.RecordingFrameRate;
+        }
+    }
+
+    private void SelectConfiguredRecordingFrameRate()
+    {
+        var configuredFrameRate = AppServices.CurrentSettings.RecordingFrameRate;
+        for (var index = 0; index < RecordingFrameRateComboBox.Items.Count; index++)
+        {
+            if (RecordingFrameRateComboBox.Items[index] is ComboBoxItem item
+                && int.TryParse(item.Content?.ToString(), out var frameRate)
+                && frameRate == configuredFrameRate)
+            {
+                RecordingFrameRateComboBox.SelectedIndex = index;
+                return;
+            }
+        }
+    }
+
+    private void LoadMonitorList()
+    {
+        var monitors = AppServices.DisplayMonitors.GetMonitors();
+        RecordingMonitorComboBox.ItemsSource = monitors;
+
+        if (monitors.Count > 0)
+        {
+            RecordingMonitorComboBox.SelectedIndex = 0;
         }
     }
 
@@ -236,8 +333,7 @@ public sealed partial class RecordingPage : Page
                 rawVideoPath,
                 sourceRect,
                 sourceFrameRate,
-                cancellationToken),
-            AppServices.LastRecordingSaveDirectory)
+                cancellationToken))
         {
             XamlRoot = XamlRoot
         };
@@ -449,6 +545,12 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    private static bool CanOpenRecordingSaveFolder()
+    {
+        return !string.IsNullOrWhiteSpace(AppServices.LastRecordingSaveDirectory)
+            && Directory.Exists(AppServices.LastRecordingSaveDirectory);
+    }
+
     private void SetControls(bool isRecording, bool isBusy)
     {
         _isBusy = isBusy;
@@ -456,7 +558,10 @@ public sealed partial class RecordingPage : Page
         var canStart = !isBusy && !isRecording && AppServices.FfmpegPath is not null;
         AreaRecordingButton.IsEnabled = canStart;
         FullScreenRecordingButton.IsEnabled = canStart;
-        StopRecordingButton.IsEnabled = !isBusy && isRecording;
+        MonitorRecordingButton.IsEnabled = canStart && RecordingMonitorComboBox.SelectedItem is not null;
+        RecordingFrameRateComboBox.IsEnabled = canStart;
+        RecordingMonitorComboBox.IsEnabled = canStart;
+        OpenSaveFolderButton.IsEnabled = !isBusy && CanOpenRecordingSaveFolder();
     }
 
     private void SetStatus(string message)
