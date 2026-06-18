@@ -55,16 +55,15 @@ public sealed partial class CapturePage : Page
         {
             var pngBytes = AppServices.ScreenshotCapture.CaptureFullScreenPng();
             return AddHistoryAsync("전체 화면 캡처", pngBytes);
-        });
+        }, hideMainWindowBeforeAction: true);
     }
 
     private static async Task<ScreenRect?> SelectCaptureRectAsync(ScreenRect? initialRect = null)
     {
-        var overlay = new CaptureOverlayWindow(initialRect);
-        return await overlay.SelectAsync();
+        return await AreaSelectionService.SelectAsync(initialRect);
     }
 
-    private async Task RunCaptureAsync(Func<Task> captureAction)
+    private async Task RunCaptureAsync(Func<Task> captureAction, bool hideMainWindowBeforeAction = false)
     {
         SetButtonsEnabled(false);
         SetStatus("캡처 준비 중입니다.");
@@ -73,8 +72,11 @@ public sealed partial class CapturePage : Page
 
         try
         {
-            mainWindow?.AppWindow.Hide();
-            await Task.Delay(120);
+            if (hideMainWindowBeforeAction)
+            {
+                await AreaSelectionService.HideMainWindowForAreaSelectionAsync(mainWindow);
+            }
+
             await captureAction();
         }
         catch (Exception ex)

@@ -1,77 +1,94 @@
 using System.Runtime.InteropServices;
 using EzShot.Core.Capture;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace EzShot.App.Overlays;
 
 public sealed partial class RecordingOverlayWindow : Window
 {
+    private const int BorderThickness = 6;
+    private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
+    private const int DwmWindowAttributeWindowCornerPreference = 33;
+    private const int DwmWindowAttributeBorderColor = 34;
+    private const int DwmWindowCornerPreferenceDoNotRound = 1;
+    private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
-    private const int SmXVirtualScreen = 76;
-    private const int SmYVirtualScreen = 77;
-    private const int SmCxVirtualScreen = 78;
-    private const int SmCyVirtualScreen = 79;
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoActivate = 0x0010;
+    private const uint SwpFrameChanged = 0x0020;
     private const uint SwpShowWindow = 0x0040;
-    private const uint WdaExcludeFromCapture = 0x00000011;
     private const uint WmNchittest = 0x0084;
     private const nint HwndTopmost = -1;
     private const nint HtTransparent = -1;
     private const nint OverlaySubclassId = 1;
-    private const nint WsExLayered = 0x00080000;
-    private const nint WsExTransparent = 0x00000020;
+    private const int RgnDiff = 4;
+    private const int RgnError = 0;
+    private const nint WsBorder = 0x00800000;
+    private const nint WsCaption = 0x00C00000;
+    private const nint WsDlgFrame = 0x00400000;
+    private const nint WsMaximizeBox = 0x00010000;
+    private const nint WsMinimizeBox = 0x00020000;
+    private const nint WsSysMenu = 0x00080000;
+    private const nint WsThickFrame = 0x00040000;
     private const nint WsExToolWindow = 0x00000080;
     private const nint WsExNoActivate = 0x08000000;
+    private const nint FramelessStyleMask =
+        WsBorder |
+        WsCaption |
+        WsDlgFrame |
+        WsMaximizeBox |
+        WsMinimizeBox |
+        WsSysMenu |
+        WsThickFrame;
+    private static readonly Color PulseBrightColor = Color.FromArgb(255, 255, 0, 0);
+    private static readonly Color PulseDimColor = Color.FromArgb(255, 176, 0, 0);
 
+    private readonly DispatcherQueueTimer _pulseTimer;
     private readonly SubclassProc _subclassProc;
     private readonly nint _hwnd;
-    private RectInt32 _overlayBounds;
-    private ScreenRect _region;
+    private bool _isPulseBright = true;
 
     public RecordingOverlayWindow(ScreenRect rect)
     {
         InitializeComponent();
 
-        _region = rect;
         _subclassProc = OverlaySubclassProc;
         _hwnd = WindowNative.GetWindowHandle(this);
-        _overlayBounds = GetVirtualScreenBounds();
+        _pulseTimer = DispatcherQueue.CreateTimer();
 
         ConfigureWindow();
+        SetRegion(rect);
 
-        OverlayCanvas.Loaded += OverlayCanvas_Loaded;
         Closed += RecordingOverlayWindow_Closed;
+
+        _pulseTimer.Interval = TimeSpan.FromMilliseconds(550);
+        _pulseTimer.Tick += PulseTimer_Tick;
+        _pulseTimer.Start();
+    }
+
+    public void ShowOverlay()
+    {
+        Activate();
+
+        MoveToTopmost();
+        ApplyPulseColor(CurrentPulseColor);
     }
 
     public void SetRegion(ScreenRect rect)
     {
-        _region = rect;
+        var outerBounds = CreateOuterBounds(rect);
 
-        if (OverlayCanvas.XamlRoot is null)
-        {
-            return;
-        }
-
-        ApplyRegion();
-    }
-
-    private void ApplyRegion()
-    {
-        _overlayBounds = GetVirtualScreenBounds();
-        AppWindow.MoveAndResize(_overlayBounds);
+        AppWindow.MoveAndResize(outerBounds);
+        ApplyWindowRegion(outerBounds);
         MoveToTopmost();
-
-        var scale = GetRasterizationScale();
-        Canvas.SetLeft(RecordingRectangle, (_region.X - _overlayBounds.X) / scale);
-        Canvas.SetTop(RecordingRectangle, (_region.Y - _overlayBounds.Y) / scale);
-        RecordingRectangle.Width = _region.Width / scale;
-        RecordingRectangle.Height = _region.Height / scale;
+        ApplyPulseColor(CurrentPulseColor);
     }
 
     private void ConfigureWindow()
@@ -87,30 +104,32 @@ public sealed partial class RecordingOverlayWindow : Window
         }
 
         AppWindow.IsShownInSwitchers = false;
-        AppWindow.MoveAndResize(_overlayBounds);
+
+        var currentWindowStyle = GetWindowStyle(_hwnd);
+        SetWindowStyle(_hwnd, currentWindowStyle & ~FramelessStyleMask);
 
         var currentStyle = GetExtendedWindowStyle(_hwnd);
-        SetExtendedWindowStyle(_hwnd, currentStyle | WsExLayered | WsExTransparent | WsExToolWindow | WsExNoActivate);
+        SetExtendedWindowStyle(_hwnd, currentStyle | WsExToolWindow | WsExNoActivate);
+        ApplyDwmVisualCleanup();
+        ApplyWindowStyleChanges();
 
         if (!SetWindowSubclass(_hwnd, _subclassProc, OverlaySubclassId, 0))
         {
-            throw new InvalidOperationException("녹화 영역 오버레이를 클릭 통과 창으로 설정하지 못했습니다.");
-        }
-
-        if (!SetWindowDisplayAffinity(_hwnd, WdaExcludeFromCapture))
-        {
-            throw new InvalidOperationException("녹화 영역 오버레이를 캡처 제외 창으로 설정하지 못했습니다.");
+            throw new InvalidOperationException("녹화 영역 표시 창을 마우스 입력 통과 창으로 설정하지 못했습니다.");
         }
     }
 
-    private void OverlayCanvas_Loaded(object sender, RoutedEventArgs e)
+    private void PulseTimer_Tick(DispatcherQueueTimer sender, object args)
     {
-        ApplyRegion();
+        _isPulseBright = !_isPulseBright;
+        ApplyPulseColor(CurrentPulseColor);
     }
 
     private void RecordingOverlayWindow_Closed(object sender, WindowEventArgs args)
     {
-        OverlayCanvas.Loaded -= OverlayCanvas_Loaded;
+        _pulseTimer.Stop();
+        _pulseTimer.Tick -= PulseTimer_Tick;
+
         Closed -= RecordingOverlayWindow_Closed;
         RemoveWindowSubclass(_hwnd, _subclassProc, OverlaySubclassId);
     }
@@ -131,11 +150,6 @@ public sealed partial class RecordingOverlayWindow : Window
         return DefSubclassProc(hwnd, message, wParam, lParam);
     }
 
-    private double GetRasterizationScale()
-    {
-        return OverlayCanvas.XamlRoot?.RasterizationScale ?? 1d;
-    }
-
     private void MoveToTopmost()
     {
         SetWindowPos(
@@ -148,17 +162,96 @@ public sealed partial class RecordingOverlayWindow : Window
             SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
     }
 
-    private static RectInt32 GetVirtualScreenBounds()
+    private static RectInt32 CreateOuterBounds(ScreenRect rect)
     {
         return new RectInt32(
-            GetSystemMetrics(SmXVirtualScreen),
-            GetSystemMetrics(SmYVirtualScreen),
-            GetSystemMetrics(SmCxVirtualScreen),
-            GetSystemMetrics(SmCyVirtualScreen));
+            rect.X - BorderThickness,
+            rect.Y - BorderThickness,
+            rect.Width + (BorderThickness * 2),
+            rect.Height + (BorderThickness * 2));
     }
 
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
+    private static RectInt32 CreateInnerRegionBounds(RectInt32 outerBounds)
+    {
+        return new RectInt32(
+            BorderThickness,
+            BorderThickness,
+            Math.Max(0, outerBounds.Width - (BorderThickness * 2)),
+            Math.Max(0, outerBounds.Height - (BorderThickness * 2)));
+    }
+
+    private void ApplyWindowRegion(RectInt32 outerBounds)
+    {
+        var outerRegion = CreateRectRgn(0, 0, outerBounds.Width, outerBounds.Height);
+        if (outerRegion == nint.Zero)
+        {
+            throw new InvalidOperationException("녹화 영역 표시 창의 외곽 영역을 만들지 못했습니다.");
+        }
+
+        var innerBounds = CreateInnerRegionBounds(outerBounds);
+        var innerRegion = CreateRectRgn(
+            innerBounds.X,
+            innerBounds.Y,
+            innerBounds.X + innerBounds.Width,
+            innerBounds.Y + innerBounds.Height);
+
+        if (innerRegion == nint.Zero)
+        {
+            DeleteObject(outerRegion);
+            throw new InvalidOperationException("녹화 영역 표시 창의 내부 제외 영역을 만들지 못했습니다.");
+        }
+
+        if (CombineRgn(outerRegion, outerRegion, innerRegion, RgnDiff) == RgnError)
+        {
+            DeleteObject(innerRegion);
+            DeleteObject(outerRegion);
+            throw new InvalidOperationException("녹화 영역 표시 창의 사각형 테두리 영역을 만들지 못했습니다.");
+        }
+
+        DeleteObject(innerRegion);
+
+        if (!SetWindowRgn(_hwnd, outerRegion, true))
+        {
+            DeleteObject(outerRegion);
+            throw new InvalidOperationException("녹화 영역 표시 창의 사각형 테두리를 적용하지 못했습니다.");
+        }
+    }
+
+    private Color CurrentPulseColor => _isPulseBright ? PulseBrightColor : PulseDimColor;
+
+    private void ApplyPulseColor(Color color)
+    {
+        RecordingBorderSegment.Fill = new SolidColorBrush(color);
+    }
+
+    private void ApplyWindowStyleChanges()
+    {
+        SetWindowPos(
+            _hwnd,
+            HwndTopmost,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpFrameChanged);
+    }
+
+    private void ApplyDwmVisualCleanup()
+    {
+        var noBorderColor = DwmColorNone;
+        _ = DwmSetWindowAttribute(
+            _hwnd,
+            DwmWindowAttributeBorderColor,
+            ref noBorderColor,
+            Marshal.SizeOf<int>());
+
+        var cornerPreference = DwmWindowCornerPreferenceDoNotRound;
+        _ = DwmSetWindowAttribute(
+            _hwnd,
+            DwmWindowAttributeWindowCornerPreference,
+            ref cornerPreference,
+            Marshal.SizeOf<int>());
+    }
 
     private delegate nint SubclassProc(
         nint hwnd,
@@ -175,6 +268,13 @@ public sealed partial class RecordingOverlayWindow : Window
             : GetWindowLong(hwnd, GwlExStyle);
     }
 
+    private static nint GetWindowStyle(nint hwnd)
+    {
+        return nint.Size == 8
+            ? GetWindowLongPtr(hwnd, GwlStyle)
+            : GetWindowLong(hwnd, GwlStyle);
+    }
+
     private static void SetExtendedWindowStyle(nint hwnd, nint style)
     {
         if (nint.Size == 8)
@@ -184,6 +284,17 @@ public sealed partial class RecordingOverlayWindow : Window
         }
 
         SetWindowLong(hwnd, GwlExStyle, style.ToInt32());
+    }
+
+    private static void SetWindowStyle(nint hwnd, nint style)
+    {
+        if (nint.Size == 8)
+        {
+            SetWindowLongPtr(hwnd, GwlStyle, style);
+            return;
+        }
+
+        SetWindowLong(hwnd, GwlStyle, style.ToInt32());
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
@@ -199,9 +310,6 @@ public sealed partial class RecordingOverlayWindow : Window
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint newLong);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
-
-    [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(
         nint hwnd,
         nint hwndInsertAfter,
@@ -210,6 +318,25 @@ public sealed partial class RecordingOverlayWindow : Window
         int cx,
         int cy,
         uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowRgn(nint hwnd, nint region, bool redraw);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int CombineRgn(nint destinationRegion, nint sourceRegion1, nint sourceRegion2, int combineMode);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool DeleteObject(nint graphicsObject);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(
+        nint hwnd,
+        int attribute,
+        ref int attributeValue,
+        int attributeSize);
 
     [DllImport("comctl32.dll", SetLastError = true)]
     private static extern bool SetWindowSubclass(
@@ -226,4 +353,5 @@ public sealed partial class RecordingOverlayWindow : Window
 
     [DllImport("comctl32.dll")]
     private static extern nint DefSubclassProc(nint hwnd, uint message, nint wParam, nint lParam);
+
 }
