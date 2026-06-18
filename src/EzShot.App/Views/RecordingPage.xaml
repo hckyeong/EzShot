@@ -23,16 +23,6 @@
             </StackPanel>
 
             <StackPanel Spacing="12">
-                <ComboBox
-                    x:Name="RecordingFrameRateComboBox"
-                    MinWidth="220"
-                    Header="원본 녹화 FPS"
-                    SelectedIndex="2">
-                    <ComboBoxItem Content="15" />
-                    <ComboBoxItem Content="24" />
-                    <ComboBoxItem Content="30" />
-                    <ComboBoxItem Content="60" />
-                </ComboBox>
                 <Button
                     x:Name="AreaRecordingButton"
                     MinWidth="180"
@@ -43,16 +33,48 @@
                     MinWidth="180"
                     Click="FullScreenRecordingButton_Click"
                     Content="전체 화면 녹화" />
-                <ComboBox
-                    x:Name="RecordingMonitorComboBox"
-                    MinWidth="220"
-                    DisplayMemberPath="Name"
-                    Header="모니터 선택" />
-                <Button
-                    x:Name="MonitorRecordingButton"
-                    MinWidth="180"
-                    Click="MonitorRecordingButton_Click"
-                    Content="선택 모니터 녹화" />
+                <Grid
+                    x:Name="MonitorRecordingRow"
+                    ColumnSpacing="12"
+                    RowSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        FontWeight="SemiBold"
+                        Text="모니터 선택" />
+                    <TextBlock
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        IsHitTestVisible="False"
+                        Opacity="0"
+                        Text="모니터 선택" />
+                    <ComboBox
+                        x:Name="RecordingMonitorComboBox"
+                        Grid.Row="1"
+                        Grid.Column="0"
+                        Height="36"
+                        MinWidth="0"
+                        HorizontalAlignment="Stretch"
+                        DisplayMemberPath="Name" />
+                    <Button
+                        x:Name="MonitorRecordingButton"
+                        Grid.Row="1"
+                        Grid.Column="1"
+                        Height="36"
+                        MinWidth="0"
+                        HorizontalAlignment="Stretch"
+                        Click="MonitorRecordingButton_Click"
+                        Content="선택 모니터 녹화" />
+                </Grid>
                 <Button
                     x:Name="OpenSaveFolderButton"
                     MinWidth="180"
