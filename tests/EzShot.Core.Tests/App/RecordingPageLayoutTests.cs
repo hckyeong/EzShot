@@ -8,35 +8,45 @@ public sealed class RecordingPageLayoutTests
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     [Fact]
-    public void RecordingPage_Contains_Source_Fps_Monitor_Recording_And_Save_Folder_Controls()
+    public void RecordingPage_Removes_Source_Fps_And_Aligns_Monitor_Recording_Controls()
     {
         var xaml = XDocument.Load(FindRecordingPageXamlPath());
 
-        Assert.NotNull(FindElementByName(xaml.Root!, "RecordingFrameRateComboBox"));
+        Assert.Null(FindOptionalElementByName(xaml.Root!, "RecordingFrameRateComboBox"));
         Assert.NotNull(FindElementByName(xaml.Root!, "RecordingMonitorComboBox"));
         Assert.NotNull(FindElementByName(xaml.Root!, "MonitorRecordingButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "AreaRecordingButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "OpenSaveFolderButton"));
 
-        var frameRateComboBox = FindElementByName(xaml.Root!, "RecordingFrameRateComboBox");
-        Assert.Equal("원본 녹화 FPS", (string?)frameRateComboBox.Attribute("Header"));
-        var frameRates = frameRateComboBox
-            .Elements(Presentation + "ComboBoxItem")
-            .Select(element => (string?)element.Attribute("Content"))
+        var monitorRecordingRow = FindElementByName(xaml.Root!, "MonitorRecordingRow");
+        var columnWidths = monitorRecordingRow
+            .Element(Presentation + "Grid.ColumnDefinitions")!
+            .Elements(Presentation + "ColumnDefinition")
+            .Select(element => (string?)element.Attribute("Width"))
             .ToArray();
 
-        Assert.Contains("15", frameRates);
-        Assert.Contains("24", frameRates);
-        Assert.Contains("30", frameRates);
-        Assert.Contains("60", frameRates);
-        Assert.Equal("2", (string?)frameRateComboBox.Attribute("SelectedIndex"));
+        Assert.Equal(new[] { "*", "*" }, columnWidths);
 
         var monitorComboBox = FindElementByName(xaml.Root!, "RecordingMonitorComboBox");
-        Assert.Equal("모니터 선택", (string?)monitorComboBox.Attribute("Header"));
         Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));
+        Assert.Equal("0", (string?)monitorComboBox.Attribute("Grid.Column"));
+        Assert.Equal("1", (string?)monitorComboBox.Attribute("Grid.Row"));
+        Assert.Equal("0", (string?)monitorComboBox.Attribute("MinWidth"));
+        Assert.Equal("36", (string?)monitorComboBox.Attribute("Height"));
+        Assert.Equal("Stretch", (string?)monitorComboBox.Attribute("HorizontalAlignment"));
 
         var monitorRecordingButton = FindElementByName(xaml.Root!, "MonitorRecordingButton");
         Assert.Equal("선택 모니터 녹화", (string?)monitorRecordingButton.Attribute("Content"));
+        Assert.Equal("1", (string?)monitorRecordingButton.Attribute("Grid.Column"));
+        Assert.Equal("1", (string?)monitorRecordingButton.Attribute("Grid.Row"));
+        Assert.Equal("0", (string?)monitorRecordingButton.Attribute("MinWidth"));
+        Assert.Equal("36", (string?)monitorRecordingButton.Attribute("Height"));
+        Assert.Equal("Stretch", (string?)monitorRecordingButton.Attribute("HorizontalAlignment"));
+
+        var code = File.ReadAllText(FindRecordingPageCodePath());
+        Assert.DoesNotContain("RecordingFrameRateComboBox", code);
+        Assert.DoesNotContain("SelectConfiguredRecordingFrameRate", code);
+        Assert.Contains("AppServices.CurrentSettings.RecordingFrameRate", code);
 
         Assert.Empty(xaml.Descendants().Where(element => (string?)element.Attribute(Xaml + "Name") == "StopRecordingButton"));
     }
@@ -57,6 +67,13 @@ public sealed class RecordingPageLayoutTests
         return root
             .Descendants()
             .Single(element => (string?)element.Attribute(Xaml + "Name") == name);
+    }
+
+    private static XElement? FindOptionalElementByName(XElement root, string name)
+    {
+        return root
+            .Descendants()
+            .SingleOrDefault(element => (string?)element.Attribute(Xaml + "Name") == name);
     }
 
     private static string FindRecordingPageXamlPath()
