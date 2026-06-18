@@ -22,9 +22,20 @@ public static class AppServices
 
     public static ScreenRect? LastCaptureRect { get; set; }
 
+    public static string? LastRecordingSaveDirectory { get; set; }
+
     public static FfmpegScreenRecorder? CreateScreenRecorder()
     {
         return FfmpegPath is null ? null : new FfmpegScreenRecorder(FfmpegPath);
+    }
+
+    public static RecordingPreviewService? CreateRecordingPreviewService()
+    {
+        return FfmpegPath is null
+            ? null
+            : new RecordingPreviewService(
+                RecordingStore,
+                new FfmpegProcessRunner(FfmpegPath));
     }
 
     private static string? ResolveFfmpegPath()
