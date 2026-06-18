@@ -109,6 +109,40 @@ public static class FfmpegCommandBuilder
         });
     }
 
+    public static string BuildPreviewMp4Args(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        int inputFrameRate)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateFrameRate(inputFrameRate, nameof(inputFrameRate));
+
+        var previewFrameRate = Math.Min(inputFrameRate, 15);
+        var (width, height) = FitWithin(sourceRect.Width, sourceRect.Height, 1280, 720);
+        var videoFilter = $"scale={width}:{height}:flags=fast_bilinear,pad=ceil(iw/2)*2:ceil(ih/2)*2";
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            "-f rawvideo",
+            "-pix_fmt bgra",
+            $"-s {sourceRect.Width}x{sourceRect.Height}",
+            $"-r {inputFrameRate}",
+            $"-i {Quote(inputPath)}",
+            "-c:v libx264",
+            "-preset ultrafast",
+            "-crf 30",
+            $"-r {previewFrameRate}",
+            $"-vf {Quote(videoFilter)}",
+            "-pix_fmt yuv420p",
+            "-an",
+            Quote(outputPath)
+        });
+    }
+
     private static void ValidatePath(string path, string parameterName)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -151,6 +185,24 @@ public static class FfmpegCommandBuilder
         }
 
         ValidateFrameRate(quality.Fps, parameterName);
+    }
+
+    private static (int Width, int Height) FitWithin(
+        int sourceWidth,
+        int sourceHeight,
+        int maxWidth,
+        int maxHeight)
+    {
+        if (sourceWidth <= maxWidth && sourceHeight <= maxHeight)
+        {
+            return (sourceWidth, sourceHeight);
+        }
+
+        var scale = Math.Min((double)maxWidth / sourceWidth, (double)maxHeight / sourceHeight);
+        var width = Math.Max(1, (int)Math.Round(sourceWidth * scale));
+        var height = Math.Max(1, (int)Math.Round(sourceHeight * scale));
+
+        return (width, height);
     }
 
     private static string Quote(string value)

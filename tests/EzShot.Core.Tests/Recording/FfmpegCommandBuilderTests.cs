@@ -221,6 +221,144 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Equal("outputPath", exception.ParamName);
     }
 
+    [Fact]
+    public void BuildPreviewMp4Args_Uses_Raw_Input_And_Fast_Low_Cost_Output()
+    {
+        var rect = new ScreenRect(10, 20, 1920, 1080);
+
+        var args = FfmpegCommandBuilder.BuildPreviewMp4Args(
+            "temp.raw",
+            "preview.mp4",
+            rect,
+            inputFrameRate: 30);
+
+        Assert.Contains("-f rawvideo", args);
+        Assert.Contains("-pix_fmt bgra", args);
+        Assert.Contains("-s 1920x1080", args);
+        AssertAppearsBefore(args, "-r 30", "-i \"temp.raw\"");
+        Assert.Contains("-c:v libx264", args);
+        Assert.Contains("-preset ultrafast", args);
+        Assert.Contains("-crf 30", args);
+        Assert.Contains("-r 15", args);
+        Assert.Contains("scale=1280:720", args);
+        Assert.Contains("pad=ceil(iw/2)*2:ceil(ih/2)*2", args);
+        Assert.Contains("-pix_fmt yuv420p", args);
+        Assert.Contains("-an", args);
+        Assert.Contains("\"preview.mp4\"", args);
+    }
+
+    [Fact]
+    public void BuildPreviewMp4Args_Does_Not_Upscale_Small_Recordings()
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+
+        var args = FfmpegCommandBuilder.BuildPreviewMp4Args(
+            "temp.raw",
+            "preview.mp4",
+            rect,
+            inputFrameRate: 12);
+
+        Assert.Contains("scale=640:360", args);
+        Assert.Contains("-r 12", args);
+    }
+
+    [Fact]
+    public void BuildPreviewMp4Args_Fits_Wide_Recordings_Within_720p()
+    {
+        var rect = new ScreenRect(0, 0, 2560, 1080);
+
+        var args = FfmpegCommandBuilder.BuildPreviewMp4Args(
+            "temp.raw",
+            "preview.mp4",
+            rect,
+            inputFrameRate: 30);
+
+        Assert.Contains("scale=1280:540", args);
+    }
+
+    [Fact]
+    public void BuildPreviewMp4Args_Fits_Tall_Recordings_Within_720p()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1200);
+
+        var args = FfmpegCommandBuilder.BuildPreviewMp4Args(
+            "temp.raw",
+            "preview.mp4",
+            rect,
+            inputFrameRate: 30);
+
+        Assert.Contains("scale=1152:720", args);
+    }
+
+    [Fact]
+    public void BuildPreviewMp4Args_Quotes_Paths_With_Spaces()
+    {
+        var rect = new ScreenRect(0, 0, 1280, 720);
+
+        var args = FfmpegCommandBuilder.BuildPreviewMp4Args(
+            "C:\\temp video\\capture.raw",
+            "C:\\preview videos\\capture.preview.mp4",
+            rect,
+            inputFrameRate: 30);
+
+        Assert.Contains("\"C:\\temp video\\capture.raw\"", args);
+        Assert.Contains("\"C:\\preview videos\\capture.preview.mp4\"", args);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void BuildPreviewMp4Args_Throws_For_Empty_Input_Path(string inputPath)
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+
+        var exception = Assert.Throws<ArgumentException>(
+            () => FfmpegCommandBuilder.BuildPreviewMp4Args(inputPath, "preview.mp4", rect, 15));
+
+        Assert.Equal("inputPath", exception.ParamName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void BuildPreviewMp4Args_Throws_For_Empty_Output_Path(string outputPath)
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+
+        var exception = Assert.Throws<ArgumentException>(
+            () => FfmpegCommandBuilder.BuildPreviewMp4Args("temp.raw", outputPath, rect, 15));
+
+        Assert.Equal("outputPath", exception.ParamName);
+    }
+
+    [Theory]
+    [InlineData(0, 360)]
+    [InlineData(640, 0)]
+    [InlineData(-1, 360)]
+    [InlineData(640, -1)]
+    public void BuildPreviewMp4Args_Throws_For_Invalid_SourceRect(int width, int height)
+    {
+        var rect = new ScreenRect(0, 0, width, height);
+
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => FfmpegCommandBuilder.BuildPreviewMp4Args("temp.raw", "preview.mp4", rect, 15));
+
+        Assert.Equal("sourceRect", exception.ParamName);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void BuildPreviewMp4Args_Throws_For_Invalid_InputFrameRate(int inputFrameRate)
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => FfmpegCommandBuilder.BuildPreviewMp4Args("temp.raw", "preview.mp4", rect, inputFrameRate));
+
+        Assert.Equal("inputFrameRate", exception.ParamName);
+    }
+
     private static void AssertAppearsBefore(string args, string earlier, string later)
     {
         var earlierIndex = args.IndexOf(earlier, StringComparison.Ordinal);
