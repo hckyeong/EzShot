@@ -41,6 +41,39 @@ public sealed class CaptureHistoryDialogLayoutTests
             < normalizedCode.IndexOf("await OpenHistoryDialogAsync();", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void CapturePage_Opens_HistoryDialog_After_Main_Window_Is_Restored_When_Capture_Is_Added()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
+        var addHistoryStart = code.IndexOf("private async Task AddHistoryAsync", StringComparison.Ordinal);
+        var nextMethodStart = code.IndexOf("    private void SetButtonsEnabled", addHistoryStart, StringComparison.Ordinal);
+
+        Assert.True(addHistoryStart >= 0);
+        Assert.True(nextMethodStart > addHistoryStart);
+
+        var addHistoryMethod = code[addHistoryStart..nextMethodStart];
+        var addItemIndex = addHistoryMethod.IndexOf("AppServices.History.Add(item);", StringComparison.Ordinal);
+        var markOpenIndex = addHistoryMethod.IndexOf("_openHistoryAfterCapture = true;", StringComparison.Ordinal);
+
+        Assert.True(addItemIndex >= 0);
+        Assert.True(markOpenIndex >= 0);
+        Assert.True(addItemIndex < markOpenIndex);
+
+        var runCaptureStart = code.IndexOf("private async Task RunCaptureAsync", StringComparison.Ordinal);
+        var captureAndStoreStart = code.IndexOf("    private Task CaptureAndStoreAsync", runCaptureStart, StringComparison.Ordinal);
+
+        Assert.True(runCaptureStart >= 0);
+        Assert.True(captureAndStoreStart > runCaptureStart);
+
+        var runCaptureMethod = code[runCaptureStart..captureAndStoreStart];
+        var restoreIndex = runCaptureMethod.IndexOf("mainWindow?.AppWindow.Show(true);", StringComparison.Ordinal);
+        var openHistoryIndex = runCaptureMethod.IndexOf("await OpenHistoryDialogAsync();", StringComparison.Ordinal);
+
+        Assert.True(restoreIndex >= 0);
+        Assert.True(openHistoryIndex >= 0);
+        Assert.True(restoreIndex < openHistoryIndex);
+    }
+
     private static XElement FindElementByName(XElement root, string name)
     {
         return root
