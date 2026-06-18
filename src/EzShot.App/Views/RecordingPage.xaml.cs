@@ -3,8 +3,10 @@ using EzShot.App.Services;
 using EzShot.Core.Capture;
 using EzShot.Core.Recording;
 using EzShot.Infrastructure.Recording;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using System.Runtime.InteropServices;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
@@ -16,7 +18,9 @@ public sealed partial class RecordingPage : Page
 
     private FfmpegRecordingSession? _recordingSession;
     private RecordingOverlayWindow? _recordingOverlay;
+    private RecordingEscapeStopHook? _escapeStopHook;
     private bool _isBusy;
+    private bool _isEscapeStopQueued;
 
     public RecordingPage()
     {
@@ -66,10 +70,7 @@ public sealed partial class RecordingPage : Page
 
         try
         {
-            mainWindow?.AppWindow.Hide();
-            await Task.Delay(120);
-
-            var rect = await SelectRecordingRectAsync();
+            var rect = await AreaSelectionService.SelectAsync();
             if (rect is null)
             {
                 SetStatus("영역 녹화가 취소되었습니다.");
@@ -85,8 +86,7 @@ public sealed partial class RecordingPage : Page
         }
         finally
         {
-            mainWindow?.AppWindow.Show(true);
-            mainWindow?.Activate();
+            RestoreMainWindowIfNotRecording(mainWindow);
 
             if (_recordingSession is null)
             {
@@ -95,32 +95,30 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    private Task StartFullScreenRecordingAsync()
+    private async Task StartFullScreenRecordingAsync()
     {
         if (_isBusy || _recordingSession is not null)
         {
-            return Task.CompletedTask;
+            return;
         }
+
+        var mainWindow = AppServices.MainWindow;
 
         try
         {
             SetControls(isRecording: false, isBusy: true);
+            MinimizeMainWindowForRecording(mainWindow);
+            await Task.Delay(120);
+
             var rect = AppServices.ScreenshotCapture.GetVirtualScreenBounds();
             StartRecording(rect, "전체 화면 녹화");
         }
         catch (Exception ex)
         {
             SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
+            RestoreMainWindowIfNotRecording(mainWindow);
             SetControls(isRecording: false, isBusy: false);
         }
-
-        return Task.CompletedTask;
-    }
-
-    private static async Task<ScreenRect?> SelectRecordingRectAsync()
-    {
-        var overlay = new CaptureOverlayWindow();
-        return await overlay.SelectAsync();
     }
 
     private void StartRecording(ScreenRect rect, string modeName)
@@ -135,20 +133,25 @@ public sealed partial class RecordingPage : Page
 
         try
         {
+            EnableRecordingEscapeStop();
+
+            _recordingOverlay = new RecordingOverlayWindow(rect);
+            _recordingOverlay.ShowOverlay();
+
             _recordingSession = recorder.StartRawVideoRecording(
                 rawVideoPath,
                 rect,
                 RawRecordingFrameRate,
                 drawMouse: true);
 
-            _recordingOverlay = new RecordingOverlayWindow(rect);
-            _recordingOverlay.Activate();
-
             SetStatus($"{modeName} 중입니다. 중지하면 저장 옵션을 선택합니다.");
             SetControls(isRecording: true, isBusy: false);
         }
         catch
         {
+            _recordingSession = null;
+            DisableRecordingEscapeStop();
+            CloseRecordingOverlay();
             AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
             throw;
         }
@@ -164,6 +167,7 @@ public sealed partial class RecordingPage : Page
         var session = _recordingSession;
         _recordingSession = null;
 
+        DisableRecordingEscapeStop();
         CloseRecordingOverlay();
         SetControls(isRecording: true, isBusy: true);
         SetStatus("녹화를 중지하는 중입니다.");
@@ -171,6 +175,8 @@ public sealed partial class RecordingPage : Page
         try
         {
             var segment = await session.StopAsync(CancellationToken.None);
+            RestoreMainWindowAfterRecording();
+
             var preparedSave = await PrepareRecordingSaveAsync(
                 segment.Duration,
                 segment.SourceRect,
@@ -193,12 +199,14 @@ public sealed partial class RecordingPage : Page
         }
         catch (Exception ex)
         {
+            RestoreMainWindowAfterRecording();
             TryDeleteRawVideo(session.RawVideoPath);
             SetStatus($"녹화 저장에 실패했습니다. {ex.Message}");
         }
         finally
         {
             await session.DisposeAsync();
+            _isEscapeStopQueued = false;
             SetControls(isRecording: false, isBusy: false);
         }
     }
@@ -277,6 +285,92 @@ public sealed partial class RecordingPage : Page
         _recordingOverlay = null;
     }
 
+    private void EnableRecordingEscapeStop()
+    {
+        _escapeStopHook ??= new RecordingEscapeStopHook(TryStopRecordingFromEscape);
+    }
+
+    private void DisableRecordingEscapeStop()
+    {
+        _escapeStopHook?.Dispose();
+        _escapeStopHook = null;
+    }
+
+    private bool TryStopRecordingFromEscape()
+    {
+        if (_recordingSession is null || _isBusy || _isEscapeStopQueued)
+        {
+            return false;
+        }
+
+        _isEscapeStopQueued = true;
+        var queued = DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                await StopRecordingAsync();
+            }
+            finally
+            {
+                _isEscapeStopQueued = false;
+            }
+        });
+
+        if (!queued)
+        {
+            _isEscapeStopQueued = false;
+        }
+
+        return queued;
+    }
+
+    private void RestoreMainWindowIfNotRecording(Window? mainWindow)
+    {
+        if (_recordingSession is not null)
+        {
+            return;
+        }
+
+        RestoreMainWindow(mainWindow);
+    }
+
+    private void RestoreMainWindowAfterRecording()
+    {
+        RestoreMainWindow(AppServices.MainWindow);
+    }
+
+    private static void MinimizeMainWindowForRecording(Window? mainWindow)
+    {
+        if (mainWindow is null)
+        {
+            return;
+        }
+
+        if (mainWindow.AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Minimize();
+            return;
+        }
+
+        mainWindow.AppWindow.Hide();
+    }
+
+    private static void RestoreMainWindow(Window? mainWindow)
+    {
+        if (mainWindow is null)
+        {
+            return;
+        }
+
+        if (mainWindow.AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Restore();
+        }
+
+        mainWindow.AppWindow.Show(true);
+        mainWindow.Activate();
+    }
+
     private static void TryDeleteRawVideo(string rawVideoPath)
     {
         try
@@ -303,6 +397,70 @@ public sealed partial class RecordingPage : Page
     {
         RecordingStatusText.Text = message;
     }
+
+    private sealed class RecordingEscapeStopHook : IDisposable
+    {
+        private const int HcAction = 0;
+        private const int VkEscape = 0x1B;
+        private const int WhKeyboardLl = 13;
+        private const nint WmKeyDown = 0x0100;
+        private const nint WmSysKeyDown = 0x0104;
+
+        private readonly HookProc _hookProc;
+        private readonly Func<bool> _onEscapePressed;
+        private nint _hookHandle;
+
+        public RecordingEscapeStopHook(Func<bool> onEscapePressed)
+        {
+            _onEscapePressed = onEscapePressed;
+            _hookProc = HookCallback;
+
+            var moduleHandle = GetModuleHandle(null);
+            _hookHandle = SetWindowsHookEx(WhKeyboardLl, _hookProc, moduleHandle, 0);
+            if (_hookHandle == nint.Zero)
+            {
+                throw new InvalidOperationException($"Esc 녹화 중지 훅을 등록하지 못했습니다. Win32 오류: {Marshal.GetLastWin32Error()}");
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_hookHandle != nint.Zero)
+            {
+                UnhookWindowsHookEx(_hookHandle);
+                _hookHandle = nint.Zero;
+            }
+        }
+
+        private nint HookCallback(int nCode, nint wParam, nint lParam)
+        {
+            if (nCode == HcAction && (wParam == WmKeyDown || wParam == WmSysKeyDown))
+            {
+                var virtualKey = Marshal.ReadInt32(lParam);
+                if (virtualKey == VkEscape && _onEscapePressed())
+                {
+                    return 1;
+                }
+            }
+
+            return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+        }
+
+        private delegate nint HookProc(int nCode, nint wParam, nint lParam);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
+        private static extern nint SetWindowsHookEx(int idHook, HookProc hookProc, nint moduleHandle, uint threadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(nint hookHandle);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern nint CallNextHookEx(nint hookHandle, int nCode, nint wParam, nint lParam);
+
+        [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", SetLastError = true)]
+        private static extern nint GetModuleHandle(string? moduleName);
+    }
+
 }
 
 internal sealed record PreparedRecordingSave(

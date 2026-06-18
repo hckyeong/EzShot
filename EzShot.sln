@@ -26,9 +26,6 @@ Global
 		Release|ARM64 = Release|ARM64
 		Release|x64 = Release|x64
 	EndGlobalSection
-	GlobalSection(SolutionProperties) = preSolution
-		HideSolutionNode = FALSE
-	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{8CFBDC3E-7D9B-4D41-B4E4-B1A296D83EDC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{8CFBDC3E-7D9B-4D41-B4E4-B1A296D83EDC}.Debug|Any CPU.Build.0 = Debug|Any CPU
@@ -91,11 +88,17 @@ Global
 		{E833A273-BBD0-485D-945C-18F64A7394FE}.Release|x64.ActiveCfg = Release|Any CPU
 		{E833A273-BBD0-485D-945C-18F64A7394FE}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{8CFBDC3E-7D9B-4D41-B4E4-B1A296D83EDC} = {2F0DA033-D601-439A-B73F-46A19436F9CB}
 		{27DA1561-3AD6-4C5C-B301-BBB94D1D349A} = {9DEDDB27-5850-430C-BB20-F9AC13853696}
 		{96DB0F0D-C832-493E-94FF-1BB3242A1E16} = {2F0DA033-D601-439A-B73F-46A19436F9CB}
 		{6D71484D-0A6C-472A-8AF4-CC7AD420EE20} = {2F0DA033-D601-439A-B73F-46A19436F9CB}
 		{E833A273-BBD0-485D-945C-18F64A7394FE} = {9DEDDB27-5850-430C-BB20-F9AC13853696}
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {44E963FD-25D4-48E0-A733-4F388F99E067}
 	EndGlobalSection
 EndGlobal

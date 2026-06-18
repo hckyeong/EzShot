@@ -3,19 +3,13 @@
     x:Class="EzShot.App.Overlays.RecordingOverlayWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="EzShot 녹화 영역">
+    Title="EzShot 녹화 영역 표시">
     <Grid
         Background="Transparent"
         IsHitTestVisible="False">
-        <Canvas
-            x:Name="OverlayCanvas"
-            Background="Transparent"
-            IsHitTestVisible="False">
-            <Rectangle
-                x:Name="RecordingRectangle"
-                Fill="Transparent"
-                Stroke="#E5484D"
-                StrokeThickness="3" />
-        </Canvas>
+        <Rectangle
+            x:Name="RecordingBorderSegment"
+            Fill="#FFFF0000"
+            IsHitTestVisible="False" />
     </Grid>
 </Window>

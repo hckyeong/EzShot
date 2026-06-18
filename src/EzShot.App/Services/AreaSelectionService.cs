@@ -1,0 +1,79 @@
+using System.Runtime.InteropServices;
+using EzShot.App.Overlays;
+using EzShot.Core.Capture;
+using Microsoft.UI.Xaml;
+using WinRT.Interop;
+
+namespace EzShot.App.Services;
+
+public static class AreaSelectionService
+{
+    private const int HideStatePollIntervalMilliseconds = 16;
+    private const int HideStateMaxWaitMilliseconds = 2000;
+    private const int CompositionSettleDelayMilliseconds = 100;
+
+    public static async Task<ScreenRect?> SelectAsync(ScreenRect? initialRect = null)
+    {
+        await HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
+
+        var overlay = new CaptureOverlayWindow(initialRect);
+        return await overlay.SelectAsync();
+    }
+
+    public static async Task HideMainWindowForAreaSelectionAsync(Window? mainWindow)
+    {
+        if (mainWindow is null)
+        {
+            return;
+        }
+
+        mainWindow.AppWindow.Hide();
+        await WaitForWindowToBecomeHiddenAsync(mainWindow);
+        await WaitForDesktopCompositionToSettleAsync();
+    }
+
+    private static async Task WaitForWindowToBecomeHiddenAsync(Window window)
+    {
+        var hwnd = WindowNative.GetWindowHandle(window);
+        var maxAttempts = HideStateMaxWaitMilliseconds / HideStatePollIntervalMilliseconds;
+
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            if (!IsWindowVisible(hwnd))
+            {
+                return;
+            }
+
+            await Task.Delay(HideStatePollIntervalMilliseconds);
+        }
+
+        if (IsWindowVisible(hwnd))
+        {
+            throw new TimeoutException("Main window did not finish hiding before area selection overlay creation.");
+        }
+    }
+
+    private static async Task WaitForDesktopCompositionToSettleAsync()
+    {
+        FlushDesktopComposition();
+        await Task.Delay(CompositionSettleDelayMilliseconds);
+        FlushDesktopComposition();
+    }
+
+    private static void FlushDesktopComposition()
+    {
+        var result = DwmFlush();
+        if (result != 0)
+        {
+            var hresult = unchecked((uint)result);
+            throw new InvalidOperationException(
+                $"Desktop composition flush failed before area selection overlay creation. HRESULT: 0x{hresult:X8}");
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint hwnd);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmFlush();
+}
