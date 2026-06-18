@@ -94,7 +94,11 @@ public static class FfmpegCommandBuilder
         ValidateGifQuality(quality, nameof(quality));
 
         var scale = $"scale={quality.Width}:{quality.Height}:flags=lanczos";
-        var filter = $"fps={quality.Fps},{scale},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse";
+        var filter = string.Join(
+            string.Empty,
+            $"fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
+            "[s0]palettegen=reserve_transparent=0[p];",
+            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
 
         return string.Join(' ', new[]
         {
@@ -105,6 +109,7 @@ public static class FfmpegCommandBuilder
             $"-r {inputFrameRate}",
             $"-i {Quote(inputPath)}",
             $"-filter_complex {Quote(filter)}",
+            "-gifflags -offsetting-transdiff",
             Quote(outputPath)
         });
     }

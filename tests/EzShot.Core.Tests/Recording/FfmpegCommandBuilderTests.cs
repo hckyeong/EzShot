@@ -104,6 +104,23 @@ public sealed class FfmpegCommandBuilderTests
     }
 
     [Fact]
+    public void BuildGifArgs_Removes_Alpha_And_Disables_Transparent_Delta_Frames()
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+        var quality = new GifQuality(640, 360, 12, GifPaletteQuality.HighQuality);
+
+        var args = FfmpegCommandBuilder.BuildGifArgs("temp.raw", "out.gif", rect, quality);
+
+        Assert.Contains("format=rgb24", args);
+        Assert.Contains("palettegen=reserve_transparent=0", args);
+        Assert.Contains("paletteuse=dither=bayer:diff_mode=rectangle", args);
+        Assert.Contains("-gifflags -offsetting-transdiff", args);
+        AssertAppearsBefore(args, "format=rgb24", "split[s0][s1]");
+        AssertAppearsBefore(args, "-filter_complex", "-gifflags");
+        AssertAppearsBefore(args, "-gifflags -offsetting-transdiff", "\"out.gif\"");
+    }
+
+    [Fact]
     public void BuildGifArgs_Puts_Input_Options_Before_Input_Path()
     {
         var rect = new ScreenRect(0, 0, 640, 360);
