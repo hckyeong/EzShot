@@ -21,6 +21,7 @@ public sealed partial class RecordingPage : Page
     private RecordingEscapeStopHook? _escapeStopHook;
     private bool _isBusy;
     private bool _isEscapeStopQueued;
+    private bool _isMonitorListAvailable;
 
     public RecordingPage()
     {
@@ -245,12 +246,31 @@ public sealed partial class RecordingPage : Page
 
     private void LoadMonitorList()
     {
-        var monitors = AppServices.DisplayMonitors.GetMonitors();
-        RecordingMonitorComboBox.ItemsSource = monitors;
-
-        if (monitors.Count > 0)
+        try
         {
-            RecordingMonitorComboBox.SelectedIndex = 0;
+            var monitors = AppServices.DisplayMonitors.GetMonitors();
+            RecordingMonitorComboBox.ItemsSource = monitors;
+            _isMonitorListAvailable = monitors.Count > 0;
+
+            if (_isMonitorListAvailable)
+            {
+                RecordingMonitorComboBox.IsEnabled = true;
+                MonitorRecordingButton.IsEnabled = true;
+                RecordingMonitorComboBox.SelectedIndex = 0;
+                return;
+            }
+
+            RecordingMonitorComboBox.IsEnabled = false;
+            MonitorRecordingButton.IsEnabled = false;
+            SetStatus("검색된 모니터가 없습니다.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            RecordingMonitorComboBox.ItemsSource = Array.Empty<DisplayMonitor>();
+            RecordingMonitorComboBox.IsEnabled = false;
+            MonitorRecordingButton.IsEnabled = false;
+            _isMonitorListAvailable = false;
+            SetStatus($"모니터 목록을 불러올 수 없습니다. {ex.Message}");
         }
     }
 
@@ -558,9 +578,9 @@ public sealed partial class RecordingPage : Page
         var canStart = !isBusy && !isRecording && AppServices.FfmpegPath is not null;
         AreaRecordingButton.IsEnabled = canStart;
         FullScreenRecordingButton.IsEnabled = canStart;
-        MonitorRecordingButton.IsEnabled = canStart && RecordingMonitorComboBox.SelectedItem is not null;
+        MonitorRecordingButton.IsEnabled = canStart && _isMonitorListAvailable && RecordingMonitorComboBox.SelectedItem is not null;
         RecordingFrameRateComboBox.IsEnabled = canStart;
-        RecordingMonitorComboBox.IsEnabled = canStart;
+        RecordingMonitorComboBox.IsEnabled = canStart && _isMonitorListAvailable;
         OpenSaveFolderButton.IsEnabled = !isBusy && CanOpenRecordingSaveFolder();
     }
 

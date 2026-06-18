@@ -73,24 +73,47 @@ public sealed partial class CapturePage : Page
         }, hideMainWindowBeforeAction: true);
     }
 
-    private void OpenCaptureHistoryButton_Click(object sender, RoutedEventArgs e)
+    private async void OpenCaptureHistoryButton_Click(object sender, RoutedEventArgs e)
     {
-        SetStatus("기록 보기 창은 다음 작업에서 연결됩니다.");
+        await OpenHistoryDialogAsync();
+    }
+
+    public async Task OpenHistoryDialogAsync()
+    {
+        var dialog = new CaptureHistoryDialog
+        {
+            XamlRoot = XamlRoot
+        };
+
+        await dialog.ShowAsync();
     }
 
     private void LoadMonitorList()
     {
-        var monitors = AppServices.DisplayMonitors.GetMonitors();
-        CaptureMonitorComboBox.ItemsSource = monitors;
-
-        if (monitors.Count > 0)
+        try
         {
-            CaptureMonitorComboBox.SelectedIndex = 0;
-            return;
-        }
+            var monitors = AppServices.DisplayMonitors.GetMonitors();
+            CaptureMonitorComboBox.ItemsSource = monitors;
 
-        MonitorCaptureButton.IsEnabled = false;
-        SetStatus("검색된 모니터가 없습니다.");
+            if (monitors.Count > 0)
+            {
+                CaptureMonitorComboBox.IsEnabled = true;
+                MonitorCaptureButton.IsEnabled = true;
+                CaptureMonitorComboBox.SelectedIndex = 0;
+                return;
+            }
+
+            CaptureMonitorComboBox.IsEnabled = false;
+            MonitorCaptureButton.IsEnabled = false;
+            SetStatus("검색된 모니터가 없습니다.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            CaptureMonitorComboBox.ItemsSource = Array.Empty<DisplayMonitor>();
+            CaptureMonitorComboBox.IsEnabled = false;
+            MonitorCaptureButton.IsEnabled = false;
+            SetStatus($"모니터 목록을 불러올 수 없습니다. {ex.Message}");
+        }
     }
 
     private static async Task<ScreenRect?> SelectCaptureRectAsync(ScreenRect? initialRect = null)

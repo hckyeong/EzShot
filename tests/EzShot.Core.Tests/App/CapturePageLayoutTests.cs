@@ -62,6 +62,31 @@ public sealed class CapturePageLayoutTests
         Assert.True(ReadDoubleAttribute(layoutGrid, "MaxWidth") <= 720);
     }
 
+    [Fact]
+    public void DisplayMonitorService_Throws_Diagnostic_Exception_When_Win32_Monitor_Enumeration_Fails()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "DisplayMonitorService.cs"));
+
+        Assert.DoesNotContain("catch (Exception)", code);
+        Assert.DoesNotContain(": Array.Empty<DisplayMonitor>()", code);
+        Assert.Contains("Marshal.GetLastWin32Error()", code);
+        Assert.Contains("EnumDisplayMonitors", code);
+        Assert.Contains("GetMonitorInfo", code);
+        Assert.Contains("InvalidOperationException", code);
+        Assert.Contains("Win32 오류", code);
+    }
+
+    [Fact]
+    public void CapturePage_Disables_Monitor_Capture_When_Monitor_Load_Fails()
+    {
+        var code = File.ReadAllText(FindCapturePageCodePath());
+
+        Assert.Contains("catch (InvalidOperationException ex)", code);
+        Assert.Contains("MonitorCaptureButton.IsEnabled = false;", code);
+        Assert.Contains("CaptureMonitorComboBox.IsEnabled = false;", code);
+        Assert.Contains("모니터 목록을 불러올 수 없습니다.", code);
+    }
+
     private static XElement FindLayoutGrid(XDocument xaml)
     {
         return xaml
@@ -86,16 +111,27 @@ public sealed class CapturePageLayoutTests
 
     private static string FindCapturePageXamlPath()
     {
+        return FindAppFilePath("Views", "CapturePage.xaml");
+    }
+
+    private static string FindCapturePageCodePath()
+    {
+        return FindAppFilePath("Views", "CapturePage.xaml.cs");
+    }
+
+    private static string FindAppFilePath(params string[] relativePathParts)
+    {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
 
         while (directory is not null)
         {
-            var path = Path.Combine(
+            var parts = new[]
+            {
                 directory.FullName,
                 "src",
-                "EzShot.App",
-                "Views",
-                "CapturePage.xaml");
+                "EzShot.App"
+            }.Concat(relativePathParts).ToArray();
+            var path = Path.Combine(parts);
 
             if (File.Exists(path))
             {
@@ -105,6 +141,6 @@ public sealed class CapturePageLayoutTests
             directory = directory.Parent;
         }
 
-        throw new FileNotFoundException("CapturePage.xaml was not found.");
+        throw new FileNotFoundException($"{Path.Combine(relativePathParts)} was not found.");
     }
 }
