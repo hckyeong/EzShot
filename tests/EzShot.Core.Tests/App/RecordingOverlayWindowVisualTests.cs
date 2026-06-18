@@ -219,6 +219,20 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    public void RecordingSaveDialog_Does_Not_Assign_Bitrate_Slider_Minimum_Before_Value()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var normalizedCode = code.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.DoesNotContain("Minimum=\"1\"", xaml);
+        Assert.Contains("ConfigureBitrateSlider", code);
+        Assert.True(
+            normalizedCode.IndexOf("BitrateSlider.Value = 1d;", StringComparison.Ordinal)
+            < normalizedCode.IndexOf("BitrateSlider.Minimum = 1d;", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void RecordingPage_Contains_Save_Folder_Button_In_Recording_View()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml"));
