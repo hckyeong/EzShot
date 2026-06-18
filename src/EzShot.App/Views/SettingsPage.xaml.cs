@@ -104,6 +104,7 @@ public sealed partial class SettingsPage : Page
         await AppServices.SaveSettingsAsync(settings);
         RefreshHotkeyButtons();
         SelectFrameRate(_settings.RecordingFrameRate);
+        (AppServices.MainWindow as EzShot.App.MainWindow)?.RefreshGlobalHotkeys();
         SettingsStatusText.Text = "설정이 저장되었습니다.";
     }
 

@@ -82,7 +82,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    private async Task StartAreaRecordingAsync()
+    public async Task StartAreaRecordingAsync()
     {
         if (_isBusy || _recordingSession is not null)
         {
@@ -147,7 +147,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    private async Task StartMonitorRecordingAsync()
+    public async Task StartMonitorRecordingAsync()
     {
         if (_isBusy || _recordingSession is not null)
         {
