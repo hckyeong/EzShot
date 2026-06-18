@@ -30,26 +30,29 @@
         <NavigationView
             x:Name="RootNavigation"
             Grid.Row="1"
+            CompactPaneLength="56"
             FontFamily="{StaticResource AppFontFamily}"
             IsBackButtonVisible="Collapsed"
+            IsPaneOpen="False"
+            IsPaneToggleButtonVisible="False"
             IsSettingsVisible="False"
+            OpenPaneLength="56"
             PaneDisplayMode="Left"
-            PaneTitle="EzShot"
             SelectionChanged="RootNavigation_SelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem
                     x:Name="CaptureNavigationItem"
-                    Content="캡처"
                     Icon="Camera"
-                    Tag="capture" />
+                    Tag="capture"
+                    ToolTipService.ToolTip="캡처" />
                 <NavigationViewItem
-                    Content="녹화"
                     Icon="Video"
-                    Tag="recording" />
+                    Tag="recording"
+                    ToolTipService.ToolTip="녹화" />
                 <NavigationViewItem
-                    Content="설정"
                     Icon="Setting"
-                    Tag="settings" />
+                    Tag="settings"
+                    ToolTipService.ToolTip="설정" />
             </NavigationView.MenuItems>
 
             <Frame x:Name="ContentFrame" />

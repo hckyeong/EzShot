@@ -22,6 +22,7 @@ public sealed partial class RecordingPage : Page
     private bool _isBusy;
     private bool _isEscapeStopQueued;
     private bool _isMonitorListAvailable;
+    private bool _shouldRestoreCaptureHistoryAfterRecording;
 
     public RecordingPage()
     {
@@ -92,6 +93,7 @@ public sealed partial class RecordingPage : Page
         SetStatus("녹화 영역을 선택하세요.");
 
         var mainWindow = AppServices.MainWindow;
+        HideCaptureHistoryForRecording();
 
         try
         {
@@ -115,6 +117,7 @@ public sealed partial class RecordingPage : Page
 
             if (_recordingSession is null)
             {
+                RestoreCaptureHistoryAfterRecording();
                 SetControls(isRecording: false, isBusy: false);
             }
         }
@@ -128,6 +131,7 @@ public sealed partial class RecordingPage : Page
         }
 
         var mainWindow = AppServices.MainWindow;
+        HideCaptureHistoryForRecording();
 
         try
         {
@@ -142,6 +146,7 @@ public sealed partial class RecordingPage : Page
         {
             SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
             RestoreMainWindowIfNotRecording(mainWindow);
+            RestoreCaptureHistoryAfterRecording();
             SetControls(isRecording: false, isBusy: false);
         }
     }
@@ -160,6 +165,7 @@ public sealed partial class RecordingPage : Page
         }
 
         var mainWindow = AppServices.MainWindow;
+        HideCaptureHistoryForRecording();
 
         try
         {
@@ -173,6 +179,7 @@ public sealed partial class RecordingPage : Page
         {
             SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
             RestoreMainWindowIfNotRecording(mainWindow);
+            RestoreCaptureHistoryAfterRecording();
             SetControls(isRecording: false, isBusy: false);
         }
     }
@@ -211,6 +218,25 @@ public sealed partial class RecordingPage : Page
             AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
             throw;
         }
+    }
+
+    private void HideCaptureHistoryForRecording()
+    {
+        if (CaptureHistoryDialog.HideForCaptureOrRecording())
+        {
+            _shouldRestoreCaptureHistoryAfterRecording = true;
+        }
+    }
+
+    private void RestoreCaptureHistoryAfterRecording()
+    {
+        if (!_shouldRestoreCaptureHistoryAfterRecording)
+        {
+            return;
+        }
+
+        CaptureHistoryDialog.RestoreAfterCaptureOrRecording();
+        _shouldRestoreCaptureHistoryAfterRecording = false;
     }
 
     private void LoadMonitorList()
@@ -299,6 +325,7 @@ public sealed partial class RecordingPage : Page
             await session.DisposeAsync();
             _isEscapeStopQueued = false;
             SetControls(isRecording: false, isBusy: false);
+            RestoreCaptureHistoryAfterRecording();
         }
     }
 
@@ -323,13 +350,10 @@ public sealed partial class RecordingPage : Page
                 rawVideoPath,
                 sourceRect,
                 sourceFrameRate,
-                cancellationToken))
-        {
-            XamlRoot = XamlRoot
-        };
+                cancellationToken));
 
-        var dialogResult = await dialog.ShowAsync();
-        if (dialogResult != ContentDialogResult.Primary)
+        var shouldSave = await dialog.ShowSaveWindowAsync();
+        if (!shouldSave)
         {
             DeletePreviewIfExists(dialog.PreviewPath);
             RecordingStatusText.Text = "녹화 저장이 취소되었습니다.";

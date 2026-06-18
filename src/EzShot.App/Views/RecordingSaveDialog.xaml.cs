@@ -1,24 +1,34 @@
+using EzShot.App.Services;
 using EzShot.Core.Capture;
 using EzShot.Core.Recording;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 using Windows.Media.Core;
 using Windows.Storage;
+using Windows.Graphics;
 
 namespace EzShot.App.Views;
 
-public sealed partial class RecordingSaveDialog : ContentDialog
+public sealed partial class RecordingSaveDialog : Window
 {
+    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1120, 620);
+
     private readonly TimeSpan _duration;
     private readonly ScreenRect _sourceRect;
     private readonly int _sourceFrameRate;
     private readonly bool _includeSystemAudio;
     private readonly Func<CancellationToken, Task<string>> _createPreviewAsync;
     private readonly CancellationTokenSource _previewCancellation = new();
+    private readonly WindowDragMoveController _windowDragMoveController;
 
     private string? _previewPath;
     private bool _isClosed;
     private bool _isLoadingOptions;
+    private bool _isPreviewLoadingStarted;
+    private TaskCompletionSource<bool>? _saveResultCompletion;
 
     public RecordingSaveDialog(TimeSpan duration, ScreenRect sourceRect, bool includeSystemAudio)
         : this(
@@ -49,6 +59,15 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         }
 
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(HiddenTitleBar);
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(true, false);
+        }
+
+        _windowDragMoveController = new WindowDragMoveController(this, SaveWindowRoot);
+        AppWindow.Resize(InitialWindowSize);
 
         _duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
         _sourceRect = sourceRect;
@@ -61,7 +80,7 @@ public sealed partial class RecordingSaveDialog : ContentDialog
         FormatComboBox.SelectionChanged += SaveOption_SelectionChanged;
         ResolutionScaleComboBox.SelectionChanged += SaveOption_SelectionChanged;
         OutputFrameRateComboBox.SelectionChanged += SaveOption_SelectionChanged;
-        Loaded += RecordingSaveDialog_Loaded;
+        SaveWindowRoot.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(SaveWindowRoot_KeyDown), true);
         Closed += RecordingSaveDialog_Closed;
         PopulateOutputFrameRates();
         InitializeBitrate();
@@ -80,6 +99,19 @@ public sealed partial class RecordingSaveDialog : ContentDialog
     };
 
     public string? PreviewPath => _previewPath;
+
+    public Task<bool> ShowSaveWindowAsync()
+    {
+        if (_saveResultCompletion is not null)
+        {
+            throw new InvalidOperationException("녹화 저장창은 한 번만 표시할 수 있습니다.");
+        }
+
+        _saveResultCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Activate();
+        StartPreviewLoading();
+        return _saveResultCompletion.Task;
+    }
 
     public RecordingSaveSelection CreateSelection()
     {
@@ -105,17 +137,59 @@ public sealed partial class RecordingSaveDialog : ContentDialog
                     _includeSystemAudio));
     }
 
-    private void RecordingSaveDialog_Loaded(object sender, RoutedEventArgs e)
-    {
-        _ = LoadPreviewAsync();
-    }
-
-    private void RecordingSaveDialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    private void RecordingSaveDialog_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _saveResultCompletion?.TrySetResult(false);
+        SaveWindowRoot.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(SaveWindowRoot_KeyDown));
         _previewCancellation.Cancel();
         PreviewPlayer.Source = null;
         _previewCancellation.Dispose();
+        _windowDragMoveController.Dispose();
+    }
+
+    private void StartPreviewLoading()
+    {
+        if (_isPreviewLoadingStarted)
+        {
+            return;
+        }
+
+        _isPreviewLoadingStarted = true;
+        _ = LoadPreviewAsync();
+    }
+
+    private void SaveRecordingButton_Click(object sender, RoutedEventArgs e)
+    {
+        _saveResultCompletion?.TrySetResult(true);
+        Close();
+    }
+
+    private void CancelRecordingSaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        CancelSaveAndClose();
+    }
+
+    private void SaveWindowRoot_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Escape)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        CancelSaveAndClose();
+    }
+
+    private void SaveWindowRoot_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _windowDragMoveController.UpdateDragRegions();
+    }
+
+    private void CancelSaveAndClose()
+    {
+        _saveResultCompletion?.TrySetResult(false);
+        Close();
     }
 
     private async Task LoadPreviewAsync()
