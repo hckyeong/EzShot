@@ -18,7 +18,27 @@ public sealed partial class CapturePage : Page
 
     private async void AreaCaptureButton_Click(object sender, RoutedEventArgs e)
     {
-        await RunCaptureAsync(async () =>
+        await ExecuteDirectCaptureAsync();
+    }
+
+    private async void FixedRectangleCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ExecuteRegionCaptureAsync();
+    }
+
+    private async void FullScreenCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ExecuteFullScreenCaptureAsync();
+    }
+
+    private async void MonitorCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ExecuteMonitorCaptureAsync();
+    }
+
+    public Task ExecuteDirectCaptureAsync()
+    {
+        return RunCaptureAsync(async () =>
         {
             var rect = await SelectCaptureRectAsync();
             if (rect is null)
@@ -33,9 +53,9 @@ public sealed partial class CapturePage : Page
         });
     }
 
-    private async void FixedRectangleCaptureButton_Click(object sender, RoutedEventArgs e)
+    public Task ExecuteRegionCaptureAsync()
     {
-        await RunCaptureAsync(async () =>
+        return RunCaptureAsync(async () =>
         {
             var rect = await SelectCaptureRectAsync(AppServices.LastCaptureRect);
             if (rect is null)
@@ -50,18 +70,18 @@ public sealed partial class CapturePage : Page
         });
     }
 
-    private async void FullScreenCaptureButton_Click(object sender, RoutedEventArgs e)
+    public Task ExecuteFullScreenCaptureAsync()
     {
-        await RunCaptureAsync(() =>
+        return RunCaptureAsync(() =>
         {
             var pngBytes = AppServices.ScreenshotCapture.CaptureFullScreenPng();
             return AddHistoryAsync("전체 화면 캡처", pngBytes);
         }, hideMainWindowBeforeAction: true);
     }
 
-    private async void MonitorCaptureButton_Click(object sender, RoutedEventArgs e)
+    public Task ExecuteMonitorCaptureAsync()
     {
-        await RunCaptureAsync(async () =>
+        return RunCaptureAsync(async () =>
         {
             if (CaptureMonitorComboBox.SelectedItem is not DisplayMonitor monitor)
             {
