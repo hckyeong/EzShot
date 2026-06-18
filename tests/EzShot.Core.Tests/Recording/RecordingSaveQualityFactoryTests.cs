@@ -106,4 +106,15 @@ public sealed class RecordingSaveQualityFactoryTests
 
         Assert.True(high > low);
     }
+
+    [Fact]
+    public void RecommendBitrate_Clamps_Extreme_Inputs_To_Maximum()
+    {
+        var bitrate = RecordingSaveQualityFactory.RecommendBitrateBitsPerSecond(
+            int.MaxValue,
+            int.MaxValue,
+            int.MaxValue);
+
+        Assert.Equal(50_000_000, bitrate);
+    }
 }

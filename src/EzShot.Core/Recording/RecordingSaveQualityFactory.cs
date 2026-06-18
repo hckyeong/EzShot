@@ -103,8 +103,13 @@ public static class RecordingSaveQualityFactory
         }
 
         var pixelsPerSecond = (double)width * height * fps;
-        var recommended = (int)Math.Round(pixelsPerSecond * 0.12d);
-        return Math.Clamp(recommended, MinBitrateBitsPerSecond, MaxBitrateBitsPerSecond);
+        var recommended = Math.Round(pixelsPerSecond * 0.12d);
+        var clamped = Math.Clamp(
+            recommended,
+            MinBitrateBitsPerSecond,
+            MaxBitrateBitsPerSecond);
+
+        return (int)clamped;
     }
 
     public static double ToScaleFactor(RecordingResolutionScale scale)
