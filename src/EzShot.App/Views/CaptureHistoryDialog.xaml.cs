@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Windowing;
 using Windows.System;
 using Windows.Graphics;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace EzShot.App.Views;
@@ -14,6 +15,10 @@ namespace EzShot.App.Views;
 public sealed partial class CaptureHistoryDialog : Window
 {
     private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1040, 720);
+    private static readonly Color TitleBarSurfaceColor = Color.FromArgb(255, 32, 32, 32);
+    private static readonly Color TitleBarButtonForegroundColor = Color.FromArgb(255, 255, 255, 255);
+    private static readonly Color TitleBarButtonHoverBackgroundColor = Color.FromArgb(255, 45, 45, 45);
+    private static readonly Color TitleBarButtonPressedBackgroundColor = Color.FromArgb(255, 58, 58, 58);
     private const nint HwndNotopmost = -2;
     private const nint HwndTopmost = -1;
     private const uint SwpNoActivate = 0x0010;
@@ -21,6 +26,7 @@ public sealed partial class CaptureHistoryDialog : Window
     private const uint SwpNoSize = 0x0001;
     private static CaptureHistoryDialog? _current;
     private static bool _isHiddenForCaptureOrRecording;
+    private static PointInt32? _lastClosedPosition;
     private CursorPoint _windowDragStartCursorPosition;
     private PointInt32 _windowDragStartPosition;
     private readonly nint _hwnd;
@@ -31,14 +37,10 @@ public sealed partial class CaptureHistoryDialog : Window
     {
         InitializeComponent();
         _hwnd = WindowNative.GetWindowHandle(this);
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(HiddenTitleBar);
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.SetBorderAndTitleBar(true, false);
-        }
+        ApplyIntegratedTitleBar();
 
         AppWindow.Resize(InitialWindowSize);
+        RestoreLastClosedPosition();
         KeepWindowTopmost();
         HistoryWindowRoot.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(HistoryRoot_KeyDown), true);
         Closed += CaptureHistoryDialog_Closed;
@@ -103,6 +105,7 @@ public sealed partial class CaptureHistoryDialog : Window
     private void CaptureHistoryDialog_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        SaveLastClosedPosition();
         HistoryWindowRoot.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(HistoryRoot_KeyDown));
         Closed -= CaptureHistoryDialog_Closed;
         CancelWindowDrag();
@@ -213,6 +216,42 @@ public sealed partial class CaptureHistoryDialog : Window
 
         _isWindowDragging = false;
         HistoryWindowRoot.ReleasePointerCaptures();
+    }
+
+    private void SaveLastClosedPosition()
+    {
+        _lastClosedPosition = AppWindow.Position;
+    }
+
+    private void RestoreLastClosedPosition()
+    {
+        if (_lastClosedPosition is null)
+        {
+            return;
+        }
+
+        AppWindow.Move(_lastClosedPosition.Value);
+    }
+
+    private void ApplyIntegratedTitleBar()
+    {
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(WindowTitleBar);
+        ApplyTitleBarColors(AppWindow.TitleBar);
+    }
+
+    private static void ApplyTitleBarColors(AppWindowTitleBar titleBar)
+    {
+        titleBar.BackgroundColor = TitleBarSurfaceColor;
+        titleBar.InactiveBackgroundColor = TitleBarSurfaceColor;
+        titleBar.ButtonBackgroundColor = TitleBarSurfaceColor;
+        titleBar.ButtonForegroundColor = TitleBarButtonForegroundColor;
+        titleBar.ButtonInactiveBackgroundColor = TitleBarSurfaceColor;
+        titleBar.ButtonInactiveForegroundColor = TitleBarButtonForegroundColor;
+        titleBar.ButtonHoverBackgroundColor = TitleBarButtonHoverBackgroundColor;
+        titleBar.ButtonHoverForegroundColor = TitleBarButtonForegroundColor;
+        titleBar.ButtonPressedBackgroundColor = TitleBarButtonPressedBackgroundColor;
+        titleBar.ButtonPressedForegroundColor = TitleBarButtonForegroundColor;
     }
 
     private bool CanStartWindowDrag(DependencyObject? source)

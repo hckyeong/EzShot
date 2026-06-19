@@ -151,6 +151,30 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    public void CaptureOverlayWindow_Reinforces_Topmost_During_Startup()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var selectMethod = ExtractMethod(code, "public Task<ScreenRect?> SelectAsync");
+        var closedMethod = ExtractMethod(code, "private void CaptureOverlayWindow_Closed");
+        var tickMethod = ExtractMethod(code, "private void TopmostReinforcementTimer_Tick");
+
+        Assert.Contains("using Microsoft.UI.Dispatching;", code);
+        Assert.Contains("TopmostReinforcementDurationMilliseconds = 500d", code);
+        Assert.Contains("TopmostReinforcementInterval = TimeSpan.FromMilliseconds(50)", code);
+        Assert.Contains("_topmostReinforcementTimer = DispatcherQueue.CreateTimer();", code);
+        Assert.Contains("_topmostReinforcementTimer.Tick += TopmostReinforcementTimer_Tick;", code);
+        Assert.Contains("StartTopmostReinforcement();", selectMethod);
+        Assert.Contains("MoveToTopmost();", selectMethod);
+        Assert.Contains("KeepWindowTopmost();", tickMethod);
+        Assert.Contains("_topmostReinforcementTimer.Stop();", tickMethod);
+        Assert.Contains("_topmostReinforcementTimer.Stop();", closedMethod);
+        Assert.Contains("_topmostReinforcementTimer.Tick -= TopmostReinforcementTimer_Tick;", closedMethod);
+        Assert.Contains("SetWindowPos", code);
+        Assert.Contains("HwndTopmost", code);
+        Assert.Contains("SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow", code);
+    }
+
+    [Fact]
     public void CapturePage_Uses_Shared_Area_Selection_Service()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
@@ -254,5 +278,39 @@ public sealed class CaptureOverlayWindowVisualTests
         }
 
         throw new FileNotFoundException($"{fileName} was not found.");
+    }
+
+    private static string ExtractMethod(string code, string signature)
+    {
+        var startIndex = code.IndexOf(signature, StringComparison.Ordinal);
+        if (startIndex < 0)
+        {
+            throw new InvalidOperationException($"{signature} 메서드를 찾을 수 없습니다.");
+        }
+
+        var openingBraceIndex = code.IndexOf('{', startIndex);
+        if (openingBraceIndex < 0)
+        {
+            throw new InvalidOperationException($"{signature} 메서드 본문을 찾을 수 없습니다.");
+        }
+
+        var depth = 0;
+        for (var index = openingBraceIndex; index < code.Length; index++)
+        {
+            if (code[index] == '{')
+            {
+                depth++;
+            }
+            else if (code[index] == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return code[startIndex..(index + 1)];
+                }
+            }
+        }
+
+        throw new InvalidOperationException($"{signature} 메서드의 끝을 찾을 수 없습니다.");
     }
 }

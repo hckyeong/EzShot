@@ -18,13 +18,13 @@
         PointerPressed="HistoryWindowRoot_PointerPressed"
         PointerReleased="HistoryWindowRoot_PointerReleased">
         <Grid.RowDefinitions>
-            <RowDefinition Height="1" />
+            <RowDefinition Height="32" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <Grid
-            x:Name="HiddenTitleBar"
-            Background="Transparent" />
+            x:Name="WindowTitleBar"
+            Background="#202020" />
 
         <Grid
             x:Name="HistoryRoot"

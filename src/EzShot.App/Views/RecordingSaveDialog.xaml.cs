@@ -12,14 +12,20 @@ using Windows.Media.Playback;
 using Windows.Media.Core;
 using Windows.Storage;
 using Windows.Graphics;
+using Windows.UI;
 
 namespace EzShot.App.Views;
 
 public sealed partial class RecordingSaveDialog : Window
 {
     private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1200, 620);
+    private static readonly Color TitleBarSurfaceColor = Color.FromArgb(255, 32, 32, 32);
+    private static readonly Color TitleBarButtonForegroundColor = Color.FromArgb(255, 255, 255, 255);
+    private static readonly Color TitleBarButtonHoverBackgroundColor = Color.FromArgb(255, 45, 45, 45);
+    private static readonly Color TitleBarButtonPressedBackgroundColor = Color.FromArgb(255, 58, 58, 58);
+    private static PointInt32? _lastClosedPosition;
     private const double TrimTimelineHorizontalPadding = 12d;
-    private const double TrimThumbWidth = 18d;
+    private const double TrimThumbWidth = 12d;
 
     private readonly TimeSpan _duration;
     private readonly ScreenRect _sourceRect;
@@ -35,6 +41,7 @@ public sealed partial class RecordingSaveDialog : Window
     private bool _isClosed;
     private bool _isLoadingOptions;
     private bool _isPreviewLoadingStarted;
+    private bool _isPreviewLoopPlaybackRequested;
     private bool _isWindowDragging;
     private RecordingTrimRange _trimRange;
     private TaskCompletionSource<bool>? _saveResultCompletion;
@@ -72,15 +79,14 @@ public sealed partial class RecordingSaveDialog : Window
         _previewPlaybackTimer.Interval = TimeSpan.FromMilliseconds(100);
         _previewPlaybackTimer.IsRepeating = true;
         _previewPlaybackTimer.Tick += PreviewPlaybackTimer_Tick;
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(HiddenTitleBar);
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        if (PreviewPlayer.MediaPlayer is not null)
         {
-            presenter.SetBorderAndTitleBar(true, false);
-            presenter.IsAlwaysOnTop = true;
+            PreviewPlayer.MediaPlayer.MediaEnded += PreviewMediaPlayer_MediaEnded;
         }
+        ApplyIntegratedTitleBar();
 
         AppWindow.Resize(InitialWindowSize);
+        RestoreLastClosedPosition();
 
         _duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
         _sourceRect = sourceRect;
@@ -190,9 +196,14 @@ public sealed partial class RecordingSaveDialog : Window
     private void RecordingSaveDialog_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        SaveLastClosedPosition();
         _saveResultCompletion?.TrySetResult(false);
         _previewPlaybackTimer.Stop();
         _previewPlaybackTimer.Tick -= PreviewPlaybackTimer_Tick;
+        if (PreviewPlayer.MediaPlayer is not null)
+        {
+            PreviewPlayer.MediaPlayer.MediaEnded -= PreviewMediaPlayer_MediaEnded;
+        }
         _previewCancellation.Cancel();
         PreviewPlayer.Source = null;
         _previewCancellation.Dispose();
@@ -334,6 +345,47 @@ public sealed partial class RecordingSaveDialog : Window
         SaveWindowRoot.ReleasePointerCaptures();
     }
 
+    private void SaveLastClosedPosition()
+    {
+        _lastClosedPosition = AppWindow.Position;
+    }
+
+    private void RestoreLastClosedPosition()
+    {
+        if (_lastClosedPosition is null)
+        {
+            return;
+        }
+
+        AppWindow.Move(_lastClosedPosition.Value);
+    }
+
+    private void ApplyIntegratedTitleBar()
+    {
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(WindowTitleBar);
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.IsAlwaysOnTop = true;
+        }
+
+        ApplyTitleBarColors(AppWindow.TitleBar);
+    }
+
+    private static void ApplyTitleBarColors(AppWindowTitleBar titleBar)
+    {
+        titleBar.BackgroundColor = TitleBarSurfaceColor;
+        titleBar.InactiveBackgroundColor = TitleBarSurfaceColor;
+        titleBar.ButtonBackgroundColor = TitleBarSurfaceColor;
+        titleBar.ButtonForegroundColor = TitleBarButtonForegroundColor;
+        titleBar.ButtonInactiveBackgroundColor = TitleBarSurfaceColor;
+        titleBar.ButtonInactiveForegroundColor = TitleBarButtonForegroundColor;
+        titleBar.ButtonHoverBackgroundColor = TitleBarButtonHoverBackgroundColor;
+        titleBar.ButtonHoverForegroundColor = TitleBarButtonForegroundColor;
+        titleBar.ButtonPressedBackgroundColor = TitleBarButtonPressedBackgroundColor;
+        titleBar.ButtonPressedForegroundColor = TitleBarButtonForegroundColor;
+    }
+
     private bool CanStartWindowDrag(DependencyObject? source)
     {
         var current = source;
@@ -444,6 +496,7 @@ public sealed partial class RecordingSaveDialog : Window
 
         _trimRange = RecordingTrimRange.Create(start, end, _duration);
         UpdateTrimVisuals();
+        KeepPreviewPositionInsideTrimRange();
         UpdateEstimate();
         UpdatePreviewPlaybackVisuals();
     }
@@ -477,7 +530,7 @@ public sealed partial class RecordingSaveDialog : Window
         {
             if (PreviewPlayer.MediaPlayer is not null)
             {
-                PreviewPlayer.MediaPlayer.Position = ClampToDuration(position);
+                PreviewPlayer.MediaPlayer.Position = ClampToTrimRange(position);
                 UpdatePreviewPlaybackVisuals();
             }
         }
@@ -557,10 +610,13 @@ public sealed partial class RecordingSaveDialog : Window
 
             if (PreviewPlayer.MediaPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
             {
+                _isPreviewLoopPlaybackRequested = false;
                 PreviewPlayer.MediaPlayer.Pause();
             }
             else
             {
+                _isPreviewLoopPlaybackRequested = true;
+                KeepPreviewPositionInsideTrimRange();
                 PreviewPlayer.MediaPlayer.Play();
             }
 
@@ -576,7 +632,87 @@ public sealed partial class RecordingSaveDialog : Window
 
     private void PreviewPlaybackTimer_Tick(DispatcherQueueTimer sender, object args)
     {
+        EnsurePreviewStaysInTrimRange();
         UpdatePreviewPlaybackVisuals();
+    }
+
+    private void PreviewMediaPlayer_MediaEnded(MediaPlayer sender, object args)
+    {
+        if (!_isPreviewLoopPlaybackRequested || _isClosed)
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(RestartPreviewTrimLoop);
+    }
+
+    private void EnsurePreviewStaysInTrimRange()
+    {
+        try
+        {
+            if (!_isPreviewLoopPlaybackRequested
+                || PreviewPlayer.MediaPlayer is null
+                || PreviewPlayer.MediaPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+            {
+                return;
+            }
+
+            var position = ClampToDuration(PreviewPlayer.MediaPlayer.Position);
+            if (position < _trimRange.Start || position >= _trimRange.End)
+            {
+                RestartPreviewTrimLoop();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void RestartPreviewTrimLoop()
+    {
+        try
+        {
+            if (!_isPreviewLoopPlaybackRequested || _isClosed || PreviewPlayer.MediaPlayer is null)
+            {
+                return;
+            }
+
+            PreviewPlayer.MediaPlayer.Position = _trimRange.Start;
+            PreviewPlayer.MediaPlayer.Play();
+            UpdatePreviewPlaybackVisuals();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void KeepPreviewPositionInsideTrimRange()
+    {
+        try
+        {
+            if (PreviewPlayer.MediaPlayer is null)
+            {
+                return;
+            }
+
+            var position = ClampToDuration(PreviewPlayer.MediaPlayer.Position);
+            if (position < _trimRange.Start || position >= _trimRange.End)
+            {
+                PreviewPlayer.MediaPlayer.Position = _trimRange.Start;
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     private void UpdatePreviewPlaybackVisuals()
@@ -588,16 +724,22 @@ public sealed partial class RecordingSaveDialog : Window
             if (PreviewPlayer.MediaPlayer is null)
             {
                 PreviewCurrentTimeText.Text = FormatPlayerTime(TimeSpan.Zero);
-                PreviewPlayPauseButton.Content = "▶";
+                PreviewPlayPauseIcon.Symbol = Symbol.Play;
                 UpdatePreviewPositionVisual(TimeSpan.Zero);
                 return;
             }
 
             var position = ClampToDuration(PreviewPlayer.MediaPlayer.Position);
             PreviewCurrentTimeText.Text = FormatPlayerTime(position);
-            PreviewPlayPauseButton.Content = PreviewPlayer.MediaPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing
-                ? "⏸"
-                : "▶";
+            if (PreviewPlayer.MediaPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+            {
+                PreviewPlayPauseIcon.Symbol = Symbol.Pause;
+            }
+            else
+            {
+                PreviewPlayPauseIcon.Symbol = Symbol.Play;
+            }
+
             UpdatePreviewPositionVisual(position);
         }
         catch (ObjectDisposedException)
@@ -634,6 +776,28 @@ public sealed partial class RecordingSaveDialog : Window
         }
 
         return value > _duration ? _duration : value;
+    }
+
+    private TimeSpan ClampToTrimRange(TimeSpan value)
+    {
+        var start = ClampToDuration(_trimRange.Start);
+        var end = ClampToDuration(_trimRange.End);
+        if (end <= start)
+        {
+            return start;
+        }
+
+        if (value < start)
+        {
+            return start;
+        }
+
+        if (value >= end)
+        {
+            return end - TimeSpan.FromMilliseconds(1);
+        }
+
+        return value;
     }
 
     private static string FormatPlayerTime(TimeSpan duration)
