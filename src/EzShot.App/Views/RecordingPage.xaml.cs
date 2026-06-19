@@ -367,6 +367,12 @@ public sealed partial class RecordingPage : Page
             throw new ArgumentException("원본 녹화 파일 경로는 비어 있을 수 없습니다.", nameof(rawVideoPath));
         }
 
+        if (actualDuration < RecordingTrimRange.MinimumDuration)
+        {
+            SetStatus("녹화 시간이 너무 짧아 저장할 수 없습니다.");
+            return null;
+        }
+
         var dialog = new RecordingSaveDialog(
             actualDuration,
             sourceRect,

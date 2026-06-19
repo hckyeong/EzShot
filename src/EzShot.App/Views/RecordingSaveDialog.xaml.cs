@@ -15,7 +15,9 @@ namespace EzShot.App.Views;
 
 public sealed partial class RecordingSaveDialog : Window
 {
-    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1200, 520);
+    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1200, 620);
+    private const double TrimTimelineHorizontalPadding = 12d;
+    private const double TrimThumbWidth = 18d;
 
     private readonly TimeSpan _duration;
     private readonly ScreenRect _sourceRect;
@@ -31,6 +33,7 @@ public sealed partial class RecordingSaveDialog : Window
     private bool _isLoadingOptions;
     private bool _isPreviewLoadingStarted;
     private bool _isWindowDragging;
+    private RecordingTrimRange _trimRange;
     private TaskCompletionSource<bool>? _saveResultCompletion;
 
     public RecordingSaveDialog(TimeSpan duration, ScreenRect sourceRect, bool includeSystemAudio)
@@ -77,6 +80,7 @@ public sealed partial class RecordingSaveDialog : Window
         _sourceFrameRate = sourceFrameRate;
         _includeSystemAudio = includeSystemAudio;
         _createPreviewAsync = createPreviewAsync ?? throw new ArgumentNullException(nameof(createPreviewAsync));
+        _trimRange = RecordingTrimRange.Full(_duration);
 
         ConfigureBitrateSlider();
         DurationText.Text = $"녹화 시간: {FormatDuration(_duration)}";
@@ -87,6 +91,7 @@ public sealed partial class RecordingSaveDialog : Window
         Closed += RecordingSaveDialog_Closed;
         PopulateOutputFrameRates();
         InitializeBitrate();
+        InitializeTrimControls();
         UpdateEstimate();
     }
 
@@ -102,6 +107,8 @@ public sealed partial class RecordingSaveDialog : Window
     };
 
     public string? PreviewPath => _previewPath;
+
+    public RecordingTrimRange SelectedTrimRange => _trimRange;
 
     public Task<bool> ShowSaveWindowAsync()
     {
@@ -336,6 +343,7 @@ public sealed partial class RecordingSaveDialog : Window
         return element is ButtonBase
             or Selector
             or Slider
+            or Thumb
             or MediaPlayerElement
             or TextBox
             or RichEditBox
@@ -349,6 +357,169 @@ public sealed partial class RecordingSaveDialog : Window
     private static bool TryGetCursorPosition(out CursorPoint point)
     {
         return GetCursorPos(out point);
+    }
+
+    private void InitializeTrimControls()
+    {
+        UpdateTrimText();
+        UpdateTrimVisuals();
+    }
+
+    private void TrimTimelineCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateTrimVisuals();
+    }
+
+    private void TrimStartThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        MoveTrimThumb(TrimStartThumb, e.HorizontalChange, isStartThumb: true);
+        UpdateTrimRangeFromThumbs();
+        SeekPreviewToTrimStart();
+    }
+
+    private void TrimEndThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        MoveTrimThumb(TrimEndThumb, e.HorizontalChange, isStartThumb: false);
+        UpdateTrimRangeFromThumbs();
+    }
+
+    private void MoveTrimThumb(Thumb thumb, double horizontalChange, bool isStartThumb)
+    {
+        var timelineWidth = GetTrimTimelineWidth();
+        if (timelineWidth <= 0)
+        {
+            return;
+        }
+
+        var currentCenter = GetThumbCenter(thumb, isStartThumb);
+        var nextCenter = currentCenter + horizontalChange;
+        var minCenter = TrimTimelineHorizontalPadding;
+        var maxCenter = TrimTimelineHorizontalPadding + timelineWidth;
+        var minimumDurationPixels = TimeToPixels(RecordingTrimRange.MinimumDuration);
+
+        if (isStartThumb)
+        {
+            maxCenter = GetThumbCenter(TrimEndThumb, isStartThumb: false) - minimumDurationPixels;
+        }
+        else
+        {
+            minCenter = GetThumbCenter(TrimStartThumb, isStartThumb: true) + minimumDurationPixels;
+        }
+
+        if (maxCenter < minCenter)
+        {
+            return;
+        }
+
+        SetTrimThumbCenter(thumb, Math.Clamp(nextCenter, minCenter, maxCenter));
+    }
+
+    private void UpdateTrimRangeFromThumbs()
+    {
+        var start = PixelsToTime(GetThumbCenter(TrimStartThumb, isStartThumb: true) - TrimTimelineHorizontalPadding);
+        var end = PixelsToTime(GetThumbCenter(TrimEndThumb, isStartThumb: false) - TrimTimelineHorizontalPadding);
+
+        _trimRange = RecordingTrimRange.Create(start, end, _duration);
+        UpdateTrimText();
+        UpdateTrimVisuals();
+        UpdateEstimate();
+    }
+
+    private void UpdateTrimVisuals()
+    {
+        var timelineWidth = GetTrimTimelineWidth();
+        if (timelineWidth <= 0)
+        {
+            return;
+        }
+
+        var startCenter = TrimTimelineHorizontalPadding + TimeToPixels(_trimRange.Start);
+        var endCenter = TrimTimelineHorizontalPadding + TimeToPixels(_trimRange.End);
+
+        TrimFullRangeRectangle.Width = timelineWidth;
+        SetTrimThumbCenter(TrimStartThumb, startCenter);
+        SetTrimThumbCenter(TrimEndThumb, endCenter);
+        Canvas.SetLeft(TrimSelectedRangeRectangle, startCenter);
+        TrimSelectedRangeRectangle.Width = Math.Max(0, endCenter - startCenter);
+    }
+
+    private void UpdateTrimText()
+    {
+        TrimRangeText.Text = $"선택 구간: {FormatDuration(_trimRange.Start)} - {FormatDuration(_trimRange.End)} / 저장 길이 {FormatDuration(_trimRange.Duration)}";
+    }
+
+    private void SeekPreviewToTrimStart()
+    {
+        try
+        {
+            if (PreviewPlayer.MediaPlayer is not null)
+            {
+                PreviewPlayer.MediaPlayer.Position = _trimRange.Start;
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private double GetTrimTimelineWidth()
+    {
+        var width = TrimTimelineCanvas.ActualWidth;
+        if (width <= 0 && !double.IsNaN(TrimTimelineCanvas.Width))
+        {
+            width = TrimTimelineCanvas.Width;
+        }
+
+        return Math.Max(0, width - (TrimTimelineHorizontalPadding * 2));
+    }
+
+    private double GetThumbCenter(Thumb thumb, bool isStartThumb)
+    {
+        var left = Canvas.GetLeft(thumb);
+        if (!double.IsNaN(left))
+        {
+            return left + (TrimThumbWidth / 2d);
+        }
+
+        return isStartThumb
+            ? TrimTimelineHorizontalPadding
+            : TrimTimelineHorizontalPadding + GetTrimTimelineWidth();
+    }
+
+    private static double GetThumbLeftFromCenter(double center)
+    {
+        return center - (TrimThumbWidth / 2d);
+    }
+
+    private static void SetTrimThumbCenter(Thumb thumb, double center)
+    {
+        Canvas.SetLeft(thumb, GetThumbLeftFromCenter(center));
+    }
+
+    private double TimeToPixels(TimeSpan value)
+    {
+        if (_duration <= TimeSpan.Zero)
+        {
+            return 0;
+        }
+
+        var clampedSeconds = Math.Clamp(value.TotalSeconds, 0, _duration.TotalSeconds);
+        return GetTrimTimelineWidth() * clampedSeconds / _duration.TotalSeconds;
+    }
+
+    private TimeSpan PixelsToTime(double pixels)
+    {
+        var timelineWidth = GetTrimTimelineWidth();
+        if (timelineWidth <= 0 || _duration <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var normalized = Math.Clamp(pixels / timelineWidth, 0, 1);
+        return TimeSpan.FromSeconds(_duration.TotalSeconds * normalized);
     }
 
     private async Task LoadPreviewAsync()
@@ -416,7 +587,7 @@ public sealed partial class RecordingSaveDialog : Window
         {
             BitratePanel.Visibility = Visibility.Visible;
             GifPaletteColorCountPanel.Visibility = Visibility.Collapsed;
-            var bytes = RecordingSizeEstimator.EstimateMp4Bytes(selection.Mp4Quality, _duration);
+            var bytes = RecordingSizeEstimator.EstimateMp4Bytes(selection.Mp4Quality, _trimRange.Duration);
             QualitySummaryText.Text = FormatMp4Summary(selection.Mp4Quality);
             BitrateValueText.Text = $"선택 비트레이트: {FormatMbps(selection.Mp4Quality.VideoBitrateBitsPerSecond)}";
             RecommendedBitrateText.Text = $"추천 비트레이트: {FormatMbps(GetRecommendedBitrateBitsPerSecond())}";
@@ -429,7 +600,7 @@ public sealed partial class RecordingSaveDialog : Window
 
         BitratePanel.Visibility = Visibility.Collapsed;
         GifPaletteColorCountPanel.Visibility = Visibility.Visible;
-        var range = RecordingSizeEstimator.EstimateGifBytesRange(selection.GifQuality, _duration);
+        var range = RecordingSizeEstimator.EstimateGifBytesRange(selection.GifQuality, _trimRange.Duration);
         QualitySummaryText.Text = FormatGifSummary(selection.GifQuality);
         EstimatedSizeText.Text = $"예상 용량: {FormatBytes(range.MinBytes)} - {FormatBytes(range.MaxBytes)}";
         AudioPolicyText.Text = "GIF 저장은 오디오를 포함하지 않습니다.";
@@ -560,6 +731,11 @@ public sealed partial class RecordingSaveDialog : Window
         if (duration.TotalMinutes >= 1)
         {
             return $"{duration.Minutes}분 {duration.Seconds}초";
+        }
+
+        if (duration.TotalMinutes < 1)
+        {
+            return $"{duration.TotalSeconds:F1}초";
         }
 
         return $"{duration.Seconds}초";
