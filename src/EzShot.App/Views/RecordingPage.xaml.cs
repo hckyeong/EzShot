@@ -407,7 +407,7 @@ public sealed partial class RecordingPage : Page
 
                 dialog.CloseAfterSavePathPicker();
                 var ffmpegArguments = BuildFfmpegArguments(rawVideoPath, outputPath, sourceRect, selection, sourceFrameRate);
-                return new PreparedRecordingSave(outputPath, selection, sourceFrameRate, actualDuration, ffmpegArguments, dialog.PreviewPath);
+                return new PreparedRecordingSave(outputPath, selection, sourceFrameRate, selection.TrimRange.Duration, ffmpegArguments, dialog.PreviewPath);
             }
             catch
             {
@@ -464,8 +464,8 @@ public sealed partial class RecordingPage : Page
         int sourceFrameRate)
     {
         return selection.Format == RecordingSaveFormat.Gif
-            ? FfmpegCommandBuilder.BuildGifArgs(rawVideoPath, outputPath, sourceRect, selection.GifQuality, sourceFrameRate)
-            : FfmpegCommandBuilder.BuildMp4Args(rawVideoPath, outputPath, sourceRect, selection.Mp4Quality, sourceFrameRate);
+            ? FfmpegCommandBuilder.BuildGifArgs(rawVideoPath, outputPath, sourceRect, selection.GifQuality, sourceFrameRate, selection.TrimRange)
+            : FfmpegCommandBuilder.BuildMp4Args(rawVideoPath, outputPath, sourceRect, selection.Mp4Quality, sourceFrameRate, selection.TrimRange);
     }
 
     private static RecordingSaveProgressWindow ShowSaveProgressWindow()

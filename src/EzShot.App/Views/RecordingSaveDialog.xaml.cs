@@ -158,6 +158,7 @@ public sealed partial class RecordingSaveDialog : Window
             ? RecordingSaveSelection.ForGif(
                 SelectedResolutionScale,
                 SelectedOutputFrameRate,
+                SelectedTrimRange,
                 RecordingSaveQualityFactory.CreateGifQuality(
                     _sourceRect,
                     SelectedResolutionScale,
@@ -168,6 +169,7 @@ public sealed partial class RecordingSaveDialog : Window
                 SelectedResolutionScale,
                 SelectedOutputFrameRate,
                 SelectedBitrateBitsPerSecond,
+                SelectedTrimRange,
                 RecordingSaveQualityFactory.CreateMp4Quality(
                     _sourceRect,
                     SelectedResolutionScale,
@@ -803,6 +805,7 @@ public sealed record RecordingSaveSelection(
     RecordingResolutionScale ResolutionScale,
     int OutputFrameRate,
     int VideoBitrateBitsPerSecond,
+    RecordingTrimRange TrimRange,
     Mp4Quality Mp4Quality,
     GifQuality GifQuality)
 {
@@ -816,6 +819,7 @@ public sealed record RecordingSaveSelection(
         RecordingResolutionScale resolutionScale,
         int outputFrameRate,
         int videoBitrateBitsPerSecond,
+        RecordingTrimRange trimRange,
         Mp4Quality quality)
     {
         return new RecordingSaveSelection(
@@ -823,6 +827,7 @@ public sealed record RecordingSaveSelection(
             resolutionScale,
             outputFrameRate,
             videoBitrateBitsPerSecond,
+            trimRange,
             quality,
             default);
     }
@@ -830,6 +835,7 @@ public sealed record RecordingSaveSelection(
     public static RecordingSaveSelection ForGif(
         RecordingResolutionScale resolutionScale,
         int outputFrameRate,
+        RecordingTrimRange trimRange,
         GifQuality quality)
     {
         return new RecordingSaveSelection(
@@ -837,6 +843,7 @@ public sealed record RecordingSaveSelection(
             resolutionScale,
             outputFrameRate,
             0,
+            trimRange,
             default,
             quality);
     }
