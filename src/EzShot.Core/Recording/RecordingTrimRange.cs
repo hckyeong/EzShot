@@ -1,12 +1,32 @@
 namespace EzShot.Core.Recording;
 
-public readonly record struct RecordingTrimRange(TimeSpan Start, TimeSpan End, TimeSpan TotalDuration)
+public readonly record struct RecordingTrimRange
 {
     public static readonly TimeSpan MinimumDuration = TimeSpan.FromMilliseconds(100);
 
+    public TimeSpan Start { get; }
+
+    public TimeSpan End { get; }
+
+    public TimeSpan TotalDuration { get; }
+
     public TimeSpan Duration => End - Start;
 
-    public bool IsFullRange => Start == TimeSpan.Zero && End == TotalDuration;
+    public bool IsFullRange => TotalDuration >= MinimumDuration && Start == TimeSpan.Zero && End == TotalDuration;
+
+    private RecordingTrimRange(TimeSpan start, TimeSpan end, TimeSpan totalDuration)
+    {
+        Start = start;
+        End = end;
+        TotalDuration = totalDuration;
+    }
+
+    public void Deconstruct(out TimeSpan start, out TimeSpan end, out TimeSpan totalDuration)
+    {
+        start = Start;
+        end = End;
+        totalDuration = TotalDuration;
+    }
 
     public static RecordingTrimRange Full(TimeSpan totalDuration)
     {
