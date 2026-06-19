@@ -330,26 +330,66 @@ public sealed class RecordingOverlayWindowVisualTests
     [Fact]
     public void RecordingSaveDialog_Contains_Integrated_Trim_Timeline()
     {
-        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+        var xamlPath = FindAppFilePath("Views", "RecordingSaveDialog.xaml");
+        var xaml = File.ReadAllText(xamlPath);
+        var xamlDocument = XDocument.Load(xamlPath);
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
         var updateEstimateMethod = ExtractMethod(code, "private void UpdateEstimate");
         var formatDurationMethod = ExtractMethod(code, "private static string FormatDuration");
+        var previewViewport = FindXamlElementByName(xamlDocument, "PreviewViewport");
+        var previewPlayer = FindXamlElementByName(previewViewport, "PreviewPlayer");
+        var previewControlOverlay = FindXamlElementByName(previewViewport, "PreviewControlOverlay");
+        var previewTimelineCanvas = FindXamlElementByName(previewControlOverlay, "PreviewTimelineCanvas");
+        var trimStartThumb = FindXamlElementByName(previewControlOverlay, "TrimStartThumb");
+        var trimEndThumb = FindXamlElementByName(previewControlOverlay, "TrimEndThumb");
 
-        Assert.Contains("TrimTimelineHost", xaml);
-        Assert.Contains("TrimTimelineCanvas", xaml);
+        Assert.Contains("AreTransportControlsEnabled=\"False\"", xaml);
+        Assert.Contains("PreviewControlOverlay", xaml);
+        Assert.Contains("PreviewTimelineCanvas", xaml);
+        Assert.Contains("Background=\"Transparent\"", xaml);
+        Assert.Contains("PreviewFullRangeRectangle", xaml);
+        Assert.Contains("PreviewPositionRectangle", xaml);
         Assert.Contains("TrimSelectedRangeRectangle", xaml);
         Assert.Contains("TrimStartThumb", xaml);
         Assert.Contains("TrimEndThumb", xaml);
-        Assert.Contains("TrimRangeText", xaml);
+        Assert.Contains("PreviewCurrentTimeText", xaml);
+        Assert.Contains("PreviewTotalTimeText", xaml);
+        Assert.Contains("PreviewPlayPauseButton", xaml);
+        Assert.Equal("False", (string?)previewPlayer.Attribute("AreTransportControlsEnabled"));
+        Assert.Equal("Bottom", (string?)previewControlOverlay.Attribute("VerticalAlignment"));
+        Assert.Equal("Collapsed", (string?)previewControlOverlay.Attribute("Visibility"));
+        Assert.Equal("Transparent", (string?)previewTimelineCanvas.Attribute("Background"));
+        Assert.Equal("PreviewTimelineCanvas_SizeChanged", (string?)previewTimelineCanvas.Attribute("SizeChanged"));
+        Assert.Equal("PreviewTimelineCanvas_Tapped", (string?)previewTimelineCanvas.Attribute("Tapped"));
+        Assert.Equal("TrimStartThumb_DragDelta", (string?)trimStartThumb.Attribute("DragDelta"));
+        Assert.Equal("TrimEndThumb_DragDelta", (string?)trimEndThumb.Attribute("DragDelta"));
+        Assert.DoesNotContain("TrimTimelineHost", xaml);
+        Assert.DoesNotContain("TrimTimelineCanvas", xaml);
+        Assert.DoesNotContain("TrimRangeText", xaml);
         Assert.Contains("_trimRange", code);
+        Assert.Contains("_previewPlaybackTimer", code);
         Assert.Contains("SelectedTrimRange", code);
         Assert.Contains("InitializeTrimControls", code);
+        Assert.Contains("PreviewTimelineCanvas_SizeChanged", code);
         Assert.Contains("TrimStartThumb_DragDelta", code);
         Assert.Contains("TrimEndThumb_DragDelta", code);
         Assert.Contains("MoveTrimThumb", code);
         Assert.Contains("UpdateTrimVisuals", code);
         Assert.Contains("TimeToPixels", code);
         Assert.Contains("PixelsToTime", code);
+        Assert.Contains("PreviewTimelineCanvas_Tapped", code);
+        Assert.Contains("PreviewPlayPauseButton_Click", code);
+        Assert.Contains("PreviewPlayer.MediaPlayer.Play();", code);
+        Assert.Contains("PreviewPlayer.MediaPlayer.Pause();", code);
+        Assert.Contains("PreviewPlayer.MediaPlayer.Position", code);
+        Assert.Contains("UpdatePreviewPlaybackVisuals", code);
+        Assert.Contains("PreviewPositionRectangle", code);
+        Assert.Contains("PreviewCurrentTimeText.Text", code);
+        Assert.Contains("PreviewTotalTimeText.Text", code);
+        Assert.Contains("PreviewControlOverlay.Visibility = Visibility.Collapsed;", code);
+        Assert.Contains("PreviewControlOverlay.Visibility = Visibility.Visible;", code);
+        Assert.DoesNotContain("TrimTimelineCanvas", code);
+        Assert.DoesNotContain("TrimRangeText", code);
         Assert.Contains("duration.TotalMinutes < 1", formatDurationMethod);
         Assert.Contains("duration.TotalSeconds:F1", formatDurationMethod);
         Assert.Contains("TrimThumbWidth = 18d", code);
@@ -553,6 +593,15 @@ public sealed class RecordingOverlayWindowVisualTests
         }
 
         throw new FileNotFoundException($"{fileName} was not found.");
+    }
+
+    private static XElement FindXamlElementByName(XContainer container, string name)
+    {
+        XNamespace xamlNamespace = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        return container
+            .Descendants()
+            .Single(element => (string?)element.Attribute(xamlNamespace + "Name") == name);
     }
 
     private static string ExtractMethod(string code, string signature)
