@@ -1,4 +1,5 @@
 using EzShot.Core.Capture;
+using System.Globalization;
 
 namespace EzShot.Core.Recording;
 
@@ -51,7 +52,42 @@ public static class FfmpegCommandBuilder
         ValidateSourceRect(sourceRect, nameof(sourceRect));
         ValidateFrameRate(inputFrameRate, nameof(inputFrameRate));
         ValidateMp4Quality(quality, nameof(quality));
-        var videoFilter = $"scale={quality.Width}:{quality.Height}:flags=lanczos,pad=ceil(iw/2)*2:ceil(ih/2)*2";
+        var videoFilter = BuildMp4VideoFilter(quality);
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            "-f rawvideo",
+            "-pix_fmt bgra",
+            $"-s {sourceRect.Width}x{sourceRect.Height}",
+            $"-r {inputFrameRate}",
+            $"-i {Quote(inputPath)}",
+            "-c:v libx264",
+            "-preset veryfast",
+            $"-b:v {quality.VideoBitrateBitsPerSecond}",
+            $"-r {quality.Fps}",
+            $"-vf {Quote(videoFilter)}",
+            "-pix_fmt yuv420p",
+            Quote(outputPath)
+        });
+    }
+
+    public static string BuildMp4Args(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        Mp4Quality quality,
+        int inputFrameRate,
+        RecordingTrimRange trimRange)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateFrameRate(inputFrameRate, nameof(inputFrameRate));
+        ValidateMp4Quality(quality, nameof(quality));
+        ValidateTrimRange(trimRange, nameof(trimRange));
+
+        var videoFilter = BuildMp4VideoFilter(quality, trimRange);
 
         return string.Join(' ', new[]
         {
@@ -97,7 +133,44 @@ public static class FfmpegCommandBuilder
         var paletteGenerator = $"palettegen=max_colors={quality.PaletteColorCount}:reserve_transparent=0";
         var filter = string.Join(
             string.Empty,
-            $"fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
+            $"{BuildTrimFilterPrefix(null)}fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
+            $"[s0]{paletteGenerator}[p];",
+            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            "-f rawvideo",
+            "-pix_fmt bgra",
+            $"-s {sourceRect.Width}x{sourceRect.Height}",
+            $"-r {inputFrameRate}",
+            $"-i {Quote(inputPath)}",
+            $"-filter_complex {Quote(filter)}",
+            "-gifflags +offsetting+transdiff",
+            Quote(outputPath)
+        });
+    }
+
+    public static string BuildGifArgs(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        GifQuality quality,
+        int inputFrameRate,
+        RecordingTrimRange trimRange)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateFrameRate(inputFrameRate, nameof(inputFrameRate));
+        ValidateGifQuality(quality, nameof(quality));
+        ValidateTrimRange(trimRange, nameof(trimRange));
+
+        var scale = $"scale={quality.Width}:{quality.Height}:flags=lanczos";
+        var paletteGenerator = $"palettegen=max_colors={quality.PaletteColorCount}:reserve_transparent=0";
+        var filter = string.Join(
+            string.Empty,
+            $"{BuildTrimFilterPrefix(trimRange)}fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
             $"[s0]{paletteGenerator}[p];",
             "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
 
@@ -195,6 +268,37 @@ public static class FfmpegCommandBuilder
         if (quality.PaletteColorCount < 2 || quality.PaletteColorCount > GifQuality.DefaultPaletteColorCount)
         {
             throw new ArgumentOutOfRangeException(parameterName, "GIF 팔레트 색 수는 2 이상 256 이하이어야 합니다.");
+        }
+    }
+
+    private static string BuildMp4VideoFilter(Mp4Quality quality, RecordingTrimRange? trimRange = null)
+    {
+        return $"{BuildTrimFilterPrefix(trimRange)}scale={quality.Width}:{quality.Height}:flags=lanczos,pad=ceil(iw/2)*2:ceil(ih/2)*2";
+    }
+
+    private static string BuildTrimFilterPrefix(RecordingTrimRange? trimRange)
+    {
+        if (trimRange is null || trimRange.Value.IsFullRange)
+        {
+            return string.Empty;
+        }
+
+        return $"trim=start={FormatFilterSeconds(trimRange.Value.Start)}:duration={FormatFilterSeconds(trimRange.Value.Duration)},setpts=PTS-STARTPTS,";
+    }
+
+    private static string FormatFilterSeconds(TimeSpan value)
+    {
+        return value.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+    }
+
+    private static void ValidateTrimRange(RecordingTrimRange trimRange, string parameterName)
+    {
+        if (trimRange.TotalDuration < RecordingTrimRange.MinimumDuration
+            || trimRange.Start < TimeSpan.Zero
+            || trimRange.End > trimRange.TotalDuration
+            || trimRange.Duration < RecordingTrimRange.MinimumDuration)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "저장 구간은 최소 100ms 이상이어야 하며 전체 녹화 시간 안에 있어야 합니다.");
         }
     }
 
