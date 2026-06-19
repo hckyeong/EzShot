@@ -22,6 +22,7 @@ public sealed partial class RecordingPage : Page
     private bool _isEscapeStopQueued;
     private bool _isMonitorListAvailable;
     private bool _shouldRestoreCaptureHistoryAfterRecording;
+    private MainWindowVisibilityState? _mainWindowStateBeforeRecording;
 
     public RecordingPage()
     {
@@ -45,22 +46,22 @@ public sealed partial class RecordingPage : Page
 
     private async void AreaRecordingButton_Click(object sender, RoutedEventArgs e)
     {
-        await StartAreaRecordingAsync();
+        await StartAreaRecordingAsync(restoreMainWindowAfterRecording: true);
     }
 
     private async void UnitRegionRecordingButton_Click(object sender, RoutedEventArgs e)
     {
-        await StartUnitRegionRecordingAsync();
+        await StartUnitRegionRecordingAsync(restoreMainWindowAfterRecording: true);
     }
 
     private async void FullScreenRecordingButton_Click(object sender, RoutedEventArgs e)
     {
-        await StartFullScreenRecordingAsync();
+        await StartFullScreenRecordingAsync(restoreMainWindowAfterRecording: true);
     }
 
     private async void MonitorRecordingButton_Click(object sender, RoutedEventArgs e)
     {
-        await StartMonitorRecordingAsync();
+        await StartMonitorRecordingAsync(restoreMainWindowAfterRecording: true);
     }
 
     private void OpenSaveFolderButton_Click(object sender, RoutedEventArgs e)
@@ -69,6 +70,11 @@ public sealed partial class RecordingPage : Page
     }
 
     public async Task StartAreaRecordingAsync()
+    {
+        await StartAreaRecordingAsync(restoreMainWindowAfterRecording: false);
+    }
+
+    private async Task StartAreaRecordingAsync(bool restoreMainWindowAfterRecording)
     {
         if (_isBusy || _recordingSession is not null)
         {
@@ -79,6 +85,7 @@ public sealed partial class RecordingPage : Page
         SetStatus("녹화 영역을 선택하세요.");
 
         var mainWindow = AppServices.MainWindow;
+        _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
 
         try
@@ -102,13 +109,14 @@ public sealed partial class RecordingPage : Page
         {
             if (_recordingSession is null)
             {
+                RestoreMainWindowAfterRecording();
                 RestoreCaptureHistoryAfterRecording();
                 SetControls(isRecording: false, isBusy: false);
             }
         }
     }
 
-    private async Task StartFullScreenRecordingAsync()
+    private async Task StartFullScreenRecordingAsync(bool restoreMainWindowAfterRecording)
     {
         if (_isBusy || _recordingSession is not null)
         {
@@ -116,6 +124,7 @@ public sealed partial class RecordingPage : Page
         }
 
         var mainWindow = AppServices.MainWindow;
+        _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
 
         try
@@ -130,12 +139,18 @@ public sealed partial class RecordingPage : Page
         catch (Exception ex)
         {
             SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
+            RestoreMainWindowAfterRecording();
             RestoreCaptureHistoryAfterRecording();
             SetControls(isRecording: false, isBusy: false);
         }
     }
 
     public async Task StartUnitRegionRecordingAsync()
+    {
+        await StartUnitRegionRecordingAsync(restoreMainWindowAfterRecording: false);
+    }
+
+    private async Task StartUnitRegionRecordingAsync(bool restoreMainWindowAfterRecording)
     {
         if (_isBusy || _recordingSession is not null)
         {
@@ -146,6 +161,7 @@ public sealed partial class RecordingPage : Page
         SetStatus("녹화할 단위영역을 선택하세요.");
 
         var mainWindow = AppServices.MainWindow;
+        _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
 
         try
@@ -169,6 +185,7 @@ public sealed partial class RecordingPage : Page
         {
             if (_recordingSession is null)
             {
+                RestoreMainWindowAfterRecording();
                 RestoreCaptureHistoryAfterRecording();
                 SetControls(isRecording: false, isBusy: false);
             }
@@ -176,6 +193,11 @@ public sealed partial class RecordingPage : Page
     }
 
     public async Task StartMonitorRecordingAsync()
+    {
+        await StartMonitorRecordingAsync(restoreMainWindowAfterRecording: false);
+    }
+
+    private async Task StartMonitorRecordingAsync(bool restoreMainWindowAfterRecording)
     {
         if (_isBusy || _recordingSession is not null)
         {
@@ -189,6 +211,7 @@ public sealed partial class RecordingPage : Page
         }
 
         var mainWindow = AppServices.MainWindow;
+        _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
 
         try
@@ -202,6 +225,7 @@ public sealed partial class RecordingPage : Page
         catch (Exception ex)
         {
             SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
+            RestoreMainWindowAfterRecording();
             RestoreCaptureHistoryAfterRecording();
             SetControls(isRecording: false, isBusy: false);
         }
@@ -260,6 +284,12 @@ public sealed partial class RecordingPage : Page
 
         CaptureHistoryDialog.RestoreAfterCaptureOrRecording();
         _shouldRestoreCaptureHistoryAfterRecording = false;
+    }
+
+    private void RestoreMainWindowAfterRecording()
+    {
+        _mainWindowStateBeforeRecording?.RestoreIfNeeded();
+        _mainWindowStateBeforeRecording = null;
     }
 
     private void LoadMonitorList()
@@ -352,6 +382,7 @@ public sealed partial class RecordingPage : Page
             _isEscapeStopQueued = false;
             SetControls(isRecording: false, isBusy: false);
             RestoreCaptureHistoryAfterRecording();
+            RestoreMainWindowAfterRecording();
         }
     }
 

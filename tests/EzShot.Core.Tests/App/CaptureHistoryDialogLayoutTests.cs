@@ -24,13 +24,23 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("VirtualKey.Escape", code);
         Assert.Contains("HideForCaptureOrRecording", code);
         Assert.Contains("RestoreAfterCaptureOrRecording", code);
+        Assert.Contains("ApplyIntegratedTitleBar();", code);
         Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
-        Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
+        Assert.Contains("SetTitleBar(WindowTitleBar);", code);
+        Assert.Contains("AppWindow.TitleBar", code);
+        Assert.Contains("TitleBarSurfaceColor", code);
+        Assert.Contains("ButtonBackgroundColor", code);
+        Assert.Contains("InactiveBackgroundColor", code);
+        Assert.DoesNotContain("TitleBarForegroundColor", code);
+        Assert.DoesNotContain("SetTitleBar(HiddenTitleBar);", code);
+        Assert.DoesNotContain("SetBorderAndTitleBar", code);
         Assert.Contains("HistoryWindowRoot_PointerPressed", code);
         Assert.Contains("HistoryWindowRoot_PointerMoved", code);
         Assert.Contains("HistoryWindowRoot_PointerReleased", code);
         Assert.Contains("HistoryWindowRoot_PointerCanceled", code);
         Assert.Contains("HistoryWindowRoot_PointerCaptureLost", code);
+        Assert.DoesNotContain("HiddenTitleBar", xaml.ToString(SaveOptions.DisableFormatting));
+        Assert.DoesNotContain("TextBlock", xaml.ToString(SaveOptions.DisableFormatting));
 
         var windowRoot = FindElementByName(xaml.Root, "HistoryWindowRoot");
         Assert.Equal(Presentation + "Grid", windowRoot.Name);
@@ -41,8 +51,9 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Equal("HistoryWindowRoot_PointerReleased", (string?)windowRoot.Attribute("PointerReleased"));
         Assert.Equal("HistoryWindowRoot_PointerCanceled", (string?)windowRoot.Attribute("PointerCanceled"));
         Assert.Equal("HistoryWindowRoot_PointerCaptureLost", (string?)windowRoot.Attribute("PointerCaptureLost"));
-        var hiddenTitleBar = FindElementByName(xaml.Root, "HiddenTitleBar");
-        Assert.Equal(Presentation + "Grid", hiddenTitleBar.Name);
+        var windowTitleBar = FindElementByName(xaml.Root, "WindowTitleBar");
+        Assert.Equal(Presentation + "Grid", windowTitleBar.Name);
+        Assert.Equal("#202020", (string?)windowTitleBar.Attribute("Background"));
         var historyFrame = FindElementByName(xaml.Root, "HistoryFrame");
         Assert.Equal(Presentation + "Frame", historyFrame.Name);
         Assert.Contains("HistoryFrame.Navigate(typeof(HistoryPage));", NormalizeWhitespace(code));
@@ -94,6 +105,23 @@ public sealed class CaptureHistoryDialogLayoutTests
     }
 
     [Fact]
+    public void CaptureHistoryDialog_Reopens_At_Last_Closed_Position()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
+        var constructor = ExtractMethod(code, "private CaptureHistoryDialog()");
+        var closedMethod = ExtractMethod(code, "private void CaptureHistoryDialog_Closed");
+
+        Assert.Contains("private static PointInt32? _lastClosedPosition;", code);
+        Assert.Contains("RestoreLastClosedPosition();", constructor);
+        Assert.Contains("SaveLastClosedPosition();", closedMethod);
+        Assert.Contains("_lastClosedPosition = AppWindow.Position;", code);
+        Assert.Contains("AppWindow.Move(_lastClosedPosition.Value);", code);
+        Assert.True(
+            constructor.IndexOf("AppWindow.Resize(InitialWindowSize);", StringComparison.Ordinal)
+            < constructor.IndexOf("RestoreLastClosedPosition();", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void CapturePage_Opens_Independent_HistoryWindow_Through_Public_Method_Without_Stub_Message()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
@@ -113,9 +141,10 @@ public sealed class CaptureHistoryDialogLayoutTests
     }
 
     [Fact]
-    public void CapturePage_Queues_HistoryDialog_Without_Restoring_Main_Window_When_Capture_Is_Added()
+    public void CapturePage_Restores_Main_Window_After_Capture_By_Trigger_Policy()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
+        var visibilityStateCode = File.ReadAllText(FindAppFilePath("Services", "MainWindowVisibilityState.cs"));
         var addHistoryStart = code.IndexOf("private async Task AddHistoryAsync", StringComparison.Ordinal);
         var nextMethodStart = code.IndexOf("    private void SetButtonsEnabled", addHistoryStart, StringComparison.Ordinal);
 
@@ -139,18 +168,50 @@ public sealed class CaptureHistoryDialogLayoutTests
         var runCaptureMethod = code[runCaptureStart..captureAndStoreStart];
         var shouldOpenIndex = runCaptureMethod.IndexOf("shouldOpenHistory = true;", StringComparison.Ordinal);
         var clearBusyIndex = runCaptureMethod.IndexOf("_isCaptureBusy = false;", StringComparison.Ordinal);
+        var restoreMainWindowIndex = runCaptureMethod.IndexOf("mainWindowState.RestoreIfNeeded();", StringComparison.Ordinal);
         var openHistoryIndex = runCaptureMethod.IndexOf("_ = OpenHistoryDialogAsync();", StringComparison.Ordinal);
 
         Assert.True(shouldOpenIndex >= 0);
         Assert.True(clearBusyIndex >= 0);
+        Assert.True(restoreMainWindowIndex >= 0);
         Assert.True(openHistoryIndex >= 0);
         Assert.True(shouldOpenIndex < clearBusyIndex);
-        Assert.True(clearBusyIndex < openHistoryIndex);
+        Assert.True(clearBusyIndex < restoreMainWindowIndex);
+        Assert.True(restoreMainWindowIndex < openHistoryIndex);
         Assert.DoesNotContain("await OpenHistoryDialogAsync();", runCaptureMethod);
-        Assert.DoesNotContain("mainWindow?.AppWindow.Show(true);", runCaptureMethod);
-        Assert.DoesNotContain("mainWindow?.Activate();", runCaptureMethod);
+        Assert.Contains("restoreMainWindowAfterCapture", runCaptureMethod);
+        Assert.Contains("var mainWindowState = MainWindowVisibilityState.Capture(AppServices.MainWindow, restoreWhenHidden: restoreMainWindowAfterCapture);", runCaptureMethod);
+        Assert.Contains("mainWindowState.RestoreIfNeeded();", runCaptureMethod);
         Assert.Contains("CaptureHistoryDialog.HideForCaptureOrRecording();", runCaptureMethod);
         Assert.Contains("CaptureHistoryDialog.RestoreAfterCaptureOrRecording();", runCaptureMethod);
+
+        Assert.Contains("IsWindowVisible", visibilityStateCode);
+        Assert.Contains("AppWindow.Position", visibilityStateCode);
+        Assert.Contains("restoreWhenHidden", visibilityStateCode);
+        Assert.Contains("_shouldRestore", visibilityStateCode);
+        Assert.Contains("restoreWhenHidden || IsWindowVisible(hwnd)", visibilityStateCode);
+        Assert.Contains("_position", visibilityStateCode);
+        Assert.Contains("AppWindow.Move(_position);", visibilityStateCode);
+        Assert.Contains("AppWindow.Show(true);", visibilityStateCode);
+        Assert.Contains("_window.Activate();", visibilityStateCode);
+        Assert.Contains("if (!_shouldRestore)", visibilityStateCode);
+    }
+
+    [Fact]
+    public void CapturePage_Button_Commands_Force_Main_Window_Restore_While_Hotkey_Commands_Do_Not()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
+
+        Assert.Contains("await ExecuteDirectCaptureAsync(restoreMainWindowAfterCapture: true);", code);
+        Assert.Contains("await ExecuteUnitRegionCaptureAsync(restoreMainWindowAfterCapture: true);", code);
+        Assert.Contains("await ExecuteRegionCaptureAsync(restoreMainWindowAfterCapture: true);", code);
+        Assert.Contains("await ExecuteFullScreenCaptureAsync(restoreMainWindowAfterCapture: true);", code);
+        Assert.Contains("await ExecuteMonitorCaptureAsync(restoreMainWindowAfterCapture: true);", code);
+
+        Assert.Contains("public Task ExecuteDirectCaptureAsync()", code);
+        Assert.Contains("return ExecuteDirectCaptureAsync(restoreMainWindowAfterCapture: false);", code);
+        Assert.Contains("private Task ExecuteDirectCaptureAsync(bool restoreMainWindowAfterCapture)", code);
+        Assert.Contains("private async Task RunCaptureAsync(Func<Task> captureAction, bool hideMainWindowBeforeAction = false, bool restoreMainWindowAfterCapture = false)", code);
     }
 
     [Fact]

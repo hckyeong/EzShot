@@ -21,30 +21,35 @@ public sealed partial class CapturePage : Page
 
     private async void AreaCaptureButton_Click(object sender, RoutedEventArgs e)
     {
-        await ExecuteDirectCaptureAsync();
+        await ExecuteDirectCaptureAsync(restoreMainWindowAfterCapture: true);
     }
 
     private async void UnitRegionCaptureButton_Click(object sender, RoutedEventArgs e)
     {
-        await ExecuteUnitRegionCaptureAsync();
+        await ExecuteUnitRegionCaptureAsync(restoreMainWindowAfterCapture: true);
     }
 
     private async void FixedRectangleCaptureButton_Click(object sender, RoutedEventArgs e)
     {
-        await ExecuteRegionCaptureAsync();
+        await ExecuteRegionCaptureAsync(restoreMainWindowAfterCapture: true);
     }
 
     private async void FullScreenCaptureButton_Click(object sender, RoutedEventArgs e)
     {
-        await ExecuteFullScreenCaptureAsync();
+        await ExecuteFullScreenCaptureAsync(restoreMainWindowAfterCapture: true);
     }
 
     private async void MonitorCaptureButton_Click(object sender, RoutedEventArgs e)
     {
-        await ExecuteMonitorCaptureAsync();
+        await ExecuteMonitorCaptureAsync(restoreMainWindowAfterCapture: true);
     }
 
     public Task ExecuteDirectCaptureAsync()
+    {
+        return ExecuteDirectCaptureAsync(restoreMainWindowAfterCapture: false);
+    }
+
+    private Task ExecuteDirectCaptureAsync(bool restoreMainWindowAfterCapture)
     {
         return RunCaptureAsync(async () =>
         {
@@ -58,10 +63,15 @@ public sealed partial class CapturePage : Page
             AppServices.LastCaptureRect = rect.Value;
             await Task.Delay(120);
             await CaptureAndStoreAsync("직접 지정", rect.Value);
-        });
+        }, restoreMainWindowAfterCapture: restoreMainWindowAfterCapture);
     }
 
     public Task ExecuteRegionCaptureAsync()
+    {
+        return ExecuteRegionCaptureAsync(restoreMainWindowAfterCapture: false);
+    }
+
+    private Task ExecuteRegionCaptureAsync(bool restoreMainWindowAfterCapture)
     {
         return RunCaptureAsync(async () =>
         {
@@ -75,10 +85,15 @@ public sealed partial class CapturePage : Page
             AppServices.LastCaptureRect = rect.Value;
             await Task.Delay(120);
             await CaptureAndStoreAsync("영역 캡처", rect.Value);
-        });
+        }, restoreMainWindowAfterCapture: restoreMainWindowAfterCapture);
     }
 
     public Task ExecuteUnitRegionCaptureAsync()
+    {
+        return ExecuteUnitRegionCaptureAsync(restoreMainWindowAfterCapture: false);
+    }
+
+    private Task ExecuteUnitRegionCaptureAsync(bool restoreMainWindowAfterCapture)
     {
         return RunCaptureAsync(async () =>
         {
@@ -93,19 +108,29 @@ public sealed partial class CapturePage : Page
 
             AppServices.LastCaptureRect = candidate.Bounds;
             await CaptureAndStoreAsync("단위영역 캡처", candidate.Bounds);
-        });
+        }, restoreMainWindowAfterCapture: restoreMainWindowAfterCapture);
     }
 
     public Task ExecuteFullScreenCaptureAsync()
+    {
+        return ExecuteFullScreenCaptureAsync(restoreMainWindowAfterCapture: false);
+    }
+
+    private Task ExecuteFullScreenCaptureAsync(bool restoreMainWindowAfterCapture)
     {
         return RunCaptureAsync(() =>
         {
             var pngBytes = AppServices.ScreenshotCapture.CaptureFullScreenPng();
             return AddHistoryAsync("전체 화면 캡처", pngBytes);
-        }, hideMainWindowBeforeAction: true);
+        }, hideMainWindowBeforeAction: true, restoreMainWindowAfterCapture: restoreMainWindowAfterCapture);
     }
 
     public Task ExecuteMonitorCaptureAsync()
+    {
+        return ExecuteMonitorCaptureAsync(restoreMainWindowAfterCapture: false);
+    }
+
+    private Task ExecuteMonitorCaptureAsync(bool restoreMainWindowAfterCapture)
     {
         return RunCaptureAsync(async () =>
         {
@@ -116,7 +141,7 @@ public sealed partial class CapturePage : Page
             }
 
             await CaptureAndStoreAsync("선택 모니터 캡처", monitor.Bounds);
-        }, hideMainWindowBeforeAction: true);
+        }, hideMainWindowBeforeAction: true, restoreMainWindowAfterCapture: restoreMainWindowAfterCapture);
     }
 
     private async void OpenCaptureHistoryButton_Click(object sender, RoutedEventArgs e)
@@ -169,7 +194,7 @@ public sealed partial class CapturePage : Page
         return await AreaSelectionService.SelectAsync(initialRect);
     }
 
-    private async Task RunCaptureAsync(Func<Task> captureAction, bool hideMainWindowBeforeAction = false)
+    private async Task RunCaptureAsync(Func<Task> captureAction, bool hideMainWindowBeforeAction = false, bool restoreMainWindowAfterCapture = false)
     {
         if (_isCaptureBusy)
         {
@@ -182,6 +207,7 @@ public sealed partial class CapturePage : Page
         SetStatus("캡처 준비 중입니다.");
         _openHistoryAfterCapture = false;
 
+        var mainWindowState = MainWindowVisibilityState.Capture(AppServices.MainWindow, restoreWhenHidden: restoreMainWindowAfterCapture);
         var shouldOpenHistory = false;
         var shouldRestoreHistory = CaptureHistoryDialog.HideForCaptureOrRecording();
 
@@ -215,6 +241,8 @@ public sealed partial class CapturePage : Page
         {
             _isCaptureBusy = false;
         }
+
+        mainWindowState.RestoreIfNeeded();
 
         if (shouldOpenHistory)
         {

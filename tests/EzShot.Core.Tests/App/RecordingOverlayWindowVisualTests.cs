@@ -136,24 +136,57 @@ public sealed class RecordingOverlayWindowVisualTests
 
         Assert.Contains("HideMainWindowForRecording(mainWindow);", code);
         Assert.DoesNotContain("MinimizeMainWindowForRecording(mainWindow);", code);
-        Assert.DoesNotContain("RestoreMainWindowIfNotRecording(mainWindow);", code);
-        Assert.DoesNotContain("RestoreMainWindowAfterRecording", code);
-        Assert.DoesNotContain("RestoreMainWindow(", code);
+        Assert.Contains("_mainWindowStateBeforeRecording", code);
+        Assert.Contains("MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording)", code);
     }
 
     [Fact]
-    public void RecordingPage_Does_Not_Restore_Main_Window_When_Recording_Stops_And_Save_Window_Opens()
+    public void RecordingPage_Restores_Main_Window_After_Recording_Stops_By_Trigger_Policy()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var visibilityStateCode = File.ReadAllText(FindAppFilePath("Services", "MainWindowVisibilityState.cs"));
+        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
 
         Assert.Contains("HideMainWindowForRecording(mainWindow);", code);
         Assert.Contains("mainWindow.AppWindow.Hide();", code);
         Assert.DoesNotContain("presenter.Minimize();", code);
         Assert.DoesNotContain("presenter.Restore();", code);
-        Assert.DoesNotContain("RestoreMainWindowAfterRecording();", code);
-        Assert.DoesNotContain("RestoreMainWindow(AppServices.MainWindow)", code);
-        Assert.DoesNotContain("mainWindow.AppWindow.Show(true);", code);
-        Assert.DoesNotContain("mainWindow.Activate();", code);
+        Assert.Contains("_mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);", code);
+        Assert.Contains("RestoreMainWindowAfterRecording();", stopMethod);
+        Assert.Contains("private void RestoreMainWindowAfterRecording()", code);
+        Assert.Contains("_mainWindowStateBeforeRecording?.RestoreIfNeeded();", code);
+        Assert.Contains("_mainWindowStateBeforeRecording = null;", code);
+
+        Assert.Contains("IsWindowVisible", visibilityStateCode);
+        Assert.Contains("AppWindow.Position", visibilityStateCode);
+        Assert.Contains("restoreWhenHidden", visibilityStateCode);
+        Assert.Contains("_shouldRestore", visibilityStateCode);
+        Assert.Contains("restoreWhenHidden || IsWindowVisible(hwnd)", visibilityStateCode);
+        Assert.Contains("AppWindow.Move(_position);", visibilityStateCode);
+        Assert.Contains("AppWindow.Show(true);", visibilityStateCode);
+        Assert.Contains("_window.Activate();", visibilityStateCode);
+        Assert.Contains("if (!_shouldRestore)", visibilityStateCode);
+    }
+
+    [Fact]
+    public void RecordingPage_Button_Commands_Force_Main_Window_Restore_While_Hotkey_Commands_Do_Not()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("await StartAreaRecordingAsync(restoreMainWindowAfterRecording: true);", code);
+        Assert.Contains("await StartUnitRegionRecordingAsync(restoreMainWindowAfterRecording: true);", code);
+        Assert.Contains("await StartFullScreenRecordingAsync(restoreMainWindowAfterRecording: true);", code);
+        Assert.Contains("await StartMonitorRecordingAsync(restoreMainWindowAfterRecording: true);", code);
+
+        Assert.Contains("public async Task StartAreaRecordingAsync()", code);
+        Assert.Contains("await StartAreaRecordingAsync(restoreMainWindowAfterRecording: false);", code);
+        Assert.Contains("private async Task StartAreaRecordingAsync(bool restoreMainWindowAfterRecording)", code);
+        Assert.Contains("public async Task StartUnitRegionRecordingAsync()", code);
+        Assert.Contains("await StartUnitRegionRecordingAsync(restoreMainWindowAfterRecording: false);", code);
+        Assert.Contains("private async Task StartUnitRegionRecordingAsync(bool restoreMainWindowAfterRecording)", code);
+        Assert.Contains("public async Task StartMonitorRecordingAsync()", code);
+        Assert.Contains("await StartMonitorRecordingAsync(restoreMainWindowAfterRecording: false);", code);
+        Assert.Contains("private async Task StartMonitorRecordingAsync(bool restoreMainWindowAfterRecording)", code);
     }
 
     [Fact]
@@ -200,14 +233,24 @@ public sealed class RecordingOverlayWindowVisualTests
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
 
         Assert.Contains("<Window", xaml);
+        Assert.Contains("Title=\"\"", xaml);
         Assert.DoesNotContain("<ContentDialog", xaml);
         Assert.Contains("new SizeInt32(1200, 620)", code);
         Assert.Contains("AppWindow.Resize", code);
+        Assert.Contains("ApplyIntegratedTitleBar();", code);
         Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
-        Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
-        Assert.Contains("SetBorderAndTitleBar(true, false)", code);
+        Assert.Contains("SetTitleBar(WindowTitleBar);", code);
+        Assert.Contains("AppWindow.TitleBar", code);
+        Assert.Contains("TitleBarSurfaceColor", code);
+        Assert.Contains("ButtonBackgroundColor", code);
+        Assert.Contains("InactiveBackgroundColor", code);
+        Assert.DoesNotContain("TitleBarForegroundColor", code);
+        Assert.DoesNotContain("SetTitleBar(HiddenTitleBar);", code);
+        Assert.DoesNotContain("SetBorderAndTitleBar", code);
         Assert.Contains("presenter.IsAlwaysOnTop = true;", code);
-        Assert.Contains("x:Name=\"HiddenTitleBar\"", xaml);
+        Assert.DoesNotContain("x:Name=\"HiddenTitleBar\"", xaml);
+        Assert.Contains("x:Name=\"WindowTitleBar\"", xaml);
+        Assert.Contains("Background=\"#202020\"", xaml);
         Assert.Contains("x:Name=\"SaveWindowRoot\"", xaml);
         Assert.Contains("IsTabStop=\"True\"", xaml);
         Assert.Contains("PointerPressed=\"SaveWindowRoot_PointerPressed\"", xaml);
@@ -255,6 +298,22 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("AppWindow.Move", code);
         Assert.Contains("CancelWindowDrag();", code);
         Assert.Contains("GetCursorPos", code);
+    }
+
+    [Fact]
+    public void RecordingSaveDialog_Reopens_At_Last_Closed_Position()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var closedMethod = ExtractMethod(code, "private void RecordingSaveDialog_Closed");
+
+        Assert.Contains("private static PointInt32? _lastClosedPosition;", code);
+        Assert.Contains("RestoreLastClosedPosition();", code);
+        Assert.Contains("SaveLastClosedPosition();", closedMethod);
+        Assert.Contains("_lastClosedPosition = AppWindow.Position;", code);
+        Assert.Contains("AppWindow.Move(_lastClosedPosition.Value);", code);
+        Assert.True(
+            code.IndexOf("AppWindow.Resize(InitialWindowSize);", StringComparison.Ordinal)
+            < code.IndexOf("RestoreLastClosedPosition();", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -340,8 +399,13 @@ public sealed class RecordingOverlayWindowVisualTests
         var previewPlayer = FindXamlElementByName(previewViewport, "PreviewPlayer");
         var previewControlOverlay = FindXamlElementByName(previewViewport, "PreviewControlOverlay");
         var previewTimelineCanvas = FindXamlElementByName(previewControlOverlay, "PreviewTimelineCanvas");
+        var previewFullRangeRectangle = FindXamlElementByName(previewControlOverlay, "PreviewFullRangeRectangle");
+        var trimSelectedRangeRectangle = FindXamlElementByName(previewControlOverlay, "TrimSelectedRangeRectangle");
+        var previewPositionRectangle = FindXamlElementByName(previewControlOverlay, "PreviewPositionRectangle");
         var trimStartThumb = FindXamlElementByName(previewControlOverlay, "TrimStartThumb");
         var trimEndThumb = FindXamlElementByName(previewControlOverlay, "TrimEndThumb");
+        var previewPlayPauseButton = FindXamlElementByName(previewControlOverlay, "PreviewPlayPauseButton");
+        var previewPlayPauseIcon = FindXamlElementByName(previewPlayPauseButton, "PreviewPlayPauseIcon");
 
         Assert.Contains("AreTransportControlsEnabled=\"False\"", xaml);
         Assert.Contains("PreviewControlOverlay", xaml);
@@ -355,10 +419,20 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("PreviewCurrentTimeText", xaml);
         Assert.Contains("PreviewTotalTimeText", xaml);
         Assert.Contains("PreviewPlayPauseButton", xaml);
+        Assert.Contains("PreviewPlayPauseIcon", xaml);
         Assert.Equal("False", (string?)previewPlayer.Attribute("AreTransportControlsEnabled"));
         Assert.Equal("Bottom", (string?)previewControlOverlay.Attribute("VerticalAlignment"));
         Assert.Equal("Collapsed", (string?)previewControlOverlay.Attribute("Visibility"));
+        Assert.Equal("20", (string?)previewTimelineCanvas.Attribute("Height"));
         Assert.Equal("Transparent", (string?)previewTimelineCanvas.Attribute("Background"));
+        Assert.Equal("3", (string?)previewFullRangeRectangle.Attribute("Height"));
+        Assert.Equal("4", (string?)trimSelectedRangeRectangle.Attribute("Height"));
+        Assert.Equal("12", (string?)previewPositionRectangle.Attribute("Height"));
+        Assert.Equal("12", (string?)trimStartThumb.Attribute("Width"));
+        Assert.Equal("12", (string?)trimEndThumb.Attribute("Width"));
+        Assert.Equal("0", (string?)previewPlayPauseButton.Attribute("BorderThickness"));
+        Assert.Equal("Play", (string?)previewPlayPauseIcon.Attribute("Symbol"));
+        Assert.Equal("White", (string?)previewPlayPauseIcon.Attribute("Foreground"));
         Assert.Equal("PreviewTimelineCanvas_SizeChanged", (string?)previewTimelineCanvas.Attribute("SizeChanged"));
         Assert.Equal("PreviewTimelineCanvas_Tapped", (string?)previewTimelineCanvas.Attribute("Tapped"));
         Assert.Equal("TrimStartThumb_DragDelta", (string?)trimStartThumb.Attribute("DragDelta"));
@@ -386,13 +460,20 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("PreviewPositionRectangle", code);
         Assert.Contains("PreviewCurrentTimeText.Text", code);
         Assert.Contains("PreviewTotalTimeText.Text", code);
+        Assert.Contains("PreviewPlayPauseIcon.Symbol = Symbol.Play;", code);
+        Assert.Contains("PreviewPlayPauseIcon.Symbol = Symbol.Pause;", code);
+        Assert.Contains("_isPreviewLoopPlaybackRequested", code);
+        Assert.Contains("PreviewMediaPlayer_MediaEnded", code);
+        Assert.Contains("EnsurePreviewStaysInTrimRange", code);
+        Assert.Contains("RestartPreviewTrimLoop", code);
+        Assert.Contains("KeepPreviewPositionInsideTrimRange", code);
         Assert.Contains("PreviewControlOverlay.Visibility = Visibility.Collapsed;", code);
         Assert.Contains("PreviewControlOverlay.Visibility = Visibility.Visible;", code);
         Assert.DoesNotContain("TrimTimelineCanvas", code);
         Assert.DoesNotContain("TrimRangeText", code);
         Assert.Contains("duration.TotalMinutes < 1", formatDurationMethod);
         Assert.Contains("duration.TotalSeconds:F1", formatDurationMethod);
-        Assert.Contains("TrimThumbWidth = 18d", code);
+        Assert.Contains("TrimThumbWidth = 12d", code);
         Assert.Contains("GetThumbCenter", code);
         Assert.Contains("GetThumbLeftFromCenter", code);
         Assert.Contains("SetTrimThumbCenter(TrimEndThumb, endCenter);", code);

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using EzShot.App.Services;
 using EzShot.Core.Capture;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -29,6 +30,7 @@ public sealed partial class CaptureOverlayWindow : Window
     private const int SmYVirtualScreen = 77;
     private const int SmCxVirtualScreen = 78;
     private const int SmCyVirtualScreen = 79;
+    private const double TopmostReinforcementDurationMilliseconds = 500d;
     private const uint SwpFrameChanged = 0x0020;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpNoMove = 0x0002;
@@ -45,6 +47,7 @@ public sealed partial class CaptureOverlayWindow : Window
     private const nint WsSysMenu = 0x00080000;
     private const nint WsThickFrame = 0x00040000;
     private const nint WsExToolWindow = 0x00000080;
+    private static readonly TimeSpan TopmostReinforcementInterval = TimeSpan.FromMilliseconds(50);
     private const nint FramelessStyleMask =
         WsBorder |
         WsCaption |
@@ -58,9 +61,11 @@ public sealed partial class CaptureOverlayWindow : Window
     private readonly TaskCompletionSource<ScreenRect?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SelectionSession _selectionSession = new();
     private readonly SubclassProc _subclassProc;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _topmostReinforcementTimer;
     private readonly nint _crossCursor;
     private readonly byte[] _desktopSnapshotPng;
     private readonly nint _hwnd;
+    private DateTimeOffset _topmostReinforcementStartedAt;
     private RectInt32 _overlayBounds;
     private ScreenRect? _selectedRect;
     private bool _isSelecting;
@@ -79,6 +84,10 @@ public sealed partial class CaptureOverlayWindow : Window
         _desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureFullScreenPng();
         _subclassProc = CaptureOverlaySubclassProc;
         _overlayBounds = GetVirtualScreenBounds();
+        _topmostReinforcementTimer = DispatcherQueue.CreateTimer();
+        _topmostReinforcementTimer.Interval = TopmostReinforcementInterval;
+        _topmostReinforcementTimer.IsRepeating = true;
+        _topmostReinforcementTimer.Tick += TopmostReinforcementTimer_Tick;
 
         ConfigureWindow();
 
@@ -90,6 +99,7 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         Activate();
         MoveToTopmost();
+        StartTopmostReinforcement();
         _ = OverlayPage.Focus(FocusState.Programmatic);
         return _completion.Task;
     }
@@ -240,6 +250,8 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         Closed -= CaptureOverlayWindow_Closed;
         OverlayPage.Loaded -= OverlayPage_Loaded;
+        _topmostReinforcementTimer.Stop();
+        _topmostReinforcementTimer.Tick -= TopmostReinforcementTimer_Tick;
 
         _selectionSession.Cancel();
         RemoveWindowSubclass(_hwnd, _subclassProc, OverlaySubclassId);
@@ -423,19 +435,41 @@ public sealed partial class CaptureOverlayWindow : Window
         return OverlayPage.XamlRoot?.RasterizationScale ?? 1d;
     }
 
+    private void StartTopmostReinforcement()
+    {
+        _topmostReinforcementStartedAt = DateTimeOffset.UtcNow;
+        KeepWindowTopmost();
+        _topmostReinforcementTimer.Start();
+    }
+
+    private void TopmostReinforcementTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        KeepWindowTopmost();
+
+        if ((DateTimeOffset.UtcNow - _topmostReinforcementStartedAt).TotalMilliseconds >= TopmostReinforcementDurationMilliseconds)
+        {
+            _topmostReinforcementTimer.Stop();
+        }
+    }
+
     private void MoveToTopmost()
     {
         _overlayBounds = GetVirtualScreenBounds();
         AppWindow.MoveAndResize(_overlayBounds);
         UpdateOverlayMask(_selectedRect);
+        KeepWindowTopmost();
+    }
+
+    private void KeepWindowTopmost()
+    {
         SetWindowPos(
             _hwnd,
             HwndTopmost,
-            _overlayBounds.X,
-            _overlayBounds.Y,
-            _overlayBounds.Width,
-            _overlayBounds.Height,
-            SwpShowWindow);
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
     }
 
     private static RectInt32 GetVirtualScreenBounds()

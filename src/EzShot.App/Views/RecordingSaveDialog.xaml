@@ -4,14 +4,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
-    Title="녹화 저장">
+    Title="">
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
     <Grid
         x:Name="SaveWindowRoot"
-        Padding="24"
         IsTabStop="True"
         Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
         PointerCanceled="SaveWindowRoot_PointerCanceled"
@@ -21,17 +20,19 @@
         PointerReleased="SaveWindowRoot_PointerReleased"
         RowSpacing="18">
         <Grid.RowDefinitions>
+            <RowDefinition Height="32" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Grid
-            x:Name="HiddenTitleBar"
-            Height="1"
-            VerticalAlignment="Top"
-            Background="Transparent" />
+            x:Name="WindowTitleBar"
+            Background="#202020" />
 
-        <Grid ColumnSpacing="18">
+        <Grid
+            Grid.Row="1"
+            Padding="24,24,24,6"
+            ColumnSpacing="18">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.35*" />
                 <ColumnDefinition Width="0.9*" />
@@ -59,56 +60,56 @@
                         Visibility="Collapsed" />
                     <Grid
                         x:Name="PreviewControlOverlay"
-                        Height="86"
-                        Padding="12,8"
+                        Height="72"
+                        Padding="12,6"
                         VerticalAlignment="Bottom"
                         Background="#D9202020"
-                        RowSpacing="8"
+                        RowSpacing="6"
                         Visibility="Collapsed">
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="28" />
+                            <RowDefinition Height="20" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
                         <Canvas
                             x:Name="PreviewTimelineCanvas"
-                            Height="28"
+                            Height="20"
                             Background="Transparent"
                             SizeChanged="PreviewTimelineCanvas_SizeChanged"
                             Tapped="PreviewTimelineCanvas_Tapped">
                             <Rectangle
                                 x:Name="PreviewFullRangeRectangle"
                                 Canvas.Left="12"
-                                Canvas.Top="11"
-                                Height="6"
-                                RadiusX="3"
-                                RadiusY="3"
+                                Canvas.Top="9"
+                                Height="3"
+                                RadiusX="1.5"
+                                RadiusY="1.5"
                                 Fill="#606870" />
                             <Rectangle
                                 x:Name="TrimSelectedRangeRectangle"
-                                Canvas.Top="8"
-                                Height="12"
-                                RadiusX="4"
-                                RadiusY="4"
+                                Canvas.Top="8.5"
+                                Height="4"
+                                RadiusX="2"
+                                RadiusY="2"
                                 Fill="#50BDF2" />
                             <Rectangle
                                 x:Name="PreviewPositionRectangle"
-                                Canvas.Top="5"
-                                Width="3"
-                                Height="18"
-                                RadiusX="1.5"
-                                RadiusY="1.5"
+                                Canvas.Top="4"
+                                Width="2"
+                                Height="12"
+                                RadiusX="1"
+                                RadiusY="1"
                                 Fill="White" />
                             <primitives:Thumb
                                 x:Name="TrimStartThumb"
-                                Width="18"
-                                Height="28"
+                                Width="12"
+                                Height="20"
                                 Canvas.Top="0"
                                 DragDelta="TrimStartThumb_DragDelta" />
                             <primitives:Thumb
                                 x:Name="TrimEndThumb"
-                                Width="18"
-                                Height="28"
+                                Width="12"
+                                Height="20"
                                 Canvas.Top="0"
                                 DragDelta="TrimEndThumb_DragDelta" />
                         </Canvas>
@@ -123,11 +124,19 @@
 
                             <Button
                                 x:Name="PreviewPlayPauseButton"
-                                Width="44"
-                                Height="36"
+                                Width="36"
+                                Height="32"
+                                Padding="0"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="0"
                                 Click="PreviewPlayPauseButton_Click"
-                                Content="▶"
-                                IsEnabled="False" />
+                                IsEnabled="False">
+                                <SymbolIcon
+                                    x:Name="PreviewPlayPauseIcon"
+                                    Foreground="White"
+                                    Symbol="Play" />
+                            </Button>
                             <TextBlock
                                 x:Name="PreviewCurrentTimeText"
                                 Grid.Column="1"
@@ -244,7 +253,8 @@
         </Grid>
 
         <Grid
-            Grid.Row="1"
+            Grid.Row="2"
+            Padding="24,6,24,24"
             ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
