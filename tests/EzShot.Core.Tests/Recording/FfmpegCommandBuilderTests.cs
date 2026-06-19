@@ -85,6 +85,69 @@ public sealed class FfmpegCommandBuilderTests
     }
 
     [Fact]
+    public void BuildMp4Args_With_TrimRange_Trims_Video_And_Rebases_Timestamps()
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 160_000, false);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1.25),
+            TimeSpan.FromSeconds(4.75),
+            TimeSpan.FromSeconds(8));
+
+        var args = FfmpegCommandBuilder.BuildMp4Args(
+            "temp.raw",
+            "out.mp4",
+            rect,
+            quality,
+            inputFrameRate: 60,
+            trimRange);
+
+        Assert.Contains("trim=start=1.25:duration=3.5", args);
+        Assert.Contains("setpts=PTS-STARTPTS", args);
+        Assert.Contains("trim=start=1.25:duration=3.5,setpts=PTS-STARTPTS,scale=1280:720", args);
+        AssertAppearsBefore(args, "-i \"temp.raw\"", "-vf");
+    }
+
+    [Fact]
+    public void BuildMp4Args_With_Default_TrimRange_Throws()
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 160_000, false);
+
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => FfmpegCommandBuilder.BuildMp4Args(
+                "temp.raw",
+                "out.mp4",
+                rect,
+                quality,
+                inputFrameRate: 60,
+                default(RecordingTrimRange)));
+
+        Assert.Equal("trimRange", exception.ParamName);
+    }
+
+    [Fact]
+    public void BuildMp4Args_With_Full_TrimRange_Matches_Existing_Overload()
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 160_000, false);
+        var trimRange = RecordingTrimRange.Full(TimeSpan.FromSeconds(5));
+
+        var existingArgs = FfmpegCommandBuilder.BuildMp4Args("temp.raw", "out.mp4", rect, quality, inputFrameRate: 60);
+        var trimArgs = FfmpegCommandBuilder.BuildMp4Args(
+            "temp.raw",
+            "out.mp4",
+            rect,
+            quality,
+            inputFrameRate: 60,
+            trimRange);
+
+        Assert.Equal(existingArgs, trimArgs);
+        Assert.DoesNotContain("trim=start=", trimArgs);
+        Assert.DoesNotContain("setpts=PTS-STARTPTS", trimArgs);
+    }
+
+    [Fact]
     public void BuildGifArgs_Uses_Palette_Filter()
     {
         var rect = new ScreenRect(0, 0, 640, 360);
@@ -158,6 +221,69 @@ public sealed class FfmpegCommandBuilderTests
         AssertAppearsBefore(args, "-r 30", "-i \"temp.raw\"");
         Assert.Contains("fps=12", args);
         Assert.Contains("scale=960:540", args);
+    }
+
+    [Fact]
+    public void BuildGifArgs_With_TrimRange_Trims_Before_Fps_And_Palette_Filters()
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+        var quality = new GifQuality(640, 360, 12, GifPaletteQuality.Balanced, 128);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(2),
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(9));
+
+        var args = FfmpegCommandBuilder.BuildGifArgs(
+            "temp.raw",
+            "out.gif",
+            rect,
+            quality,
+            inputFrameRate: 30,
+            trimRange);
+
+        Assert.Contains("trim=start=2:duration=3,setpts=PTS-STARTPTS,fps=12", args);
+        Assert.Contains("palettegen=max_colors=128:reserve_transparent=0", args);
+        AssertAppearsBefore(args, "trim=start=2:duration=3", "fps=12");
+        AssertAppearsBefore(args, "setpts=PTS-STARTPTS", "palettegen");
+    }
+
+    [Fact]
+    public void BuildGifArgs_With_Default_TrimRange_Throws()
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+        var quality = new GifQuality(640, 360, 12, GifPaletteQuality.Balanced);
+
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => FfmpegCommandBuilder.BuildGifArgs(
+                "temp.raw",
+                "out.gif",
+                rect,
+                quality,
+                inputFrameRate: 30,
+                default(RecordingTrimRange)));
+
+        Assert.Equal("trimRange", exception.ParamName);
+    }
+
+    [Fact]
+    public void BuildGifArgs_With_Full_TrimRange_Matches_Existing_Overload()
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+        var quality = new GifQuality(640, 360, 12, GifPaletteQuality.Balanced, 128);
+        var trimRange = RecordingTrimRange.Full(TimeSpan.FromSeconds(5));
+
+        var existingArgs = FfmpegCommandBuilder.BuildGifArgs("temp.raw", "out.gif", rect, quality, inputFrameRate: 30);
+        var trimArgs = FfmpegCommandBuilder.BuildGifArgs(
+            "temp.raw",
+            "out.gif",
+            rect,
+            quality,
+            inputFrameRate: 30,
+            trimRange);
+
+        Assert.Equal(existingArgs, trimArgs);
+        Assert.DoesNotContain("trim=start=", trimArgs);
+        Assert.DoesNotContain("setpts=PTS-STARTPTS", trimArgs);
     }
 
     [Fact]
