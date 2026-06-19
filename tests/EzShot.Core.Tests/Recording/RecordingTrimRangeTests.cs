@@ -5,6 +5,19 @@ namespace EzShot.Core.Tests.Recording;
 public sealed class RecordingTrimRangeTests
 {
     [Fact]
+    public void RecordingTrimRange_Does_Not_Expose_Public_TimeSpan_Constructor()
+    {
+        var constructor = typeof(RecordingTrimRange).GetConstructor(new[]
+        {
+            typeof(TimeSpan),
+            typeof(TimeSpan),
+            typeof(TimeSpan)
+        });
+
+        Assert.Null(constructor);
+    }
+
+    [Fact]
     public void Full_Covers_Entire_Duration()
     {
         var duration = TimeSpan.FromSeconds(12);
@@ -15,6 +28,21 @@ public sealed class RecordingTrimRangeTests
         Assert.Equal(duration, range.End);
         Assert.Equal(duration, range.Duration);
         Assert.True(range.IsFullRange);
+    }
+
+    [Fact]
+    public void Deconstruct_Returns_Start_End_And_Total_Duration()
+    {
+        var range = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(4),
+            TimeSpan.FromSeconds(10));
+
+        var (start, end, totalDuration) = range;
+
+        Assert.Equal(TimeSpan.FromSeconds(1), start);
+        Assert.Equal(TimeSpan.FromSeconds(4), end);
+        Assert.Equal(TimeSpan.FromSeconds(10), totalDuration);
     }
 
     [Fact]
@@ -59,6 +87,41 @@ public sealed class RecordingTrimRangeTests
     [Fact]
     public void Full_Throws_For_Zero_Duration()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => RecordingTrimRange.Full(TimeSpan.Zero));
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() => RecordingTrimRange.Full(TimeSpan.Zero));
+
+        Assert.Equal("totalDuration", exception.ParamName);
+        Assert.Contains("전체 녹화 시간은 0보다 커야 합니다.", exception.Message);
+    }
+
+    [Fact]
+    public void Full_Throws_For_Duration_Shorter_Than_Minimum()
+    {
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => RecordingTrimRange.Full(TimeSpan.FromMilliseconds(99)));
+
+        Assert.Equal("totalDuration", exception.ParamName);
+        Assert.Contains("전체 녹화 시간은 최소 100ms 이상이어야 합니다.", exception.Message);
+    }
+
+    [Fact]
+    public void Create_Throws_For_Invalid_Total_Duration()
+    {
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => RecordingTrimRange.Create(
+                TimeSpan.Zero,
+                TimeSpan.FromMilliseconds(100),
+                TimeSpan.FromMilliseconds(50)));
+
+        Assert.Equal("totalDuration", exception.ParamName);
+        Assert.Contains("전체 녹화 시간은 최소 100ms 이상이어야 합니다.", exception.Message);
+    }
+
+    [Fact]
+    public void Default_Range_Is_Not_Full_And_Has_Zero_Duration()
+    {
+        var range = default(RecordingTrimRange);
+
+        Assert.Equal(TimeSpan.Zero, range.Duration);
+        Assert.False(range.IsFullRange);
     }
 }
