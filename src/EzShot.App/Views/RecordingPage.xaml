@@ -31,6 +31,13 @@
                     Click="AreaRecordingButton_Click"
                     Content="영역 녹화" />
                 <Button
+                    x:Name="UnitRegionRecordingButton"
+                    Width="180"
+                    Height="32"
+                    HorizontalAlignment="Left"
+                    Click="UnitRegionRecordingButton_Click"
+                    Content="단위영역 녹화" />
+                <Button
                     x:Name="FullScreenRecordingButton"
                     Width="180"
                     Height="32"

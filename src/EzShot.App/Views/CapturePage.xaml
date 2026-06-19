@@ -38,6 +38,13 @@
                         Click="AreaCaptureButton_Click"
                         Content="직접 지정" />
                     <Button
+                        x:Name="UnitRegionCaptureButton"
+                        Width="180"
+                        Height="32"
+                        HorizontalAlignment="Left"
+                        Click="UnitRegionCaptureButton_Click"
+                        Content="단위영역 캡처" />
+                    <Button
                         x:Name="FixedRectangleCaptureButton"
                         Width="180"
                         Height="32"

@@ -11,9 +11,14 @@
     <Grid
         x:Name="SaveWindowRoot"
         Padding="24"
+        IsTabStop="True"
         Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
-        RowSpacing="18"
-        SizeChanged="SaveWindowRoot_SizeChanged">
+        PointerCanceled="SaveWindowRoot_PointerCanceled"
+        PointerCaptureLost="SaveWindowRoot_PointerCaptureLost"
+        PointerMoved="SaveWindowRoot_PointerMoved"
+        PointerPressed="SaveWindowRoot_PointerPressed"
+        PointerReleased="SaveWindowRoot_PointerReleased"
+        RowSpacing="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -92,6 +97,27 @@
                     x:Name="OutputFrameRateComboBox"
                     MinWidth="280"
                     Header="저장 FPS" />
+
+                <StackPanel
+                    x:Name="GifPaletteColorCountPanel"
+                    Spacing="6"
+                    Visibility="Collapsed">
+                    <ComboBox
+                        x:Name="GifPaletteColorCountComboBox"
+                        MinWidth="280"
+                        Header="팔레트 색 수"
+                        SelectedIndex="0">
+                        <ComboBoxItem
+                            Content="256색"
+                            Tag="256" />
+                        <ComboBoxItem
+                            Content="128색"
+                            Tag="128" />
+                        <ComboBoxItem
+                            Content="64색"
+                            Tag="64" />
+                    </ComboBox>
+                </StackPanel>
 
                 <StackPanel x:Name="BitratePanel" Spacing="6">
                     <TextBlock

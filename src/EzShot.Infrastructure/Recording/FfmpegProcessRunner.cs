@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 
 namespace EzShot.Infrastructure.Recording;
 
@@ -18,6 +19,15 @@ public sealed class FfmpegProcessRunner : IRecordingProcessRunner
     }
 
     public async Task RunAsync(string arguments, CancellationToken cancellationToken)
+    {
+        await RunAsync(arguments, TimeSpan.Zero, progress: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RunAsync(
+        string arguments,
+        TimeSpan totalDuration,
+        IProgress<FfmpegProgress>? progress,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(arguments))
         {
@@ -40,7 +50,11 @@ public sealed class FfmpegProcessRunner : IRecordingProcessRunner
             ?? throw new InvalidOperationException("FFmpeg 프로세스를 시작하지 못했습니다.");
 
         var standardOutputTask = process.StandardOutput.ReadToEndAsync();
-        var standardErrorTask = process.StandardError.ReadToEndAsync();
+        var standardErrorTask = ReadStandardErrorAsync(
+            process.StandardError,
+            totalDuration,
+            progress,
+            cancellationToken);
 
         try
         {
@@ -60,6 +74,58 @@ public sealed class FfmpegProcessRunner : IRecordingProcessRunner
             var error = standardErrorTask.Result.Trim();
             throw new InvalidOperationException(BuildFailureMessage(process.ExitCode, error));
         }
+
+        ReportCompleted(totalDuration, progress);
+    }
+
+    private static async Task<string> ReadStandardErrorAsync(
+        StreamReader reader,
+        TimeSpan totalDuration,
+        IProgress<FfmpegProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var builder = new StringBuilder();
+        while (true)
+        {
+            string? line;
+            try
+            {
+                line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            if (line is null)
+            {
+                break;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.AppendLine();
+            }
+
+            builder.Append(line);
+            if (progress is not null
+                && FfmpegProgressParser.TryParse(line, totalDuration, out var parsedProgress))
+            {
+                progress.Report(parsedProgress);
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static void ReportCompleted(TimeSpan totalDuration, IProgress<FfmpegProgress>? progress)
+    {
+        if (progress is null || totalDuration <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        progress.Report(new FfmpegProgress(totalDuration, 100d));
     }
 
     private static string BuildFailureMessage(int exitCode, string standardError)

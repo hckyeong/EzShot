@@ -16,6 +16,6 @@ public partial class App : Application
     {
         await AppServices.LoadSettingsAsync();
         _window = new MainWindow();
-        _window.Activate();
+        _window.AppWindow.Hide();
     }
 }

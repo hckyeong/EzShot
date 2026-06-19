@@ -24,6 +24,11 @@ public sealed partial class CapturePage : Page
         await ExecuteDirectCaptureAsync();
     }
 
+    private async void UnitRegionCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ExecuteUnitRegionCaptureAsync();
+    }
+
     private async void FixedRectangleCaptureButton_Click(object sender, RoutedEventArgs e)
     {
         await ExecuteRegionCaptureAsync();
@@ -70,6 +75,24 @@ public sealed partial class CapturePage : Page
             AppServices.LastCaptureRect = rect.Value;
             await Task.Delay(120);
             await CaptureAndStoreAsync("영역 캡처", rect.Value);
+        });
+    }
+
+    public Task ExecuteUnitRegionCaptureAsync()
+    {
+        return RunCaptureAsync(async () =>
+        {
+            SetStatus("캡처할 단위영역을 선택하세요.");
+
+            var candidate = await UnitRegionSelectionService.SelectAsync();
+            if (candidate is null)
+            {
+                SetStatus("단위영역 캡처가 취소되었습니다.");
+                return;
+            }
+
+            AppServices.LastCaptureRect = candidate.Bounds;
+            await CaptureAndStoreAsync("단위영역 캡처", candidate.Bounds);
         });
     }
 
@@ -159,7 +182,6 @@ public sealed partial class CapturePage : Page
         SetStatus("캡처 준비 중입니다.");
         _openHistoryAfterCapture = false;
 
-        var mainWindow = AppServices.MainWindow;
         var shouldOpenHistory = false;
         var shouldRestoreHistory = CaptureHistoryDialog.HideForCaptureOrRecording();
 
@@ -169,7 +191,7 @@ public sealed partial class CapturePage : Page
             {
                 if (hideMainWindowBeforeAction)
                 {
-                    await AreaSelectionService.HideMainWindowForAreaSelectionAsync(mainWindow);
+                    await AreaSelectionService.HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
                 }
 
                 await captureAction();
@@ -180,8 +202,6 @@ public sealed partial class CapturePage : Page
             }
             finally
             {
-                mainWindow?.AppWindow.Show(true);
-                mainWindow?.Activate();
                 SetButtonsEnabled(true);
 
                 if (_openHistoryAfterCapture)
@@ -228,6 +248,7 @@ public sealed partial class CapturePage : Page
     private void SetButtonsEnabled(bool isEnabled)
     {
         AreaCaptureButton.IsEnabled = isEnabled;
+        UnitRegionCaptureButton.IsEnabled = isEnabled;
         FixedRectangleCaptureButton.IsEnabled = isEnabled;
         FullScreenCaptureButton.IsEnabled = isEnabled;
         MonitorCaptureButton.IsEnabled = isEnabled && CaptureMonitorComboBox.SelectedItem is not null;

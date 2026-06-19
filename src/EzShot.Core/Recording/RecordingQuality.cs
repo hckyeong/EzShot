@@ -26,6 +26,19 @@ public readonly record struct GifQuality(
     int Width,
     int Height,
     int Fps,
-    GifPaletteQuality PaletteQuality);
+    GifPaletteQuality PaletteQuality,
+    int PaletteColorCount)
+{
+    public const int DefaultPaletteColorCount = 256;
+
+    public GifQuality(
+        int width,
+        int height,
+        int fps,
+        GifPaletteQuality paletteQuality)
+        : this(width, height, fps, paletteQuality, DefaultPaletteColorCount)
+    {
+    }
+}
 
 public readonly record struct EstimatedByteRange(long MinBytes, long MaxBytes);

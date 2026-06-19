@@ -10,7 +10,7 @@ public static class AreaSelectionService
 {
     private const int HideStatePollIntervalMilliseconds = 16;
     private const int HideStateMaxWaitMilliseconds = 2000;
-    private const int CompositionSettleDelayMilliseconds = 100;
+    private const int CompositionSettleDelayMilliseconds = 150;
 
     public static async Task<ScreenRect?> SelectAsync(ScreenRect? initialRect = null)
     {

@@ -17,6 +17,11 @@ namespace EzShot.App.Overlays;
 
 public sealed partial class CaptureOverlayWindow : Window
 {
+    private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
+    private const int DwmWindowAttributeWindowCornerPreference = 33;
+    private const int DwmWindowAttributeBorderColor = 34;
+    private const int DwmWindowCornerPreferenceDoNotRound = 1;
+    private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
     private const int IdcCross = 32515;
     private const int MinimumSelectionPixels = 8;
@@ -32,7 +37,22 @@ public sealed partial class CaptureOverlayWindow : Window
     private const uint SwpShowWindow = 0x0040;
     private const uint WmSetCursor = 0x0020;
     private const nint OverlaySubclassId = 2;
+    private const nint WsBorder = 0x00800000;
+    private const nint WsCaption = 0x00C00000;
+    private const nint WsDlgFrame = 0x00400000;
+    private const nint WsMaximizeBox = 0x00010000;
+    private const nint WsMinimizeBox = 0x00020000;
+    private const nint WsSysMenu = 0x00080000;
+    private const nint WsThickFrame = 0x00040000;
     private const nint WsExToolWindow = 0x00000080;
+    private const nint FramelessStyleMask =
+        WsBorder |
+        WsCaption |
+        WsDlgFrame |
+        WsMaximizeBox |
+        WsMinimizeBox |
+        WsSysMenu |
+        WsThickFrame;
     private static readonly nint HwndTopmost = new(-1);
 
     private readonly TaskCompletionSource<ScreenRect?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -89,7 +109,11 @@ public sealed partial class CaptureOverlayWindow : Window
         AppWindow.IsShownInSwitchers = false;
         AppWindow.MoveAndResize(_overlayBounds);
 
+        var currentWindowStyle = GetWindowStyle(_hwnd);
+        SetWindowStyle(_hwnd, currentWindowStyle & ~FramelessStyleMask);
+
         SetExtendedWindowStyle(_hwnd, GetExtendedWindowStyle(_hwnd) | WsExToolWindow);
+        ApplyDwmVisualCleanup();
         SetWindowPos(
             _hwnd,
             nint.Zero,
@@ -103,6 +127,23 @@ public sealed partial class CaptureOverlayWindow : Window
         {
             throw new InvalidOperationException("Capture overlay cursor setup failed.");
         }
+    }
+
+    private void ApplyDwmVisualCleanup()
+    {
+        var noBorderColor = DwmColorNone;
+        _ = DwmSetWindowAttribute(
+            _hwnd,
+            DwmWindowAttributeBorderColor,
+            ref noBorderColor,
+            Marshal.SizeOf<int>());
+
+        var cornerPreference = DwmWindowCornerPreferenceDoNotRound;
+        _ = DwmSetWindowAttribute(
+            _hwnd,
+            DwmWindowAttributeWindowCornerPreference,
+            ref cornerPreference,
+            Marshal.SizeOf<int>());
     }
 
     private void OverlayPage_Loaded(object sender, RoutedEventArgs e)
@@ -421,6 +462,13 @@ public sealed partial class CaptureOverlayWindow : Window
             : GetWindowLong(hwnd, GwlExStyle);
     }
 
+    private static nint GetWindowStyle(nint hwnd)
+    {
+        return nint.Size == 8
+            ? GetWindowLongPtr(hwnd, GwlStyle)
+            : GetWindowLong(hwnd, GwlStyle);
+    }
+
     private static void SetExtendedWindowStyle(nint hwnd, nint style)
     {
         if (nint.Size == 8)
@@ -430,6 +478,17 @@ public sealed partial class CaptureOverlayWindow : Window
         }
 
         SetWindowLong(hwnd, GwlExStyle, style.ToInt32());
+    }
+
+    private static void SetWindowStyle(nint hwnd, nint style)
+    {
+        if (nint.Size == 8)
+        {
+            SetWindowLongPtr(hwnd, GwlStyle, style);
+            return;
+        }
+
+        SetWindowLong(hwnd, GwlStyle, style.ToInt32());
     }
 
     [DllImport("user32.dll")]
@@ -462,6 +521,13 @@ public sealed partial class CaptureOverlayWindow : Window
         int cx,
         int cy,
         uint flags);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(
+        nint hwnd,
+        int attribute,
+        ref int attributeValue,
+        int attributeSize);
 
     [DllImport("comctl32.dll", SetLastError = true)]
     private static extern bool SetWindowSubclass(

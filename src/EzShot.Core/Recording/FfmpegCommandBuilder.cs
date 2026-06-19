@@ -94,10 +94,11 @@ public static class FfmpegCommandBuilder
         ValidateGifQuality(quality, nameof(quality));
 
         var scale = $"scale={quality.Width}:{quality.Height}:flags=lanczos";
+        var paletteGenerator = $"palettegen=max_colors={quality.PaletteColorCount}:reserve_transparent=0";
         var filter = string.Join(
             string.Empty,
             $"fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
-            "[s0]palettegen=reserve_transparent=0[p];",
+            $"[s0]{paletteGenerator}[p];",
             "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
 
         return string.Join(' ', new[]
@@ -109,7 +110,7 @@ public static class FfmpegCommandBuilder
             $"-r {inputFrameRate}",
             $"-i {Quote(inputPath)}",
             $"-filter_complex {Quote(filter)}",
-            "-gifflags -offsetting-transdiff",
+            "-gifflags +offsetting+transdiff",
             Quote(outputPath)
         });
     }
@@ -190,6 +191,11 @@ public static class FfmpegCommandBuilder
         }
 
         ValidateFrameRate(quality.Fps, parameterName);
+
+        if (quality.PaletteColorCount < 2 || quality.PaletteColorCount > GifQuality.DefaultPaletteColorCount)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "GIF 팔레트 색 수는 2 이상 256 이하이어야 합니다.");
+        }
     }
 
     private static (int Width, int Height) FitWithin(

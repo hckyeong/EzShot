@@ -24,9 +24,11 @@ public sealed class JsonSettingsStoreTests : IDisposable
             RegionCaptureHotkey = new HotkeyGesture(false, true, false, false, "b"),
             FullscreenCaptureHotkey = new HotkeyGesture(false, false, true, false, "c"),
             MonitorCaptureHotkey = new HotkeyGesture(false, false, false, true, "d"),
-            AreaRecordingHotkey = new HotkeyGesture(true, true, false, false, "e"),
-            MonitorRecordingHotkey = new HotkeyGesture(true, false, true, false, "f"),
-            CaptureHistoryHotkey = new HotkeyGesture(false, true, true, false, "g"),
+            UnitRegionCaptureHotkey = new HotkeyGesture(true, true, false, false, "e"),
+            AreaRecordingHotkey = new HotkeyGesture(true, false, true, false, "f"),
+            UnitRegionRecordingHotkey = new HotkeyGesture(false, true, true, false, "g"),
+            MonitorRecordingHotkey = new HotkeyGesture(true, true, true, false, "h"),
+            CaptureHistoryHotkey = new HotkeyGesture(false, false, false, false, "i"),
             RecordingFrameRate = 60,
             CopyScreenshotToClipboard = false,
             IncludeSystemAudio = true
@@ -119,7 +121,9 @@ public sealed class JsonSettingsStoreTests : IDisposable
             RegionCaptureHotkey = (object?)null,
             FullscreenCaptureHotkey = (object?)null,
             MonitorCaptureHotkey = (object?)null,
+            UnitRegionCaptureHotkey = (object?)null,
             AreaRecordingHotkey = (object?)null,
+            UnitRegionRecordingHotkey = (object?)null,
             MonitorRecordingHotkey = (object?)null,
             CaptureHistoryHotkey = (object?)null,
             RecordingFrameRate = 0,
@@ -135,7 +139,9 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(HotkeyGesture.None, settings.RegionCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.FullscreenCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.MonitorCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.UnitRegionCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.AreaRecordingHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.UnitRegionRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.MonitorRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.CaptureHistoryHotkey);
         Assert.Equal(30, settings.RecordingFrameRate);

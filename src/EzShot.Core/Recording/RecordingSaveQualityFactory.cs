@@ -14,6 +14,8 @@ public static class RecordingSaveQualityFactory
     private const int AudioBitrateBitsPerSecond = 160_000;
     private const int MinBitrateBitsPerSecond = 1_000_000;
     private const int MaxBitrateBitsPerSecond = 50_000_000;
+    private const int MinGifPaletteColorCount = 2;
+    private const int MaxGifPaletteColorCount = GifQuality.DefaultPaletteColorCount;
 
     public static Mp4Quality CreateMp4Quality(
         ScreenRect sourceRect,
@@ -41,14 +43,31 @@ public static class RecordingSaveQualityFactory
         int requestedFps,
         int sourceFrameRate)
     {
+        return CreateGifQuality(
+            sourceRect,
+            scale,
+            requestedFps,
+            sourceFrameRate,
+            GifQuality.DefaultPaletteColorCount);
+    }
+
+    public static GifQuality CreateGifQuality(
+        ScreenRect sourceRect,
+        RecordingResolutionScale scale,
+        int requestedFps,
+        int sourceFrameRate,
+        int paletteColorCount)
+    {
         ValidateSourceRect(sourceRect);
+        ValidateGifPaletteColorCount(paletteColorCount);
         var (width, height) = ApplyScale(sourceRect.Width, sourceRect.Height, scale);
 
         return new GifQuality(
             width,
             height,
             ClampOutputFps(requestedFps, sourceFrameRate),
-            GifPaletteQuality.Balanced);
+            GifPaletteQuality.Balanced,
+            paletteColorCount);
     }
 
     public static int ClampOutputFps(int requestedFps, int sourceFrameRate)
@@ -154,6 +173,17 @@ public static class RecordingSaveQualityFactory
             throw new ArgumentOutOfRangeException(
                 nameof(sourceRect),
                 "녹화 영역 크기는 0보다 커야 합니다.");
+        }
+    }
+
+    private static void ValidateGifPaletteColorCount(int paletteColorCount)
+    {
+        if (paletteColorCount < MinGifPaletteColorCount
+            || paletteColorCount > MaxGifPaletteColorCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(paletteColorCount),
+                "GIF 팔레트 색 수는 2 이상 256 이하이어야 합니다.");
         }
     }
 }

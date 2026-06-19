@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using EzShot.App.Services;
 using EzShot.Core.History;
@@ -74,10 +75,24 @@ public sealed partial class HistoryPage : Page
 
     private async void HistoryPage_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.C && IsPressed(VirtualKeyControl))
+        {
+            e.Handled = true;
+            await CopySelectedItemAsync();
+            return;
+        }
+
         if (e.Key == VirtualKey.S && IsPressed(VirtualKeyControl))
         {
             e.Handled = true;
             await SaveSelectedItemAsync();
+            return;
+        }
+
+        if (e.Key == VirtualKey.Delete)
+        {
+            e.Handled = true;
+            DeleteSelectedItems();
         }
     }
 
@@ -214,6 +229,36 @@ public sealed partial class HistoryPage : Page
         _isPreviewDragging = false;
     }
 
+    private async Task CopySelectedItemAsync()
+    {
+        if (HistoryListView.SelectedItem is not ScreenshotHistoryItem item)
+        {
+            return;
+        }
+
+        var copied = await AppServices.Clipboard.CopyPngAsync(item.PngBytes);
+        HistoryStatusText.Text = copied
+            ? "선택한 이미지를 클립보드에 복사했습니다."
+            : "클립보드 복사에 실패했습니다.";
+    }
+
+    private void DeleteSelectedItems()
+    {
+        var selectedItems = HistoryListView.SelectedItems
+            .OfType<ScreenshotHistoryItem>()
+            .ToArray();
+
+        if (selectedItems.Length == 0)
+        {
+            return;
+        }
+
+        AppServices.History.RemoveMany(selectedItems);
+        HistoryStatusText.Text = selectedItems.Length == 1
+            ? "선택한 캡처를 삭제했습니다."
+            : $"{selectedItems.Length}개 캡처를 삭제했습니다.";
+    }
+
     private async Task SaveSelectedItemAsync()
     {
         if (HistoryListView.SelectedItem is not ScreenshotHistoryItem item)
@@ -230,14 +275,25 @@ public sealed partial class HistoryPage : Page
             };
             picker.FileTypeChoices.Add("PNG 이미지", new List<string> { ".png" });
 
-            if (AppServices.MainWindow is not { } window)
+            var ownerWindowHandle = CaptureHistoryDialog.CurrentWindowHandle;
+            if (ownerWindowHandle == nint.Zero && AppServices.MainWindow is not { } window)
             {
                 HistoryStatusText.Text = "저장 대화상자를 열 수 없습니다.";
                 return;
             }
 
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
-            var file = await picker.PickSaveFileAsync();
+            if (ownerWindowHandle == nint.Zero)
+            {
+                ownerWindowHandle = WindowNative.GetWindowHandle(AppServices.MainWindow!);
+            }
+
+            InitializeWithWindow.Initialize(picker, ownerWindowHandle);
+            StorageFile? file;
+            using (CaptureHistoryDialog.SuspendTopmostForModalDialog())
+            {
+                file = await picker.PickSaveFileAsync();
+            }
+
             if (file is null)
             {
                 HistoryStatusText.Text = "저장이 취소되었습니다.";
@@ -246,10 +302,33 @@ public sealed partial class HistoryPage : Page
 
             await FileIO.WriteBytesAsync(file, item.PngBytes);
             HistoryStatusText.Text = $"{file.Name} 저장이 완료되었습니다.";
+            OpenSavedFolder(file.Path);
         }
         catch (Exception ex)
         {
             HistoryStatusText.Text = $"저장에 실패했습니다. {ex.Message}";
+        }
+    }
+
+    private void OpenSavedFolder(string outputPath)
+    {
+        var directory = Path.GetDirectoryName(outputPath);
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = directory,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            HistoryStatusText.Text = $"저장은 완료됐지만 저장 폴더를 열 수 없습니다. {ex.Message}";
         }
     }
 

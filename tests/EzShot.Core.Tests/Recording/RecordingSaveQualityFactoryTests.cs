@@ -63,6 +63,21 @@ public sealed class RecordingSaveQualityFactoryTests
         Assert.Equal(GifPaletteQuality.Balanced, quality.PaletteQuality);
     }
 
+    [Fact]
+    public void CreateGifQuality_Uses_Selected_Palette_Color_Count()
+    {
+        var rect = new ScreenRect(0, 0, 1280, 720);
+
+        var quality = RecordingSaveQualityFactory.CreateGifQuality(
+            rect,
+            RecordingResolutionScale.Half,
+            requestedFps: 12,
+            sourceFrameRate: 30,
+            paletteColorCount: 64);
+
+        Assert.Equal(64, quality.PaletteColorCount);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

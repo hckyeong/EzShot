@@ -63,6 +63,16 @@ public sealed class Win32HotkeyServiceTests
     }
 
     [Fact]
+    public void BuildVirtualKey_Supports_PrintScreen_Key()
+    {
+        var gesture = new HotkeyGesture(ctrl: false, shift: false, alt: false, win: false, key: "PrintScreen");
+
+        var virtualKey = Win32HotkeyService.BuildVirtualKey(gesture);
+
+        Assert.Equal(0x2Cu, virtualKey);
+    }
+
+    [Fact]
     public void Register_Returns_False_For_Unassigned_Gesture()
     {
         var service = new Win32HotkeyService();

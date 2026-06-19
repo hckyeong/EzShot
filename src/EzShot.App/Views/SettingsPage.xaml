@@ -52,6 +52,8 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="직접 지정" />
@@ -78,22 +80,34 @@
                         Grid.Row="3"
                         Grid.Column="1"
                         Click="MonitorCaptureHotkeyButton_Click" />
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="영역 녹화" />
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="단위영역 캡처" />
                     <Button
-                        x:Name="AreaRecordingHotkeyButton"
+                        x:Name="UnitRegionCaptureHotkeyButton"
                         Grid.Row="4"
                         Grid.Column="1"
-                        Click="AreaRecordingHotkeyButton_Click" />
-                    <TextBlock Grid.Row="5" Grid.Column="0" Text="선택 모니터 녹화" />
+                        Click="UnitRegionCaptureHotkeyButton_Click" />
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="영역 녹화" />
                     <Button
-                        x:Name="MonitorRecordingHotkeyButton"
+                        x:Name="AreaRecordingHotkeyButton"
                         Grid.Row="5"
                         Grid.Column="1"
+                        Click="AreaRecordingHotkeyButton_Click" />
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="단위영역 녹화" />
+                    <Button
+                        x:Name="UnitRegionRecordingHotkeyButton"
+                        Grid.Row="6"
+                        Grid.Column="1"
+                        Click="UnitRegionRecordingHotkeyButton_Click" />
+                    <TextBlock Grid.Row="7" Grid.Column="0" Text="선택 모니터 녹화" />
+                    <Button
+                        x:Name="MonitorRecordingHotkeyButton"
+                        Grid.Row="7"
+                        Grid.Column="1"
                         Click="MonitorRecordingHotkeyButton_Click" />
-                    <TextBlock Grid.Row="6" Grid.Column="0" Text="캡처 기록" />
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="캡처 기록" />
                     <Button
                         x:Name="CaptureHistoryHotkeyButton"
-                        Grid.Row="6"
+                        Grid.Row="8"
                         Grid.Column="1"
                         Click="CaptureHistoryHotkeyButton_Click" />
                 </Grid>

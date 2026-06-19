@@ -40,7 +40,9 @@ public sealed class SettingsPageLayoutTests
         Assert.NotNull(FindElementByName(xaml.Root!, "RegionCaptureHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "FullscreenCaptureHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "MonitorCaptureHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "UnitRegionCaptureHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "AreaRecordingHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "UnitRegionRecordingHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "MonitorRecordingHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "CaptureHistoryHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "SettingsStatusText"));
@@ -54,6 +56,7 @@ public sealed class SettingsPageLayoutTests
 
         Assert.Contains("HotkeyInputBox", xaml);
         Assert.Contains("KeyDown=\"HotkeyInputBox_KeyDown\"", xaml);
+        Assert.Contains("KeyUp=\"HotkeyInputBox_KeyUp\"", xaml);
         Assert.Contains("IsReadOnly=\"True\"", xaml);
         Assert.Contains("ClearHotkeyButton", xaml);
         Assert.Contains("없음으로 설정", xaml);
@@ -61,6 +64,8 @@ public sealed class SettingsPageLayoutTests
         Assert.DoesNotContain("KeyComboBox", xaml);
         Assert.Contains("GetAsyncKeyState", code);
         Assert.Contains("ApplyGesture(HotkeyGesture.None);", code);
+        Assert.Contains("VirtualKey.Snapshot", code);
+        Assert.Contains("HotkeyGesture.PrintScreenKey", code);
     }
 
     [Fact]

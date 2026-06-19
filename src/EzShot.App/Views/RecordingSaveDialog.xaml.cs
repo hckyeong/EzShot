@@ -1,11 +1,12 @@
-using EzShot.App.Services;
+using System.Runtime.InteropServices;
 using EzShot.Core.Capture;
 using EzShot.Core.Recording;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using Windows.System;
+using Microsoft.UI.Xaml.Media;
 using Windows.Media.Core;
 using Windows.Storage;
 using Windows.Graphics;
@@ -14,7 +15,7 @@ namespace EzShot.App.Views;
 
 public sealed partial class RecordingSaveDialog : Window
 {
-    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1120, 620);
+    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1200, 520);
 
     private readonly TimeSpan _duration;
     private readonly ScreenRect _sourceRect;
@@ -22,12 +23,14 @@ public sealed partial class RecordingSaveDialog : Window
     private readonly bool _includeSystemAudio;
     private readonly Func<CancellationToken, Task<string>> _createPreviewAsync;
     private readonly CancellationTokenSource _previewCancellation = new();
-    private readonly WindowDragMoveController _windowDragMoveController;
 
     private string? _previewPath;
+    private CursorPoint _windowDragStartCursorPosition;
+    private PointInt32 _windowDragStartPosition;
     private bool _isClosed;
     private bool _isLoadingOptions;
     private bool _isPreviewLoadingStarted;
+    private bool _isWindowDragging;
     private TaskCompletionSource<bool>? _saveResultCompletion;
 
     public RecordingSaveDialog(TimeSpan duration, ScreenRect sourceRect, bool includeSystemAudio)
@@ -64,9 +67,9 @@ public sealed partial class RecordingSaveDialog : Window
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.SetBorderAndTitleBar(true, false);
+            presenter.IsAlwaysOnTop = true;
         }
 
-        _windowDragMoveController = new WindowDragMoveController(this, SaveWindowRoot);
         AppWindow.Resize(InitialWindowSize);
 
         _duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
@@ -80,7 +83,7 @@ public sealed partial class RecordingSaveDialog : Window
         FormatComboBox.SelectionChanged += SaveOption_SelectionChanged;
         ResolutionScaleComboBox.SelectionChanged += SaveOption_SelectionChanged;
         OutputFrameRateComboBox.SelectionChanged += SaveOption_SelectionChanged;
-        SaveWindowRoot.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(SaveWindowRoot_KeyDown), true);
+        GifPaletteColorCountComboBox.SelectionChanged += SaveOption_SelectionChanged;
         Closed += RecordingSaveDialog_Closed;
         PopulateOutputFrameRates();
         InitializeBitrate();
@@ -113,6 +116,35 @@ public sealed partial class RecordingSaveDialog : Window
         return _saveResultCompletion.Task;
     }
 
+    public void CloseAfterSavePathPicker()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        Close();
+    }
+
+    public void RestoreAfterCanceledSavePathPicker()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        SaveRecordingButton.IsEnabled = true;
+        CancelRecordingSaveButton.IsEnabled = true;
+        _saveResultCompletion = null;
+        Activate();
+    }
+
+    public IDisposable SuspendTopmostForModalDialog()
+    {
+        SetAlwaysOnTop(false);
+        return new TopmostRestoreScope(this);
+    }
+
     public RecordingSaveSelection CreateSelection()
     {
         return SelectedFormat == RecordingSaveFormat.Gif
@@ -123,7 +155,8 @@ public sealed partial class RecordingSaveDialog : Window
                     _sourceRect,
                     SelectedResolutionScale,
                     SelectedOutputFrameRate,
-                    _sourceFrameRate))
+                    _sourceFrameRate,
+                    SelectedGifPaletteColorCount))
             : RecordingSaveSelection.ForMp4(
                 SelectedResolutionScale,
                 SelectedOutputFrameRate,
@@ -141,11 +174,10 @@ public sealed partial class RecordingSaveDialog : Window
     {
         _isClosed = true;
         _saveResultCompletion?.TrySetResult(false);
-        SaveWindowRoot.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(SaveWindowRoot_KeyDown));
         _previewCancellation.Cancel();
         PreviewPlayer.Source = null;
         _previewCancellation.Dispose();
-        _windowDragMoveController.Dispose();
+        CancelWindowDrag();
     }
 
     private void StartPreviewLoading()
@@ -161,8 +193,9 @@ public sealed partial class RecordingSaveDialog : Window
 
     private void SaveRecordingButton_Click(object sender, RoutedEventArgs e)
     {
+        SaveRecordingButton.IsEnabled = false;
+        CancelRecordingSaveButton.IsEnabled = false;
         _saveResultCompletion?.TrySetResult(true);
-        Close();
     }
 
     private void CancelRecordingSaveButton_Click(object sender, RoutedEventArgs e)
@@ -170,26 +203,152 @@ public sealed partial class RecordingSaveDialog : Window
         CancelSaveAndClose();
     }
 
-    private void SaveWindowRoot_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key != VirtualKey.Escape)
-        {
-            return;
-        }
-
-        e.Handled = true;
-        CancelSaveAndClose();
-    }
-
-    private void SaveWindowRoot_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        _windowDragMoveController.UpdateDragRegions();
-    }
-
     private void CancelSaveAndClose()
     {
         _saveResultCompletion?.TrySetResult(false);
         Close();
+    }
+
+    private void RestoreTopmostAfterModalDialog()
+    {
+        if (!_isClosed)
+        {
+            SetAlwaysOnTop(true);
+        }
+    }
+
+    private void SetAlwaysOnTop(bool isAlwaysOnTop)
+    {
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.IsAlwaysOnTop = isAlwaysOnTop;
+        }
+    }
+
+    private void SaveWindowRoot_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        StartWindowDrag(e);
+    }
+
+    private void SaveWindowRoot_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        MoveWindowWithPointer(e);
+    }
+
+    private void SaveWindowRoot_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        FinishWindowDrag(e);
+    }
+
+    private void SaveWindowRoot_PointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        FinishWindowDrag(e);
+    }
+
+    private void SaveWindowRoot_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _isWindowDragging = false;
+    }
+
+    private void StartWindowDrag(PointerRoutedEventArgs e)
+    {
+        var pointerPoint = e.GetCurrentPoint(SaveWindowRoot);
+        if (!pointerPoint.Properties.IsLeftButtonPressed
+            || !CanStartWindowDrag(e.OriginalSource as DependencyObject)
+            || !TryGetCursorPosition(out var cursorPosition))
+        {
+            return;
+        }
+
+        _windowDragStartCursorPosition = cursorPosition;
+        _windowDragStartPosition = AppWindow.Position;
+        _isWindowDragging = true;
+        SaveWindowRoot.CapturePointer(e.Pointer);
+        SaveWindowRoot.Focus(FocusState.Programmatic);
+        e.Handled = true;
+    }
+
+    private void MoveWindowWithPointer(PointerRoutedEventArgs e)
+    {
+        if (!_isWindowDragging)
+        {
+            return;
+        }
+
+        var pointerPoint = e.GetCurrentPoint(SaveWindowRoot);
+        if (!pointerPoint.Properties.IsLeftButtonPressed)
+        {
+            CancelWindowDrag();
+            return;
+        }
+
+        if (!TryGetCursorPosition(out var cursorPosition))
+        {
+            return;
+        }
+
+        AppWindow.Move(new PointInt32(
+            _windowDragStartPosition.X + cursorPosition.X - _windowDragStartCursorPosition.X,
+            _windowDragStartPosition.Y + cursorPosition.Y - _windowDragStartCursorPosition.Y));
+        e.Handled = true;
+    }
+
+    private void FinishWindowDrag(PointerRoutedEventArgs e)
+    {
+        if (!_isWindowDragging)
+        {
+            return;
+        }
+
+        CancelWindowDrag();
+        e.Handled = true;
+    }
+
+    private void CancelWindowDrag()
+    {
+        if (!_isWindowDragging)
+        {
+            return;
+        }
+
+        _isWindowDragging = false;
+        SaveWindowRoot.ReleasePointerCaptures();
+    }
+
+    private bool CanStartWindowDrag(DependencyObject? source)
+    {
+        var current = source;
+        while (current is not null && !ReferenceEquals(current, SaveWindowRoot))
+        {
+            if (current is FrameworkElement element && IsInteractiveElement(element))
+            {
+                return false;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return true;
+    }
+
+    private static bool IsInteractiveElement(FrameworkElement element)
+    {
+        return element is ButtonBase
+            or Selector
+            or Slider
+            or MediaPlayerElement
+            or TextBox
+            or RichEditBox
+            or ScrollViewer
+            or ScrollBar
+            or ListViewBase
+            or ListViewItem
+            || element.Name is "PreviewSurface" or "PreviewViewport" or "PreviewPlayer";
+    }
+
+    private static bool TryGetCursorPosition(out CursorPoint point)
+    {
+        return GetCursorPos(out point);
     }
 
     private async Task LoadPreviewAsync()
@@ -256,6 +415,7 @@ public sealed partial class RecordingSaveDialog : Window
         if (selection.Format == RecordingSaveFormat.Mp4)
         {
             BitratePanel.Visibility = Visibility.Visible;
+            GifPaletteColorCountPanel.Visibility = Visibility.Collapsed;
             var bytes = RecordingSizeEstimator.EstimateMp4Bytes(selection.Mp4Quality, _duration);
             QualitySummaryText.Text = FormatMp4Summary(selection.Mp4Quality);
             BitrateValueText.Text = $"선택 비트레이트: {FormatMbps(selection.Mp4Quality.VideoBitrateBitsPerSecond)}";
@@ -268,6 +428,7 @@ public sealed partial class RecordingSaveDialog : Window
         }
 
         BitratePanel.Visibility = Visibility.Collapsed;
+        GifPaletteColorCountPanel.Visibility = Visibility.Visible;
         var range = RecordingSizeEstimator.EstimateGifBytesRange(selection.GifQuality, _duration);
         QualitySummaryText.Text = FormatGifSummary(selection.GifQuality);
         EstimatedSizeText.Text = $"예상 용량: {FormatBytes(range.MinBytes)} - {FormatBytes(range.MaxBytes)}";
@@ -294,6 +455,25 @@ public sealed partial class RecordingSaveDialog : Window
             }
 
             return _sourceFrameRate;
+        }
+    }
+
+    private int SelectedGifPaletteColorCount
+    {
+        get
+        {
+            if (GifPaletteColorCountComboBox.SelectedItem is ComboBoxItem item)
+            {
+                var content = item.Content?.ToString();
+                var value = item.Tag?.ToString()
+                    ?? content?.Replace("색", string.Empty, StringComparison.Ordinal);
+                if (int.TryParse(value, out var paletteColorCount) && paletteColorCount > 0)
+                {
+                    return paletteColorCount;
+                }
+            }
+
+            return GifQuality.DefaultPaletteColorCount;
         }
     }
 
@@ -367,7 +547,7 @@ public sealed partial class RecordingSaveDialog : Window
             _ => "균형 팔레트"
         };
 
-        return $"{quality.Width}x{quality.Height}, {quality.Fps} FPS, {palette}";
+        return $"{quality.Width}x{quality.Height}, {quality.Fps} FPS, {palette}, {quality.PaletteColorCount}색";
     }
 
     private static string FormatDuration(TimeSpan duration)
@@ -407,6 +587,32 @@ public sealed partial class RecordingSaveDialog : Window
     private static string FormatMbps(int bitsPerSecond)
     {
         return $"{bitsPerSecond / 1_000_000d:F1} Mbps";
+    }
+
+    private sealed class TopmostRestoreScope : IDisposable
+    {
+        private RecordingSaveDialog? _dialog;
+
+        public TopmostRestoreScope(RecordingSaveDialog dialog)
+        {
+            _dialog = dialog;
+        }
+
+        public void Dispose()
+        {
+            _dialog?.RestoreTopmostAfterModalDialog();
+            _dialog = null;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct CursorPoint
+    {
+        public readonly int X;
+        public readonly int Y;
     }
 }
 

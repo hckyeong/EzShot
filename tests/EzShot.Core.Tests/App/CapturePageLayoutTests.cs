@@ -26,6 +26,7 @@ public sealed class CapturePageLayoutTests
         Assert.Equal("0", (string?)controlColumn.Attribute("Grid.Column") ?? "0");
 
         Assert.NotNull(FindElementByName(controlColumn, "AreaCaptureButton"));
+        Assert.NotNull(FindElementByName(controlColumn, "UnitRegionCaptureButton"));
         Assert.NotNull(FindElementByName(controlColumn, "FixedRectangleCaptureButton"));
         Assert.NotNull(FindElementByName(controlColumn, "FullScreenCaptureButton"));
         Assert.NotNull(FindElementByName(controlColumn, "CaptureMonitorComboBox"));
@@ -50,6 +51,11 @@ public sealed class CapturePageLayoutTests
         Assert.Equal("0", (string?)monitorCaptureButton.Attribute("Grid.Column"));
         Assert.Equal("180", (string?)monitorCaptureButton.Attribute("Width"));
         Assert.Equal("32", (string?)monitorCaptureButton.Attribute("Height"));
+
+        var unitRegionCaptureButton = FindElementByName(controlColumn, "UnitRegionCaptureButton");
+        Assert.Equal("단위영역 캡처", (string?)unitRegionCaptureButton.Attribute("Content"));
+        Assert.Equal("180", (string?)unitRegionCaptureButton.Attribute("Width"));
+        Assert.Equal("32", (string?)unitRegionCaptureButton.Attribute("Height"));
 
         var monitorComboBox = FindElementByName(controlColumn, "CaptureMonitorComboBox");
         Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));

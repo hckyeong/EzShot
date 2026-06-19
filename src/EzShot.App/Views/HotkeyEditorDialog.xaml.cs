@@ -61,6 +61,16 @@ public sealed partial class HotkeyEditorDialog : ContentDialog
             key));
     }
 
+    private void HotkeyInputBox_KeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Snapshot)
+        {
+            return;
+        }
+
+        HotkeyInputBox_KeyDown(sender, e);
+    }
+
     private void ClearHotkeyButton_Click(object sender, RoutedEventArgs e)
     {
         WasCleared = true;
@@ -77,6 +87,11 @@ public sealed partial class HotkeyEditorDialog : ContentDialog
 
     private static string? NormalizeHotkeyKey(VirtualKey key)
     {
+        if (key == VirtualKey.Snapshot)
+        {
+            return HotkeyGesture.PrintScreenKey;
+        }
+
         var keyValue = (int)key;
 
         if (keyValue is >= 'A' and <= 'Z')

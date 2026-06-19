@@ -1,22 +1,36 @@
-using EzShot.App.Services;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Windowing;
 using Windows.System;
 using Windows.Graphics;
+using WinRT.Interop;
 
 namespace EzShot.App.Views;
 
 public sealed partial class CaptureHistoryDialog : Window
 {
     private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1040, 720);
+    private const nint HwndNotopmost = -2;
+    private const nint HwndTopmost = -1;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoSize = 0x0001;
     private static CaptureHistoryDialog? _current;
     private static bool _isHiddenForCaptureOrRecording;
-    private readonly WindowDragMoveController _windowDragMoveController;
+    private CursorPoint _windowDragStartCursorPosition;
+    private PointInt32 _windowDragStartPosition;
+    private readonly nint _hwnd;
+    private bool _isClosed;
+    private bool _isWindowDragging;
 
     private CaptureHistoryDialog()
     {
         InitializeComponent();
+        _hwnd = WindowNative.GetWindowHandle(this);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(HiddenTitleBar);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -24,8 +38,8 @@ public sealed partial class CaptureHistoryDialog : Window
             presenter.SetBorderAndTitleBar(true, false);
         }
 
-        _windowDragMoveController = new WindowDragMoveController(this, HistoryWindowRoot);
         AppWindow.Resize(InitialWindowSize);
+        KeepWindowTopmost();
         HistoryWindowRoot.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(HistoryRoot_KeyDown), true);
         Closed += CaptureHistoryDialog_Closed;
         HistoryFrame.Navigate(typeof(HistoryPage));
@@ -37,13 +51,28 @@ public sealed partial class CaptureHistoryDialog : Window
         {
             _current.AppWindow.Show(true);
             _current.Activate();
+            _current.KeepWindowTopmost();
             _isHiddenForCaptureOrRecording = false;
             return Task.CompletedTask;
         }
 
         _current = new CaptureHistoryDialog();
         _current.Activate();
+        _current.KeepWindowTopmost();
         return Task.CompletedTask;
+    }
+
+    public static nint CurrentWindowHandle => _current?._hwnd ?? nint.Zero;
+
+    public static IDisposable SuspendTopmostForModalDialog()
+    {
+        if (_current is not { } current)
+        {
+            return EmptyTopmostScope.Instance;
+        }
+
+        current.ClearWindowTopmost();
+        return new TopmostRestoreScope(current);
     }
 
     public static bool HideForCaptureOrRecording()
@@ -67,14 +96,16 @@ public sealed partial class CaptureHistoryDialog : Window
 
         _current.AppWindow.Show(true);
         _current.Activate();
+        _current.KeepWindowTopmost();
         _isHiddenForCaptureOrRecording = false;
     }
 
     private void CaptureHistoryDialog_Closed(object sender, WindowEventArgs args)
     {
+        _isClosed = true;
         HistoryWindowRoot.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(HistoryRoot_KeyDown));
         Closed -= CaptureHistoryDialog_Closed;
-        _windowDragMoveController.Dispose();
+        CancelWindowDrag();
         if (ReferenceEquals(_current, this))
         {
             _current = null;
@@ -82,9 +113,29 @@ public sealed partial class CaptureHistoryDialog : Window
         }
     }
 
-    private void HistoryWindowRoot_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void HistoryWindowRoot_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        _windowDragMoveController.UpdateDragRegions();
+        StartWindowDrag(e);
+    }
+
+    private void HistoryWindowRoot_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        MoveWindowWithPointer(e);
+    }
+
+    private void HistoryWindowRoot_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        FinishWindowDrag(e);
+    }
+
+    private void HistoryWindowRoot_PointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        FinishWindowDrag(e);
+    }
+
+    private void HistoryWindowRoot_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _isWindowDragging = false;
     }
 
     private void HistoryRoot_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -95,6 +146,189 @@ public sealed partial class CaptureHistoryDialog : Window
         }
 
         e.Handled = true;
+        CancelWindowDrag();
         Close();
+    }
+
+    private void StartWindowDrag(PointerRoutedEventArgs e)
+    {
+        var pointerPoint = e.GetCurrentPoint(HistoryWindowRoot);
+        if (!pointerPoint.Properties.IsLeftButtonPressed
+            || !CanStartWindowDrag(e.OriginalSource as DependencyObject)
+            || !TryGetCursorPosition(out var cursorPosition))
+        {
+            return;
+        }
+
+        _windowDragStartCursorPosition = cursorPosition;
+        _windowDragStartPosition = AppWindow.Position;
+        _isWindowDragging = true;
+        HistoryWindowRoot.CapturePointer(e.Pointer);
+        HistoryWindowRoot.Focus(FocusState.Programmatic);
+        e.Handled = true;
+    }
+
+    private void MoveWindowWithPointer(PointerRoutedEventArgs e)
+    {
+        if (!_isWindowDragging)
+        {
+            return;
+        }
+
+        var pointerPoint = e.GetCurrentPoint(HistoryWindowRoot);
+        if (!pointerPoint.Properties.IsLeftButtonPressed)
+        {
+            CancelWindowDrag();
+            return;
+        }
+
+        if (!TryGetCursorPosition(out var cursorPosition))
+        {
+            return;
+        }
+
+        AppWindow.Move(new PointInt32(
+            _windowDragStartPosition.X + cursorPosition.X - _windowDragStartCursorPosition.X,
+            _windowDragStartPosition.Y + cursorPosition.Y - _windowDragStartCursorPosition.Y));
+        e.Handled = true;
+    }
+
+    private void FinishWindowDrag(PointerRoutedEventArgs e)
+    {
+        if (!_isWindowDragging)
+        {
+            return;
+        }
+
+        CancelWindowDrag();
+        e.Handled = true;
+    }
+
+    private void CancelWindowDrag()
+    {
+        if (!_isWindowDragging)
+        {
+            return;
+        }
+
+        _isWindowDragging = false;
+        HistoryWindowRoot.ReleasePointerCaptures();
+    }
+
+    private bool CanStartWindowDrag(DependencyObject? source)
+    {
+        var current = source;
+        while (current is not null && !ReferenceEquals(current, HistoryWindowRoot))
+        {
+            if (current is FrameworkElement element && IsInteractiveElement(element))
+            {
+                return false;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return true;
+    }
+
+    private static bool IsInteractiveElement(FrameworkElement element)
+    {
+        return element is ButtonBase
+            or Selector
+            or Slider
+            or MediaPlayerElement
+            or TextBox
+            or RichEditBox
+            or ScrollViewer
+            or ScrollBar
+            or ListViewBase
+            or ListViewItem
+            || element.Name is "PreviewSurface" or "PreviewViewport" or "PreviewPlayer";
+    }
+
+    private static bool TryGetCursorPosition(out CursorPoint point)
+    {
+        return GetCursorPos(out point);
+    }
+
+    private void KeepWindowTopmost()
+    {
+        SetWindowPos(
+            _hwnd,
+            HwndTopmost,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoActivate);
+    }
+
+    private void ClearWindowTopmost()
+    {
+        SetWindowPos(
+            _hwnd,
+            HwndNotopmost,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoActivate);
+    }
+
+    private void RestoreTopmostAfterModalDialog()
+    {
+        if (!_isClosed)
+        {
+            KeepWindowTopmost();
+        }
+    }
+
+    private sealed class TopmostRestoreScope : IDisposable
+    {
+        private CaptureHistoryDialog? _dialog;
+
+        public TopmostRestoreScope(CaptureHistoryDialog dialog)
+        {
+            _dialog = dialog;
+        }
+
+        public void Dispose()
+        {
+            _dialog?.RestoreTopmostAfterModalDialog();
+            _dialog = null;
+        }
+    }
+
+    private sealed class EmptyTopmostScope : IDisposable
+    {
+        public static readonly EmptyTopmostScope Instance = new();
+
+        private EmptyTopmostScope()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(
+        nint hwnd,
+        nint hwndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct CursorPoint
+    {
+        public readonly int X;
+        public readonly int Y;
     }
 }

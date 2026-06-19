@@ -14,7 +14,8 @@
             MinWidth="260"
             Header="단축키"
             IsReadOnly="True"
-            KeyDown="HotkeyInputBox_KeyDown" />
+            KeyDown="HotkeyInputBox_KeyDown"
+            KeyUp="HotkeyInputBox_KeyUp" />
 
         <Button
             x:Name="ClearHotkeyButton"

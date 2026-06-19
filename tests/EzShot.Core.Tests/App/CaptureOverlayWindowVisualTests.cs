@@ -123,6 +123,34 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    public void CaptureOverlayWindow_Removes_NonClient_Frame_To_Avoid_Snapshot_Offset()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+
+        Assert.Contains("GwlStyle = -16", code);
+        Assert.Contains("WsCaption", code);
+        Assert.Contains("WsThickFrame", code);
+        Assert.Contains("WsBorder", code);
+        Assert.Contains("FramelessStyleMask", code);
+        Assert.Contains("SetWindowStyle", code);
+        Assert.Contains("currentWindowStyle & ~FramelessStyleMask", code);
+        Assert.Contains("SwpFrameChanged", code);
+    }
+
+    [Fact]
+    public void CaptureOverlayWindow_Suppresses_Dwm_Border_And_Corners()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+
+        Assert.Contains("DwmWindowAttributeBorderColor = 34", code);
+        Assert.Contains("DwmWindowAttributeWindowCornerPreference = 33", code);
+        Assert.Contains("DwmColorNone = unchecked((int)0xFFFFFFFE)", code);
+        Assert.Contains("DwmWindowCornerPreferenceDoNotRound = 1", code);
+        Assert.Contains("ApplyDwmVisualCleanup();", code);
+        Assert.Contains("DwmSetWindowAttribute", code);
+    }
+
+    [Fact]
     public void CapturePage_Uses_Shared_Area_Selection_Service()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
@@ -168,7 +196,7 @@ public sealed class CaptureOverlayWindowVisualTests
         var code = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
         var normalizedCode = code.Replace("\r\n", "\n");
 
-        Assert.Contains("private const int CompositionSettleDelayMilliseconds = 100;", code);
+        Assert.Contains("private const int CompositionSettleDelayMilliseconds = 150;", code);
         Assert.Contains("private static async Task WaitForDesktopCompositionToSettleAsync()", code);
         Assert.Contains("await Task.Delay(CompositionSettleDelayMilliseconds);", code);
         Assert.Contains("var result = DwmFlush();", code);

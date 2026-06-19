@@ -36,6 +36,7 @@
                     TextWrapping="Wrap" />
                 <ListView
                     x:Name="HistoryListView"
+                    SelectionMode="Extended"
                     SelectionChanged="HistoryListView_SelectionChanged">
                     <ListView.ItemTemplate>
                         <DataTemplate>

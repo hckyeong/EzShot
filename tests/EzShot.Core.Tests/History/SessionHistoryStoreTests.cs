@@ -30,6 +30,39 @@ public sealed class SessionHistoryStoreTests
     }
 
     [Fact]
+    public void RemoveMany_Removes_Selected_Items_And_Keeps_Remaining_Order()
+    {
+        var store = new SessionHistoryStore();
+        var first = ScreenshotHistoryItem.Create("첫 번째", new byte[] { 1 }, true, DateTimeOffset.UnixEpoch);
+        var second = ScreenshotHistoryItem.Create("두 번째", new byte[] { 2 }, true, DateTimeOffset.UnixEpoch.AddSeconds(1));
+        var third = ScreenshotHistoryItem.Create("세 번째", new byte[] { 3 }, true, DateTimeOffset.UnixEpoch.AddSeconds(2));
+
+        store.Add(first);
+        store.Add(second);
+        store.Add(third);
+
+        store.RemoveMany(new[] { third, first });
+
+        var remaining = Assert.Single(store.Items);
+        Assert.Equal(second.Id, remaining.Id);
+    }
+
+    [Fact]
+    public void RemoveMany_Ignores_Null_And_Unknown_Items()
+    {
+        var store = new SessionHistoryStore();
+        var item = ScreenshotHistoryItem.Create("캡처", new byte[] { 1 }, true, DateTimeOffset.UnixEpoch);
+        var unknown = ScreenshotHistoryItem.Create("다른 캡처", new byte[] { 2 }, true, DateTimeOffset.UnixEpoch);
+
+        store.Add(item);
+
+        store.RemoveMany(new ScreenshotHistoryItem?[] { null, unknown });
+
+        var remaining = Assert.Single(store.Items);
+        Assert.Equal(item.Id, remaining.Id);
+    }
+
+    [Fact]
     public void Create_Preserves_Values_And_Defensively_Copies_Image_Bytes()
     {
         var pngBytes = new byte[] { 1, 2 };

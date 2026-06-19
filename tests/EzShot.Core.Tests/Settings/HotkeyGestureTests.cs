@@ -51,6 +51,21 @@ public sealed class HotkeyGestureTests
     }
 
     [Theory]
+    [InlineData("PrintScreen")]
+    [InlineData("printscreen")]
+    [InlineData("Print Screen")]
+    [InlineData("PrtSc")]
+    [InlineData("Snapshot")]
+    [InlineData("PrintScreenshot")]
+    public void Key_Normalizes_PrintScreen_Aliases_For_Display_And_Storage(string key)
+    {
+        var gesture = new HotkeyGesture(true, false, false, false, key);
+
+        Assert.Equal(HotkeyGesture.PrintScreenKey, gesture.Key);
+        Assert.Equal("Ctrl + PrintScreen", gesture.DisplayText);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     [InlineData(null)]
@@ -66,10 +81,7 @@ public sealed class HotkeyGestureTests
     [Fact]
     public void Key_Throws_When_Normalized_Key_Has_Multiple_Characters()
     {
-        var exception = Assert.Throws<ArgumentException>(
-            () => new HotkeyGesture(false, false, false, false, "F12"));
-
-        Assert.Contains("단축키는 한 글자만 지원합니다.", exception.Message);
+        Assert.Throws<ArgumentException>(() => new HotkeyGesture(false, false, false, false, "F12"));
     }
 
     [Fact]
@@ -81,7 +93,9 @@ public sealed class HotkeyGestureTests
         Assert.Equal(HotkeyGesture.None, settings.RegionCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.FullscreenCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.MonitorCaptureHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.UnitRegionCaptureHotkey);
         Assert.Equal(HotkeyGesture.None, settings.AreaRecordingHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.UnitRegionRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.MonitorRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.CaptureHistoryHotkey);
     }

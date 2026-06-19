@@ -100,8 +100,14 @@ public sealed partial class MainWindow : Window
             case AppCommandKind.MonitorCapture:
                 await ExecuteCaptureCommandAsync(page => page.ExecuteMonitorCaptureAsync());
                 break;
+            case AppCommandKind.UnitRegionCapture:
+                await ExecuteCaptureCommandAsync(page => page.ExecuteUnitRegionCaptureAsync());
+                break;
             case AppCommandKind.AreaRecording:
                 await ExecuteRecordingCommandAsync(page => page.StartAreaRecordingAsync());
+                break;
+            case AppCommandKind.UnitRegionRecording:
+                await ExecuteRecordingCommandAsync(page => page.StartUnitRegionRecordingAsync());
                 break;
             case AppCommandKind.MonitorRecording:
                 await ExecuteRecordingCommandAsync(page => page.StartMonitorRecordingAsync());
