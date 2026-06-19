@@ -10,8 +10,13 @@
 
     <Grid
         x:Name="HistoryWindowRoot"
+        IsTabStop="True"
         Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
-        SizeChanged="HistoryWindowRoot_SizeChanged">
+        PointerCanceled="HistoryWindowRoot_PointerCanceled"
+        PointerCaptureLost="HistoryWindowRoot_PointerCaptureLost"
+        PointerMoved="HistoryWindowRoot_PointerMoved"
+        PointerPressed="HistoryWindowRoot_PointerPressed"
+        PointerReleased="HistoryWindowRoot_PointerReleased">
         <Grid.RowDefinitions>
             <RowDefinition Height="1" />
             <RowDefinition Height="*" />

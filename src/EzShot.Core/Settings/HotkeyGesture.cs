@@ -4,6 +4,8 @@ namespace EzShot.Core.Settings;
 
 public sealed record HotkeyGesture
 {
+    public const string PrintScreenKey = "PrintScreen";
+
     public static HotkeyGesture None { get; } = new(false, false, false, false, string.Empty);
 
     private readonly string _key = string.Empty;
@@ -74,11 +76,23 @@ public sealed record HotkeyGesture
 
     private static string NormalizeKey(string? key)
     {
-        var normalizedKey = key?.Trim().ToUpperInvariant() ?? string.Empty;
+        var trimmedKey = key?.Trim() ?? string.Empty;
+        if (trimmedKey.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var compactKey = trimmedKey.Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
+        if (compactKey is "PRINTSCREEN" or "PRINTSCREENSHOT" or "PRTSC" or "PRTSCR" or "PRTSCN" or "SNAPSHOT")
+        {
+            return PrintScreenKey;
+        }
+
+        var normalizedKey = trimmedKey.ToUpperInvariant();
 
         if (normalizedKey.Length > 1)
         {
-            throw new ArgumentException("단축키는 한 글자만 지원합니다.", nameof(key));
+            throw new ArgumentException("지원하지 않는 단축키입니다.", nameof(key));
         }
 
         return normalizedKey;

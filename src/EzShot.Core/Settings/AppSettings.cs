@@ -10,7 +10,11 @@ public sealed record AppSettings
 
     public HotkeyGesture MonitorCaptureHotkey { get; init; } = HotkeyGesture.None;
 
+    public HotkeyGesture UnitRegionCaptureHotkey { get; init; } = HotkeyGesture.None;
+
     public HotkeyGesture AreaRecordingHotkey { get; init; } = HotkeyGesture.None;
+
+    public HotkeyGesture UnitRegionRecordingHotkey { get; init; } = HotkeyGesture.None;
 
     public HotkeyGesture MonitorRecordingHotkey { get; init; } = HotkeyGesture.None;
 

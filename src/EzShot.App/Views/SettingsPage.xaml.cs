@@ -65,6 +65,16 @@ public sealed partial class SettingsPage : Page
         await EditHotkeyAsync(AppCommandKind.AreaRecording);
     }
 
+    private async void UnitRegionCaptureHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.UnitRegionCapture);
+    }
+
+    private async void UnitRegionRecordingHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.UnitRegionRecording);
+    }
+
     private async void MonitorRecordingHotkeyButton_Click(object sender, RoutedEventArgs e)
     {
         await EditHotkeyAsync(AppCommandKind.MonitorRecording);
@@ -114,7 +124,9 @@ public sealed partial class SettingsPage : Page
         RegionCaptureHotkeyButton.Content = _settings.RegionCaptureHotkey.DisplayText;
         FullscreenCaptureHotkeyButton.Content = _settings.FullscreenCaptureHotkey.DisplayText;
         MonitorCaptureHotkeyButton.Content = _settings.MonitorCaptureHotkey.DisplayText;
+        UnitRegionCaptureHotkeyButton.Content = _settings.UnitRegionCaptureHotkey.DisplayText;
         AreaRecordingHotkeyButton.Content = _settings.AreaRecordingHotkey.DisplayText;
+        UnitRegionRecordingHotkeyButton.Content = _settings.UnitRegionRecordingHotkey.DisplayText;
         MonitorRecordingHotkeyButton.Content = _settings.MonitorRecordingHotkey.DisplayText;
         CaptureHistoryHotkeyButton.Content = _settings.CaptureHistoryHotkey.DisplayText;
     }
@@ -146,7 +158,9 @@ public sealed partial class SettingsPage : Page
             AppCommandKind.RegionCapture => _settings.RegionCaptureHotkey,
             AppCommandKind.FullscreenCapture => _settings.FullscreenCaptureHotkey,
             AppCommandKind.MonitorCapture => _settings.MonitorCaptureHotkey,
+            AppCommandKind.UnitRegionCapture => _settings.UnitRegionCaptureHotkey,
             AppCommandKind.AreaRecording => _settings.AreaRecordingHotkey,
+            AppCommandKind.UnitRegionRecording => _settings.UnitRegionRecordingHotkey,
             AppCommandKind.MonitorRecording => _settings.MonitorRecordingHotkey,
             AppCommandKind.CaptureHistory => _settings.CaptureHistoryHotkey,
             _ => HotkeyGesture.None
@@ -164,7 +178,9 @@ public sealed partial class SettingsPage : Page
             AppCommandKind.RegionCapture => settings with { RegionCaptureHotkey = gesture },
             AppCommandKind.FullscreenCapture => settings with { FullscreenCaptureHotkey = gesture },
             AppCommandKind.MonitorCapture => settings with { MonitorCaptureHotkey = gesture },
+            AppCommandKind.UnitRegionCapture => settings with { UnitRegionCaptureHotkey = gesture },
             AppCommandKind.AreaRecording => settings with { AreaRecordingHotkey = gesture },
+            AppCommandKind.UnitRegionRecording => settings with { UnitRegionRecordingHotkey = gesture },
             AppCommandKind.MonitorRecording => settings with { MonitorRecordingHotkey = gesture },
             AppCommandKind.CaptureHistory => settings with { CaptureHistoryHotkey = gesture },
             _ => settings
@@ -179,7 +195,9 @@ public sealed partial class SettingsPage : Page
                 settings.RegionCaptureHotkey,
                 settings.FullscreenCaptureHotkey,
                 settings.MonitorCaptureHotkey,
+                settings.UnitRegionCaptureHotkey,
                 settings.AreaRecordingHotkey,
+                settings.UnitRegionRecordingHotkey,
                 settings.MonitorRecordingHotkey,
                 settings.CaptureHistoryHotkey
             }

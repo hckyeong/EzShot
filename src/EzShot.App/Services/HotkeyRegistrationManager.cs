@@ -20,7 +20,9 @@ public sealed class HotkeyRegistrationManager : IDisposable
         Register(AppCommandKind.RegionCapture, settings.RegionCaptureHotkey);
         Register(AppCommandKind.FullscreenCapture, settings.FullscreenCaptureHotkey);
         Register(AppCommandKind.MonitorCapture, settings.MonitorCaptureHotkey);
+        Register(AppCommandKind.UnitRegionCapture, settings.UnitRegionCaptureHotkey);
         Register(AppCommandKind.AreaRecording, settings.AreaRecordingHotkey);
+        Register(AppCommandKind.UnitRegionRecording, settings.UnitRegionRecordingHotkey);
         Register(AppCommandKind.MonitorRecording, settings.MonitorRecordingHotkey);
         Register(AppCommandKind.CaptureHistory, settings.CaptureHistoryHotkey);
     }

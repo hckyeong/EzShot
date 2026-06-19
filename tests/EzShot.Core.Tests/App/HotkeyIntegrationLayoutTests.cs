@@ -14,6 +14,10 @@ public sealed class HotkeyIntegrationLayoutTests
         Assert.Contains("ExecuteCommandAsync", code);
         Assert.Contains("ExecuteCaptureCommandAsync", code);
         Assert.Contains("ExecuteRecordingCommandAsync", code);
+        Assert.Contains("AppCommandKind.UnitRegionCapture", code);
+        Assert.Contains("ExecuteUnitRegionCaptureAsync", code);
+        Assert.Contains("AppCommandKind.UnitRegionRecording", code);
+        Assert.Contains("StartUnitRegionRecordingAsync", code);
         Assert.Contains("RemoveWindowSubclass", code);
     }
 
@@ -26,6 +30,7 @@ public sealed class HotkeyIntegrationLayoutTests
         Assert.Contains("public Task ExecuteRegionCaptureAsync()", code);
         Assert.Contains("public Task ExecuteFullScreenCaptureAsync()", code);
         Assert.Contains("public Task ExecuteMonitorCaptureAsync()", code);
+        Assert.Contains("public Task ExecuteUnitRegionCaptureAsync()", code);
         Assert.Contains("public async Task OpenHistoryDialogAsync()", code);
     }
 
@@ -36,6 +41,7 @@ public sealed class HotkeyIntegrationLayoutTests
 
         Assert.Contains("public async Task StartAreaRecordingAsync()", code);
         Assert.Contains("public async Task StartMonitorRecordingAsync()", code);
+        Assert.Contains("public async Task StartUnitRegionRecordingAsync()", code);
     }
 
     [Fact]

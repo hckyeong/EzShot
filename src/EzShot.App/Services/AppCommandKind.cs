@@ -8,5 +8,7 @@ public enum AppCommandKind
     MonitorCapture = 4,
     AreaRecording = 5,
     MonitorRecording = 6,
-    CaptureHistory = 7
+    CaptureHistory = 7,
+    UnitRegionCapture = 8,
+    UnitRegionRecording = 9
 }

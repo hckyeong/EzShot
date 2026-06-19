@@ -26,15 +26,20 @@ public static class RecordingSizeEstimator
 
     public static EstimatedByteRange EstimateGifBytesRange(GifQuality quality, TimeSpan duration)
     {
-        if (duration <= TimeSpan.Zero || quality.Width <= 0 || quality.Height <= 0 || quality.Fps <= 0)
+        if (duration <= TimeSpan.Zero
+            || quality.Width <= 0
+            || quality.Height <= 0
+            || quality.Fps <= 0
+            || quality.PaletteColorCount <= 0)
         {
             return new EstimatedByteRange(0, 0);
         }
 
         var (minBytesPerPixelFrame, maxBytesPerPixelFrame) = GetGifBytesPerPixelFrame(quality.PaletteQuality);
+        var paletteColorFactor = GetGifPaletteColorFactor(quality.PaletteColorCount);
         var pixelFrames = (double)quality.Width * quality.Height * quality.Fps * duration.TotalSeconds;
-        var minBytes = ToByteCount(pixelFrames * minBytesPerPixelFrame);
-        var maxBytes = ToByteCount(pixelFrames * maxBytesPerPixelFrame);
+        var minBytes = ToByteCount(pixelFrames * minBytesPerPixelFrame * paletteColorFactor);
+        var maxBytes = ToByteCount(pixelFrames * maxBytesPerPixelFrame * paletteColorFactor);
 
         return new EstimatedByteRange(minBytes, Math.Max(minBytes, maxBytes));
     }
@@ -47,6 +52,14 @@ public static class RecordingSizeEstimator
             GifPaletteQuality.HighQuality => (0.14d, 0.32d),
             _ => (0.08d, 0.18d)
         };
+    }
+
+    private static double GetGifPaletteColorFactor(int paletteColorCount)
+    {
+        var normalizedPaletteSize = Math.Clamp(paletteColorCount, 2, GifQuality.DefaultPaletteColorCount)
+            / (double)GifQuality.DefaultPaletteColorCount;
+
+        return Math.Sqrt(normalizedPaletteSize);
     }
 
     private static long ToByteCount(decimal value)

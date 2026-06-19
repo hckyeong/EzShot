@@ -23,6 +23,23 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    public void App_Starts_With_Main_Window_Hidden_Until_Tray_Open()
+    {
+        var appCode = File.ReadAllText(FindAppFilePath("App.xaml.cs"));
+        var trayCode = File.ReadAllText(FindAppFilePath("Services", "TrayService.cs"));
+
+        Assert.Contains("_window = new MainWindow();", appCode);
+        Assert.Contains("_window.AppWindow.Hide();", appCode);
+        Assert.DoesNotContain("_window.Activate();", appCode);
+        Assert.DoesNotContain("AppWindow.Show", appCode);
+        Assert.Contains("public void ShowWindow()", trayCode);
+        Assert.Contains("_window.AppWindow.Show(true);", trayCode);
+        Assert.Contains("_window.Activate();", trayCode);
+        Assert.Contains("menu.Items.Add(\"열기\", null, (_, _) => ShowWindow());", trayCode);
+        Assert.Contains("NotifyIcon_DoubleClick", trayCode);
+    }
+
+    [Fact]
     public void MainWindow_Uses_Icon_Only_Navigation()
     {
         var xaml = XDocument.Load(FindAppFilePath("MainWindow.xaml"));

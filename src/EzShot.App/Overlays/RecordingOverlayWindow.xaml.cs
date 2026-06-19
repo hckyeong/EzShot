@@ -30,6 +30,7 @@ public sealed partial class RecordingOverlayWindow : Window
     private const nint OverlaySubclassId = 1;
     private const int RgnDiff = 4;
     private const int RgnError = 0;
+    private const double PulseDurationMilliseconds = 650d;
     private const nint WsBorder = 0x00800000;
     private const nint WsCaption = 0x00C00000;
     private const nint WsDlgFrame = 0x00400000;
@@ -49,11 +50,12 @@ public sealed partial class RecordingOverlayWindow : Window
         WsThickFrame;
     private static readonly Color PulseBrightColor = Color.FromArgb(255, 255, 0, 0);
     private static readonly Color PulseDimColor = Color.FromArgb(255, 176, 0, 0);
+    private static readonly TimeSpan PulseFrameInterval = TimeSpan.FromMilliseconds(16);
 
     private readonly DispatcherQueueTimer _pulseTimer;
     private readonly SubclassProc _subclassProc;
     private readonly nint _hwnd;
-    private bool _isPulseBright = true;
+    private readonly DateTimeOffset _pulseStartedAt;
 
     public RecordingOverlayWindow(ScreenRect rect)
     {
@@ -62,13 +64,14 @@ public sealed partial class RecordingOverlayWindow : Window
         _subclassProc = OverlaySubclassProc;
         _hwnd = WindowNative.GetWindowHandle(this);
         _pulseTimer = DispatcherQueue.CreateTimer();
+        _pulseStartedAt = DateTimeOffset.UtcNow;
 
         ConfigureWindow();
         SetRegion(rect);
 
         Closed += RecordingOverlayWindow_Closed;
 
-        _pulseTimer.Interval = TimeSpan.FromMilliseconds(550);
+        _pulseTimer.Interval = PulseFrameInterval;
         _pulseTimer.Tick += PulseTimer_Tick;
         _pulseTimer.Start();
     }
@@ -78,7 +81,7 @@ public sealed partial class RecordingOverlayWindow : Window
         Activate();
 
         MoveToTopmost();
-        ApplyPulseColor(CurrentPulseColor);
+        ApplyPulseColor(CreateEasedPulseColor(DateTimeOffset.UtcNow));
     }
 
     public void SetRegion(ScreenRect rect)
@@ -88,7 +91,7 @@ public sealed partial class RecordingOverlayWindow : Window
         AppWindow.MoveAndResize(outerBounds);
         ApplyWindowRegion(outerBounds);
         MoveToTopmost();
-        ApplyPulseColor(CurrentPulseColor);
+        ApplyPulseColor(CreateEasedPulseColor(DateTimeOffset.UtcNow));
     }
 
     private void ConfigureWindow()
@@ -121,8 +124,7 @@ public sealed partial class RecordingOverlayWindow : Window
 
     private void PulseTimer_Tick(DispatcherQueueTimer sender, object args)
     {
-        _isPulseBright = !_isPulseBright;
-        ApplyPulseColor(CurrentPulseColor);
+        ApplyPulseColor(CreateEasedPulseColor(DateTimeOffset.UtcNow));
     }
 
     private void RecordingOverlayWindow_Closed(object sender, WindowEventArgs args)
@@ -217,7 +219,39 @@ public sealed partial class RecordingOverlayWindow : Window
         }
     }
 
-    private Color CurrentPulseColor => _isPulseBright ? PulseBrightColor : PulseDimColor;
+    private Color CreateEasedPulseColor(DateTimeOffset timestamp)
+    {
+        var elapsedMilliseconds = Math.Max(0d, (timestamp - _pulseStartedAt).TotalMilliseconds);
+        var cycleProgress = (elapsedMilliseconds % (PulseDurationMilliseconds * 2d)) / PulseDurationMilliseconds;
+        var linearProgress = cycleProgress <= 1d ? cycleProgress : 2d - cycleProgress;
+        var easedProgress = EaseInOutPulseProgress(linearProgress);
+
+        return InterpolatePulseColor(PulseBrightColor, PulseDimColor, easedProgress);
+    }
+
+    private static double EaseInOutPulseProgress(double progress)
+    {
+        var clampedProgress = Math.Clamp(progress, 0d, 1d);
+        return clampedProgress * clampedProgress * (3d - (2d * clampedProgress));
+    }
+
+    private static Color InterpolatePulseColor(Color from, Color to, double progress)
+    {
+        var clampedProgress = Math.Clamp(progress, 0d, 1d);
+        return Color.FromArgb(
+            InterpolatePulseChannel(from.A, to.A, clampedProgress),
+            InterpolatePulseChannel(from.R, to.R, clampedProgress),
+            InterpolatePulseChannel(from.G, to.G, clampedProgress),
+            InterpolatePulseChannel(from.B, to.B, clampedProgress));
+    }
+
+    private static byte InterpolatePulseChannel(byte from, byte to, double progress)
+    {
+        return (byte)Math.Clamp(
+            (int)Math.Round(from + ((to - from) * progress), MidpointRounding.AwayFromZero),
+            byte.MinValue,
+            byte.MaxValue);
+    }
 
     private void ApplyPulseColor(Color color)
     {

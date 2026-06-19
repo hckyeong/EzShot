@@ -17,6 +17,7 @@ public sealed class RecordingPageLayoutTests
         Assert.NotNull(FindElementByName(xaml.Root!, "RecordingMonitorComboBox"));
         Assert.NotNull(FindElementByName(xaml.Root!, "MonitorRecordingButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "AreaRecordingButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "UnitRegionRecordingButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "OpenSaveFolderButton"));
         Assert.DoesNotContain("저장 흐름", xamlText);
         Assert.DoesNotContain("녹화를 중지하면", xamlText);
@@ -35,6 +36,11 @@ public sealed class RecordingPageLayoutTests
         Assert.Equal("0", (string?)monitorRecordingButton.Attribute("Grid.Column"));
         Assert.Equal("180", (string?)monitorRecordingButton.Attribute("Width"));
         Assert.Equal("32", (string?)monitorRecordingButton.Attribute("Height"));
+
+        var unitRegionRecordingButton = FindElementByName(xaml.Root!, "UnitRegionRecordingButton");
+        Assert.Equal("단위영역 녹화", (string?)unitRegionRecordingButton.Attribute("Content"));
+        Assert.Equal("180", (string?)unitRegionRecordingButton.Attribute("Width"));
+        Assert.Equal("32", (string?)unitRegionRecordingButton.Attribute("Height"));
 
         var monitorComboBox = FindElementByName(xaml.Root!, "RecordingMonitorComboBox");
         Assert.Equal("Name", (string?)monitorComboBox.Attribute("DisplayMemberPath"));

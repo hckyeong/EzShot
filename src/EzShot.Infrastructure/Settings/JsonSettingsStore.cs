@@ -62,7 +62,9 @@ public sealed class JsonSettingsStore
             RegionCaptureHotkey = settings.RegionCaptureHotkey ?? HotkeyGesture.None,
             FullscreenCaptureHotkey = settings.FullscreenCaptureHotkey ?? HotkeyGesture.None,
             MonitorCaptureHotkey = settings.MonitorCaptureHotkey ?? HotkeyGesture.None,
+            UnitRegionCaptureHotkey = settings.UnitRegionCaptureHotkey ?? HotkeyGesture.None,
             AreaRecordingHotkey = settings.AreaRecordingHotkey ?? HotkeyGesture.None,
+            UnitRegionRecordingHotkey = settings.UnitRegionRecordingHotkey ?? HotkeyGesture.None,
             MonitorRecordingHotkey = settings.MonitorRecordingHotkey ?? HotkeyGesture.None,
             CaptureHistoryHotkey = settings.CaptureHistoryHotkey ?? HotkeyGesture.None,
             RecordingFrameRate = settings.RecordingFrameRate > 0 ? settings.RecordingFrameRate : 30

@@ -104,7 +104,7 @@ public sealed class FfmpegCommandBuilderTests
     }
 
     [Fact]
-    public void BuildGifArgs_Removes_Alpha_And_Disables_Transparent_Delta_Frames()
+    public void BuildGifArgs_Removes_Alpha_And_Enables_Transparent_Delta_Frame_Optimizations()
     {
         var rect = new ScreenRect(0, 0, 640, 360);
         var quality = new GifQuality(640, 360, 12, GifPaletteQuality.HighQuality);
@@ -112,12 +112,25 @@ public sealed class FfmpegCommandBuilderTests
         var args = FfmpegCommandBuilder.BuildGifArgs("temp.raw", "out.gif", rect, quality);
 
         Assert.Contains("format=rgb24", args);
-        Assert.Contains("palettegen=reserve_transparent=0", args);
+        Assert.Contains("palettegen=max_colors=256:reserve_transparent=0", args);
         Assert.Contains("paletteuse=dither=bayer:diff_mode=rectangle", args);
-        Assert.Contains("-gifflags -offsetting-transdiff", args);
+        Assert.Contains("-gifflags +offsetting+transdiff", args);
         AssertAppearsBefore(args, "format=rgb24", "split[s0][s1]");
         AssertAppearsBefore(args, "-filter_complex", "-gifflags");
-        AssertAppearsBefore(args, "-gifflags -offsetting-transdiff", "\"out.gif\"");
+        AssertAppearsBefore(args, "-gifflags +offsetting+transdiff", "\"out.gif\"");
+    }
+
+    [Fact]
+    public void BuildGifArgs_Sets_Palette_Max_Colors_And_Enables_Gif_Optimizations()
+    {
+        var rect = new ScreenRect(0, 0, 640, 360);
+        var quality = new GifQuality(640, 360, 12, GifPaletteQuality.Balanced, 64);
+
+        var args = FfmpegCommandBuilder.BuildGifArgs("temp.raw", "out.gif", rect, quality);
+
+        Assert.Contains("palettegen=max_colors=64:reserve_transparent=0", args);
+        Assert.Contains("-gifflags +offsetting+transdiff", args);
+        Assert.DoesNotContain("-gifflags -offsetting-transdiff", args);
     }
 
     [Fact]

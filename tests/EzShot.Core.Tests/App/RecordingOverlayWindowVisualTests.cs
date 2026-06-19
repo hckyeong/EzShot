@@ -25,11 +25,20 @@ public sealed class RecordingOverlayWindowVisualTests
         var code = File.ReadAllText(FindAppFilePath("Overlays", "RecordingOverlayWindow.xaml.cs"));
 
         Assert.Contains("_pulseTimer = DispatcherQueue.CreateTimer();", code);
-        Assert.Contains("_pulseTimer.Interval = TimeSpan.FromMilliseconds(550);", code);
+        Assert.Contains("PulseFrameInterval = TimeSpan.FromMilliseconds(16)", code);
+        Assert.Contains("PulseDurationMilliseconds", code);
+        Assert.Contains("_pulseTimer.Interval = PulseFrameInterval;", code);
         Assert.Contains("_pulseTimer.Tick += PulseTimer_Tick;", code);
         Assert.Contains("PulseBrightColor", code);
         Assert.Contains("PulseDimColor", code);
-        Assert.Contains("ApplyPulseColor(CurrentPulseColor);", code);
+        Assert.Contains("CreateEasedPulseColor", code);
+        Assert.Contains("EaseInOutPulseProgress", code);
+        Assert.Contains("InterpolatePulseColor", code);
+        Assert.Contains("Math.Clamp", code);
+        Assert.Contains("ApplyPulseColor(CreateEasedPulseColor(DateTimeOffset.UtcNow));", code);
+        Assert.DoesNotContain("_isPulseBright = !_isPulseBright", code);
+        Assert.DoesNotContain("CurrentPulseColor", code);
+        Assert.DoesNotContain("TimeSpan.FromMilliseconds(550)", code);
         Assert.DoesNotContain("RecordingBorderSegment.Opacity", code);
     }
 
@@ -121,24 +130,30 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void RecordingPage_Does_Not_Restore_Main_Window_While_Recording_Is_Active()
+    public void RecordingPage_Keeps_Main_Window_Hidden_While_Recording_Is_Active()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
 
-        Assert.Contains("MinimizeMainWindowForRecording(mainWindow);", code);
-        Assert.Contains("RestoreMainWindowIfNotRecording(mainWindow);", code);
-        Assert.Contains("if (_recordingSession is not null)", code);
-        Assert.Contains("return;", code);
+        Assert.Contains("HideMainWindowForRecording(mainWindow);", code);
+        Assert.DoesNotContain("MinimizeMainWindowForRecording(mainWindow);", code);
+        Assert.DoesNotContain("RestoreMainWindowIfNotRecording(mainWindow);", code);
+        Assert.DoesNotContain("RestoreMainWindowAfterRecording", code);
+        Assert.DoesNotContain("RestoreMainWindow(", code);
     }
 
     [Fact]
-    public void RecordingPage_Restores_Minimized_Main_Window_When_Recording_Stops()
+    public void RecordingPage_Does_Not_Restore_Main_Window_When_Recording_Stops_And_Save_Window_Opens()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
 
-        Assert.Contains("presenter.Minimize();", code);
-        Assert.Contains("presenter.Restore();", code);
-        Assert.Contains("RestoreMainWindowAfterRecording();", code);
+        Assert.Contains("HideMainWindowForRecording(mainWindow);", code);
+        Assert.Contains("mainWindow.AppWindow.Hide();", code);
+        Assert.DoesNotContain("presenter.Minimize();", code);
+        Assert.DoesNotContain("presenter.Restore();", code);
+        Assert.DoesNotContain("RestoreMainWindowAfterRecording();", code);
+        Assert.DoesNotContain("RestoreMainWindow(AppServices.MainWindow)", code);
+        Assert.DoesNotContain("mainWindow.AppWindow.Show(true);", code);
+        Assert.DoesNotContain("mainWindow.Activate();", code);
     }
 
     [Fact]
@@ -186,14 +201,21 @@ public sealed class RecordingOverlayWindowVisualTests
 
         Assert.Contains("<Window", xaml);
         Assert.DoesNotContain("<ContentDialog", xaml);
-        Assert.Contains("new SizeInt32(1120, 620)", code);
+        Assert.Contains("new SizeInt32(1200, 520)", code);
         Assert.Contains("AppWindow.Resize", code);
         Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
         Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
         Assert.Contains("SetBorderAndTitleBar(true, false)", code);
+        Assert.Contains("presenter.IsAlwaysOnTop = true;", code);
         Assert.Contains("x:Name=\"HiddenTitleBar\"", xaml);
         Assert.Contains("x:Name=\"SaveWindowRoot\"", xaml);
-        Assert.Contains("SizeChanged=\"SaveWindowRoot_SizeChanged\"", xaml);
+        Assert.Contains("IsTabStop=\"True\"", xaml);
+        Assert.Contains("PointerPressed=\"SaveWindowRoot_PointerPressed\"", xaml);
+        Assert.Contains("PointerMoved=\"SaveWindowRoot_PointerMoved\"", xaml);
+        Assert.Contains("PointerReleased=\"SaveWindowRoot_PointerReleased\"", xaml);
+        Assert.Contains("PointerCanceled=\"SaveWindowRoot_PointerCanceled\"", xaml);
+        Assert.Contains("PointerCaptureLost=\"SaveWindowRoot_PointerCaptureLost\"", xaml);
+        Assert.DoesNotContain("SizeChanged=\"SaveWindowRoot_SizeChanged\"", xaml);
         Assert.Contains("MediaPlayerElement", xaml);
         Assert.Contains("PreviewStatusText", xaml);
         Assert.Contains("x:Name=\"PreviewViewport\"", xaml);
@@ -212,17 +234,48 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void RecordingSaveDialog_Closes_With_Escape_And_Uses_Blank_Surface_Window_Drag()
+    public void RecordingSaveDialog_Does_Not_Close_With_Escape_And_Uses_Client_Area_Window_Drag()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
 
-        Assert.Contains("SaveWindowRoot_KeyDown", code);
-        Assert.Contains("VirtualKey.Escape", code);
+        Assert.DoesNotContain("SaveWindowRoot_KeyDown", code);
+        Assert.DoesNotContain("VirtualKey.Escape", code);
         Assert.Contains("CancelSaveAndClose();", code);
-        Assert.Contains("_windowDragMoveController = new WindowDragMoveController(this, SaveWindowRoot);", code);
-        Assert.Contains("SaveWindowRoot_SizeChanged", code);
-        Assert.Contains("_windowDragMoveController.UpdateDragRegions();", code);
-        Assert.Contains("_windowDragMoveController.Dispose();", code);
+        Assert.Contains("CancelRecordingSaveButton_Click", code);
+        Assert.DoesNotContain("WindowDragMoveController", code);
+        Assert.DoesNotContain("InputNonClientPointerSource", code);
+        Assert.DoesNotContain("NonClientRegionKind.Caption", code);
+        Assert.Contains("SaveWindowRoot_PointerPressed", code);
+        Assert.Contains("SaveWindowRoot_PointerMoved", code);
+        Assert.Contains("SaveWindowRoot_PointerReleased", code);
+        Assert.Contains("SaveWindowRoot_PointerCanceled", code);
+        Assert.Contains("SaveWindowRoot_PointerCaptureLost", code);
+        Assert.Contains("StartWindowDrag", code);
+        Assert.Contains("MoveWindowWithPointer", code);
+        Assert.Contains("AppWindow.Move", code);
+        Assert.Contains("CancelWindowDrag();", code);
+        Assert.Contains("GetCursorPos", code);
+    }
+
+    [Fact]
+    public void RecordingSaveProgressWindow_Is_Titlebarless_Window_With_Percentage_Progress()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveProgressWindow.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveProgressWindow.xaml.cs"));
+
+        Assert.Contains("<Window", xaml);
+        Assert.Contains("x:Name=\"HiddenTitleBar\"", xaml);
+        Assert.Contains("저장 중...", xaml);
+        Assert.Contains("SavingPercentText", xaml);
+        Assert.Contains("SavingProgressBar", xaml);
+        Assert.Contains("Minimum=\"0\"", xaml);
+        Assert.Contains("Maximum=\"100\"", xaml);
+        Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
+        Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
+        Assert.Contains("SetBorderAndTitleBar(true, false)", code);
+        Assert.Contains("UpdateProgress(FfmpegProgress progress)", code);
+        Assert.Contains("Math.Clamp(progress.Percentage", code);
+        Assert.DoesNotContain("VirtualKey.Escape", code);
     }
 
     [Fact]
@@ -258,12 +311,19 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("BitrateSlider", xaml);
         Assert.Contains("RecommendedBitrateText", xaml);
         Assert.Contains("추천 비트레이트", xaml);
+        Assert.Contains("GifPaletteColorCountPanel", xaml);
+        Assert.Contains("GifPaletteColorCountComboBox", xaml);
+        Assert.Contains("팔레트 색 수", xaml);
+        Assert.Contains("256색", xaml);
+        Assert.Contains("128색", xaml);
+        Assert.Contains("64색", xaml);
         Assert.Contains("FontSize=\"13\"", xaml);
         Assert.Contains("Foreground=\"{ThemeResource TextFillColorSecondaryBrush}\"", xaml);
         Assert.Contains("RecordingSaveQualityFactory.CreateMp4Quality", code);
         Assert.Contains("RecordingSaveQualityFactory.CreateGifQuality", code);
         Assert.Contains("SelectedResolutionScale", code);
         Assert.Contains("SelectedOutputFrameRate", code);
+        Assert.Contains("SelectedGifPaletteColorCount", code);
         Assert.DoesNotContain("SelectedPreset", code);
     }
 
@@ -290,6 +350,56 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.DoesNotContain("dialog.ShowAsync()", code);
         Assert.DoesNotContain("ContentDialogResult", code);
         Assert.DoesNotContain("XamlRoot = XamlRoot", code);
+    }
+
+    [Fact]
+    public void RecordingSavePicker_Uses_Open_Save_Window_As_Owner_Instead_Of_Hidden_Main_Window()
+    {
+        var pageCode = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var dialogCode = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var pickSavePathMethod = ExtractMethod(pageCode, "private async Task<string?> PickSavePathAsync");
+        var saveButtonMethod = ExtractMethod(dialogCode, "private void SaveRecordingButton_Click");
+
+        Assert.Contains("await PickSavePathAsync(selection, dialog);", pageCode);
+        Assert.Contains("Window ownerWindow", pickSavePathMethod);
+        Assert.Contains("new FileSavePicker(ownerWindow.AppWindow.Id)", pickSavePathMethod);
+        Assert.DoesNotContain("AppServices.MainWindow is not { } window", pickSavePathMethod);
+        Assert.DoesNotContain("WindowNative.GetWindowHandle(window)", pickSavePathMethod);
+        Assert.DoesNotContain("InitializeWithWindow.Initialize", pickSavePathMethod);
+        Assert.DoesNotContain("Close();", saveButtonMethod);
+        Assert.Contains("SaveRecordingButton.IsEnabled = false;", saveButtonMethod);
+        Assert.Contains("CancelRecordingSaveButton.IsEnabled = false;", saveButtonMethod);
+
+        Assert.Contains("ownerWindow is RecordingSaveDialog recordingSaveDialog", pickSavePathMethod);
+        Assert.Contains("using (recordingSaveDialog.SuspendTopmostForModalDialog())", pickSavePathMethod);
+        Assert.Contains("SuspendTopmostForModalDialog", dialogCode);
+        Assert.Contains("RestoreTopmostAfterModalDialog", dialogCode);
+        Assert.Contains("SetAlwaysOnTop(false);", dialogCode);
+        Assert.Contains("SetAlwaysOnTop(true);", dialogCode);
+        Assert.Contains("presenter.IsAlwaysOnTop = isAlwaysOnTop;", dialogCode);
+    }
+
+    [Fact]
+    public void RecordingSavePicker_Cancel_Keeps_Save_Window_Open_For_Another_Attempt()
+    {
+        var pageCode = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var dialogCode = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var prepareMethod = ExtractMethod(pageCode, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+        var restoreMethod = ExtractMethod(dialogCode, "public void RestoreAfterCanceledSavePathPicker");
+
+        Assert.Contains("while (true)", prepareMethod);
+        Assert.Contains("if (outputPath is null)", prepareMethod);
+        Assert.Contains("dialog.RestoreAfterCanceledSavePathPicker();", prepareMethod);
+        Assert.Contains("continue;", prepareMethod);
+        var outputPathCancelIndex = prepareMethod.IndexOf("if (outputPath is null)", StringComparison.Ordinal);
+        var closeAfterPickerIndex = prepareMethod.IndexOf("dialog.CloseAfterSavePathPicker();", StringComparison.Ordinal);
+        var outputPathCancelBlock = prepareMethod[outputPathCancelIndex..closeAfterPickerIndex];
+        Assert.DoesNotContain("DeletePreviewIfExists(dialog.PreviewPath)", outputPathCancelBlock);
+        Assert.True(outputPathCancelIndex < closeAfterPickerIndex);
+
+        Assert.Contains("SaveRecordingButton.IsEnabled = true;", restoreMethod);
+        Assert.Contains("CancelRecordingSaveButton.IsEnabled = true;", restoreMethod);
+        Assert.Contains("_saveResultCompletion = null;", restoreMethod);
     }
 
     [Fact]
@@ -324,6 +434,35 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("CanOpenRecordingSaveFolder", code);
     }
 
+    [Fact]
+    public void RecordingPage_Opens_Save_Folder_After_Successful_Save()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
+
+        Assert.Contains("UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);", stopMethod);
+        Assert.Contains("OpenRecordingSaveFolder(showMissingStatus: false);", stopMethod);
+        Assert.Contains("private void OpenRecordingSaveFolder(bool showMissingStatus)", code);
+        Assert.Contains("ProcessStartInfo", code);
+        Assert.Contains("UseShellExecute = true", code);
+    }
+
+    [Fact]
+    public void RecordingPage_Shows_Save_Progress_Window_While_Final_Save_Runs()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
+
+        Assert.Contains("RecordingSaveProgressWindow", code);
+        Assert.Contains("ShowSaveProgressWindow", code);
+        Assert.Contains("CloseSaveProgressWindow", code);
+        Assert.Contains("preparedSave.ActualDuration", stopMethod);
+        Assert.Contains("progress => progressWindow.UpdateProgress(progress)", stopMethod);
+        Assert.Contains(
+            "await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);",
+            stopMethod);
+    }
+
     private static string FindAppFilePath(string directoryName, string fileName)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -346,5 +485,39 @@ public sealed class RecordingOverlayWindowVisualTests
         }
 
         throw new FileNotFoundException($"{fileName} was not found.");
+    }
+
+    private static string ExtractMethod(string code, string signature)
+    {
+        var startIndex = code.IndexOf(signature, StringComparison.Ordinal);
+        if (startIndex < 0)
+        {
+            throw new InvalidOperationException($"{signature} 메서드를 찾을 수 없습니다.");
+        }
+
+        var openingBraceIndex = code.IndexOf('{', startIndex);
+        if (openingBraceIndex < 0)
+        {
+            throw new InvalidOperationException($"{signature} 메서드 본문을 찾을 수 없습니다.");
+        }
+
+        var depth = 0;
+        for (var index = openingBraceIndex; index < code.Length; index++)
+        {
+            if (code[index] == '{')
+            {
+                depth++;
+            }
+            else if (code[index] == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return code[startIndex..(index + 1)];
+                }
+            }
+        }
+
+        throw new InvalidOperationException($"{signature} 메서드 끝을 찾을 수 없습니다.");
     }
 }

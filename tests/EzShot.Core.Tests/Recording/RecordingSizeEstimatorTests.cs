@@ -100,6 +100,19 @@ public sealed class RecordingSizeEstimatorTests
     }
 
     [Fact]
+    public void EstimateGifRange_Returns_Smaller_Range_For_Lower_Palette_Color_Count()
+    {
+        var fullPalette = new GifQuality(1280, 720, 10, GifPaletteQuality.Balanced, 256);
+        var reducedPalette = new GifQuality(1280, 720, 10, GifPaletteQuality.Balanced, 64);
+
+        var fullRange = RecordingSizeEstimator.EstimateGifBytesRange(fullPalette, TimeSpan.FromSeconds(10));
+        var reducedRange = RecordingSizeEstimator.EstimateGifBytesRange(reducedPalette, TimeSpan.FromSeconds(10));
+
+        Assert.True(reducedRange.MinBytes < fullRange.MinBytes);
+        Assert.True(reducedRange.MaxBytes < fullRange.MaxBytes);
+    }
+
+    [Fact]
     public void EstimateGifRange_Saturates_For_Extreme_Inputs()
     {
         var quality = new GifQuality(int.MaxValue, int.MaxValue, int.MaxValue, GifPaletteQuality.HighQuality);
