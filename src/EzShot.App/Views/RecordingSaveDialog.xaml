@@ -51,12 +51,99 @@
                     CornerRadius="8">
                     <MediaPlayerElement
                         x:Name="PreviewPlayer"
-                        AreTransportControlsEnabled="True"
+                        AreTransportControlsEnabled="False"
                         AutoPlay="False"
                         Width="640"
                         Height="360"
                         Stretch="Uniform"
                         Visibility="Collapsed" />
+                    <Grid
+                        x:Name="PreviewControlOverlay"
+                        Height="86"
+                        Padding="12,8"
+                        VerticalAlignment="Bottom"
+                        Background="#D9202020"
+                        RowSpacing="8"
+                        Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="28" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Canvas
+                            x:Name="PreviewTimelineCanvas"
+                            Height="28"
+                            Background="Transparent"
+                            SizeChanged="PreviewTimelineCanvas_SizeChanged"
+                            Tapped="PreviewTimelineCanvas_Tapped">
+                            <Rectangle
+                                x:Name="PreviewFullRangeRectangle"
+                                Canvas.Left="12"
+                                Canvas.Top="11"
+                                Height="6"
+                                RadiusX="3"
+                                RadiusY="3"
+                                Fill="#606870" />
+                            <Rectangle
+                                x:Name="TrimSelectedRangeRectangle"
+                                Canvas.Top="8"
+                                Height="12"
+                                RadiusX="4"
+                                RadiusY="4"
+                                Fill="#50BDF2" />
+                            <Rectangle
+                                x:Name="PreviewPositionRectangle"
+                                Canvas.Top="5"
+                                Width="3"
+                                Height="18"
+                                RadiusX="1.5"
+                                RadiusY="1.5"
+                                Fill="White" />
+                            <primitives:Thumb
+                                x:Name="TrimStartThumb"
+                                Width="18"
+                                Height="28"
+                                Canvas.Top="0"
+                                DragDelta="TrimStartThumb_DragDelta" />
+                            <primitives:Thumb
+                                x:Name="TrimEndThumb"
+                                Width="18"
+                                Height="28"
+                                Canvas.Top="0"
+                                DragDelta="TrimEndThumb_DragDelta" />
+                        </Canvas>
+
+                        <Grid Grid.Row="1" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button
+                                x:Name="PreviewPlayPauseButton"
+                                Width="44"
+                                Height="36"
+                                Click="PreviewPlayPauseButton_Click"
+                                Content="▶"
+                                IsEnabled="False" />
+                            <TextBlock
+                                x:Name="PreviewCurrentTimeText"
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Foreground="White"
+                                Text="0:00.0" />
+                            <TextBlock
+                                Grid.Column="2" />
+                            <TextBlock
+                                x:Name="PreviewTotalTimeText"
+                                Grid.Column="3"
+                                VerticalAlignment="Center"
+                                Foreground="White"
+                                Text="0:00.0" />
+                        </Grid>
+                    </Grid>
                     <TextBlock
                         x:Name="PreviewStatusText"
                         Margin="18"
@@ -67,54 +154,6 @@
                         TextAlignment="Center"
                         TextWrapping="Wrap" />
                 </Grid>
-                <StackPanel Spacing="6">
-                    <TextBlock
-                        x:Name="TrimRangeText"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap" />
-                    <Grid
-                        x:Name="TrimTimelineHost"
-                        Width="640"
-                        Height="58"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6">
-                        <Canvas
-                            x:Name="TrimTimelineCanvas"
-                            Width="640"
-                            Height="58"
-                            SizeChanged="TrimTimelineCanvas_SizeChanged">
-                            <Rectangle
-                                x:Name="TrimFullRangeRectangle"
-                                Canvas.Left="12"
-                                Canvas.Top="25"
-                                Height="8"
-                                RadiusX="4"
-                                RadiusY="4"
-                                Fill="#444A52" />
-                            <Rectangle
-                                x:Name="TrimSelectedRangeRectangle"
-                                Canvas.Top="22"
-                                Height="14"
-                                RadiusX="4"
-                                RadiusY="4"
-                                Fill="#50BDF2" />
-                            <primitives:Thumb
-                                x:Name="TrimStartThumb"
-                                Width="18"
-                                Height="44"
-                                Canvas.Top="7"
-                                DragDelta="TrimStartThumb_DragDelta" />
-                            <primitives:Thumb
-                                x:Name="TrimEndThumb"
-                                Width="18"
-                                Height="44"
-                                Canvas.Top="7"
-                                DragDelta="TrimEndThumb_DragDelta" />
-                        </Canvas>
-                    </Grid>
-                </StackPanel>
             </StackPanel>
 
             <StackPanel Grid.Column="1" Spacing="16">

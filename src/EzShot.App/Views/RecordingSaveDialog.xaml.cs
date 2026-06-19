@@ -1,12 +1,14 @@
 using System.Runtime.InteropServices;
 using EzShot.Core.Capture;
 using EzShot.Core.Recording;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Media.Playback;
 using Windows.Media.Core;
 using Windows.Storage;
 using Windows.Graphics;
@@ -25,6 +27,7 @@ public sealed partial class RecordingSaveDialog : Window
     private readonly bool _includeSystemAudio;
     private readonly Func<CancellationToken, Task<string>> _createPreviewAsync;
     private readonly CancellationTokenSource _previewCancellation = new();
+    private readonly DispatcherQueueTimer _previewPlaybackTimer;
 
     private string? _previewPath;
     private CursorPoint _windowDragStartCursorPosition;
@@ -65,6 +68,10 @@ public sealed partial class RecordingSaveDialog : Window
         }
 
         InitializeComponent();
+        _previewPlaybackTimer = DispatcherQueue.CreateTimer();
+        _previewPlaybackTimer.Interval = TimeSpan.FromMilliseconds(100);
+        _previewPlaybackTimer.IsRepeating = true;
+        _previewPlaybackTimer.Tick += PreviewPlaybackTimer_Tick;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(HiddenTitleBar);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -92,6 +99,7 @@ public sealed partial class RecordingSaveDialog : Window
         PopulateOutputFrameRates();
         InitializeBitrate();
         InitializeTrimControls();
+        UpdatePreviewPlaybackVisuals();
         UpdateEstimate();
     }
 
@@ -183,6 +191,8 @@ public sealed partial class RecordingSaveDialog : Window
     {
         _isClosed = true;
         _saveResultCompletion?.TrySetResult(false);
+        _previewPlaybackTimer.Stop();
+        _previewPlaybackTimer.Tick -= PreviewPlaybackTimer_Tick;
         _previewCancellation.Cancel();
         PreviewPlayer.Source = null;
         _previewCancellation.Dispose();
@@ -363,13 +373,24 @@ public sealed partial class RecordingSaveDialog : Window
 
     private void InitializeTrimControls()
     {
-        UpdateTrimText();
         UpdateTrimVisuals();
     }
 
-    private void TrimTimelineCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void PreviewTimelineCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         UpdateTrimVisuals();
+        UpdatePreviewPlaybackVisuals();
+    }
+
+    private void PreviewTimelineCanvas_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (IsThumbSource(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        var position = e.GetPosition(PreviewTimelineCanvas);
+        SeekPreviewTo(PixelsToTime(position.X - TrimTimelineHorizontalPadding));
     }
 
     private void TrimStartThumb_DragDelta(object sender, DragDeltaEventArgs e)
@@ -422,9 +443,9 @@ public sealed partial class RecordingSaveDialog : Window
         var end = PixelsToTime(GetThumbCenter(TrimEndThumb, isStartThumb: false) - TrimTimelineHorizontalPadding);
 
         _trimRange = RecordingTrimRange.Create(start, end, _duration);
-        UpdateTrimText();
         UpdateTrimVisuals();
         UpdateEstimate();
+        UpdatePreviewPlaybackVisuals();
     }
 
     private void UpdateTrimVisuals()
@@ -438,25 +459,26 @@ public sealed partial class RecordingSaveDialog : Window
         var startCenter = TrimTimelineHorizontalPadding + TimeToPixels(_trimRange.Start);
         var endCenter = TrimTimelineHorizontalPadding + TimeToPixels(_trimRange.End);
 
-        TrimFullRangeRectangle.Width = timelineWidth;
+        PreviewFullRangeRectangle.Width = timelineWidth;
         SetTrimThumbCenter(TrimStartThumb, startCenter);
         SetTrimThumbCenter(TrimEndThumb, endCenter);
         Canvas.SetLeft(TrimSelectedRangeRectangle, startCenter);
         TrimSelectedRangeRectangle.Width = Math.Max(0, endCenter - startCenter);
     }
 
-    private void UpdateTrimText()
+    private void SeekPreviewToTrimStart()
     {
-        TrimRangeText.Text = $"선택 구간: {FormatDuration(_trimRange.Start)} - {FormatDuration(_trimRange.End)} / 저장 길이 {FormatDuration(_trimRange.Duration)}";
+        SeekPreviewTo(_trimRange.Start);
     }
 
-    private void SeekPreviewToTrimStart()
+    private void SeekPreviewTo(TimeSpan position)
     {
         try
         {
             if (PreviewPlayer.MediaPlayer is not null)
             {
-                PreviewPlayer.MediaPlayer.Position = _trimRange.Start;
+                PreviewPlayer.MediaPlayer.Position = ClampToDuration(position);
+                UpdatePreviewPlaybackVisuals();
             }
         }
         catch (ObjectDisposedException)
@@ -469,10 +491,10 @@ public sealed partial class RecordingSaveDialog : Window
 
     private double GetTrimTimelineWidth()
     {
-        var width = TrimTimelineCanvas.ActualWidth;
-        if (width <= 0 && !double.IsNaN(TrimTimelineCanvas.Width))
+        var width = PreviewTimelineCanvas.ActualWidth;
+        if (width <= 0 && !double.IsNaN(PreviewTimelineCanvas.Width))
         {
-            width = TrimTimelineCanvas.Width;
+            width = PreviewTimelineCanvas.Width;
         }
 
         return Math.Max(0, width - (TrimTimelineHorizontalPadding * 2));
@@ -524,10 +546,133 @@ public sealed partial class RecordingSaveDialog : Window
         return TimeSpan.FromSeconds(_duration.TotalSeconds * normalized);
     }
 
+    private void PreviewPlayPauseButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (PreviewPlayer.MediaPlayer is null)
+            {
+                return;
+            }
+
+            if (PreviewPlayer.MediaPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+            {
+                PreviewPlayer.MediaPlayer.Pause();
+            }
+            else
+            {
+                PreviewPlayer.MediaPlayer.Play();
+            }
+
+            UpdatePreviewPlaybackVisuals();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void PreviewPlaybackTimer_Tick(DispatcherQueueTimer sender, object args)
+    {
+        UpdatePreviewPlaybackVisuals();
+    }
+
+    private void UpdatePreviewPlaybackVisuals()
+    {
+        PreviewTotalTimeText.Text = FormatPlayerTime(_duration);
+
+        try
+        {
+            if (PreviewPlayer.MediaPlayer is null)
+            {
+                PreviewCurrentTimeText.Text = FormatPlayerTime(TimeSpan.Zero);
+                PreviewPlayPauseButton.Content = "▶";
+                UpdatePreviewPositionVisual(TimeSpan.Zero);
+                return;
+            }
+
+            var position = ClampToDuration(PreviewPlayer.MediaPlayer.Position);
+            PreviewCurrentTimeText.Text = FormatPlayerTime(position);
+            PreviewPlayPauseButton.Content = PreviewPlayer.MediaPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing
+                ? "⏸"
+                : "▶";
+            UpdatePreviewPositionVisual(position);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void UpdatePreviewPositionVisual(TimeSpan position)
+    {
+        var timelineWidth = GetTrimTimelineWidth();
+        if (timelineWidth <= 0)
+        {
+            return;
+        }
+
+        Canvas.SetLeft(
+            PreviewPositionRectangle,
+            TrimTimelineHorizontalPadding + TimeToPixels(position));
+    }
+
+    private TimeSpan ClampToDuration(TimeSpan value)
+    {
+        if (_duration <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        if (value < TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        return value > _duration ? _duration : value;
+    }
+
+    private static string FormatPlayerTime(TimeSpan duration)
+    {
+        if (duration < TimeSpan.Zero)
+        {
+            duration = TimeSpan.Zero;
+        }
+
+        if (duration.TotalHours >= 1)
+        {
+            return $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}";
+        }
+
+        return $"{(int)duration.TotalMinutes}:{duration.Seconds:00}.{duration.Milliseconds / 100}";
+    }
+
+    private static bool IsThumbSource(DependencyObject? source)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (current is Thumb)
+            {
+                return true;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
     private async Task LoadPreviewAsync()
     {
         var cancellationToken = _previewCancellation.Token;
         PreviewPlayer.Visibility = Visibility.Collapsed;
+        PreviewControlOverlay.Visibility = Visibility.Collapsed;
+        PreviewPlayPauseButton.IsEnabled = false;
         PreviewStatusText.Visibility = Visibility.Visible;
         PreviewStatusText.Text = "미리보기 생성 중...";
 
@@ -549,7 +694,12 @@ public sealed partial class RecordingSaveDialog : Window
 
             PreviewPlayer.Source = MediaSource.CreateFromStorageFile(file);
             PreviewPlayer.Visibility = Visibility.Visible;
+            PreviewControlOverlay.Visibility = Visibility.Visible;
+            PreviewPlayPauseButton.IsEnabled = true;
             PreviewStatusText.Visibility = Visibility.Collapsed;
+            UpdateTrimVisuals();
+            UpdatePreviewPlaybackVisuals();
+            _previewPlaybackTimer.Start();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -557,6 +707,8 @@ public sealed partial class RecordingSaveDialog : Window
         catch (Exception ex)
         {
             PreviewPlayer.Visibility = Visibility.Collapsed;
+            PreviewControlOverlay.Visibility = Visibility.Collapsed;
+            PreviewPlayPauseButton.IsEnabled = false;
             PreviewStatusText.Visibility = Visibility.Visible;
             PreviewStatusText.Text = $"미리보기를 생성할 수 없습니다. 저장은 계속 진행할 수 있습니다.{Environment.NewLine}{ex.Message}";
         }
