@@ -201,7 +201,7 @@ public sealed class RecordingOverlayWindowVisualTests
 
         Assert.Contains("<Window", xaml);
         Assert.DoesNotContain("<ContentDialog", xaml);
-        Assert.Contains("new SizeInt32(1200, 520)", code);
+        Assert.Contains("new SizeInt32(1200, 620)", code);
         Assert.Contains("AppWindow.Resize", code);
         Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
         Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
@@ -325,6 +325,41 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("SelectedOutputFrameRate", code);
         Assert.Contains("SelectedGifPaletteColorCount", code);
         Assert.DoesNotContain("SelectedPreset", code);
+    }
+
+    [Fact]
+    public void RecordingSaveDialog_Contains_Integrated_Trim_Timeline()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var updateEstimateMethod = ExtractMethod(code, "private void UpdateEstimate");
+        var formatDurationMethod = ExtractMethod(code, "private static string FormatDuration");
+
+        Assert.Contains("TrimTimelineHost", xaml);
+        Assert.Contains("TrimTimelineCanvas", xaml);
+        Assert.Contains("TrimSelectedRangeRectangle", xaml);
+        Assert.Contains("TrimStartThumb", xaml);
+        Assert.Contains("TrimEndThumb", xaml);
+        Assert.Contains("TrimRangeText", xaml);
+        Assert.Contains("_trimRange", code);
+        Assert.Contains("SelectedTrimRange", code);
+        Assert.Contains("InitializeTrimControls", code);
+        Assert.Contains("TrimStartThumb_DragDelta", code);
+        Assert.Contains("TrimEndThumb_DragDelta", code);
+        Assert.Contains("MoveTrimThumb", code);
+        Assert.Contains("UpdateTrimVisuals", code);
+        Assert.Contains("TimeToPixels", code);
+        Assert.Contains("PixelsToTime", code);
+        Assert.Contains("duration.TotalMinutes < 1", formatDurationMethod);
+        Assert.Contains("duration.TotalSeconds:F1", formatDurationMethod);
+        Assert.Contains("TrimThumbWidth = 18d", code);
+        Assert.Contains("GetThumbCenter", code);
+        Assert.Contains("GetThumbLeftFromCenter", code);
+        Assert.Contains("SetTrimThumbCenter(TrimEndThumb, endCenter);", code);
+        Assert.DoesNotContain("Canvas.SetLeft(TrimEndThumb, endLeft);", code);
+        Assert.Contains("_trimRange.Duration", updateEstimateMethod);
+        Assert.DoesNotContain("EstimateMp4Bytes(selection.Mp4Quality, _duration)", updateEstimateMethod);
+        Assert.DoesNotContain("EstimateGifBytesRange(selection.GifQuality, _duration)", updateEstimateMethod);
     }
 
     [Fact]
@@ -461,6 +496,22 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains(
             "await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);",
             stopMethod);
+    }
+
+    [Fact]
+    public void RecordingPage_Rejects_Recordings_Shorter_Than_Minimum_Trim_Duration()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+
+        var minimumDurationIndex = prepareMethod.IndexOf("actualDuration < RecordingTrimRange.MinimumDuration", StringComparison.Ordinal);
+        var saveDialogIndex = prepareMethod.IndexOf("new RecordingSaveDialog", StringComparison.Ordinal);
+
+        Assert.True(minimumDurationIndex >= 0);
+        Assert.True(saveDialogIndex >= 0);
+        Assert.True(minimumDurationIndex < saveDialogIndex);
+        Assert.Contains("SetStatus(", prepareMethod[minimumDurationIndex..saveDialogIndex]);
+        Assert.Contains("return null;", prepareMethod[minimumDurationIndex..saveDialogIndex]);
     }
 
     private static string FindAppFilePath(string directoryName, string fileName)

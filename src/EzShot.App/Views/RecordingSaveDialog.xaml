@@ -3,6 +3,7 @@
     x:Class="EzShot.App.Views.RecordingSaveDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
     Title="녹화 저장">
     <Window.SystemBackdrop>
         <MicaBackdrop />
@@ -66,6 +67,54 @@
                         TextAlignment="Center"
                         TextWrapping="Wrap" />
                 </Grid>
+                <StackPanel Spacing="6">
+                    <TextBlock
+                        x:Name="TrimRangeText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <Grid
+                        x:Name="TrimTimelineHost"
+                        Width="640"
+                        Height="58"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6">
+                        <Canvas
+                            x:Name="TrimTimelineCanvas"
+                            Width="640"
+                            Height="58"
+                            SizeChanged="TrimTimelineCanvas_SizeChanged">
+                            <Rectangle
+                                x:Name="TrimFullRangeRectangle"
+                                Canvas.Left="12"
+                                Canvas.Top="25"
+                                Height="8"
+                                RadiusX="4"
+                                RadiusY="4"
+                                Fill="#444A52" />
+                            <Rectangle
+                                x:Name="TrimSelectedRangeRectangle"
+                                Canvas.Top="22"
+                                Height="14"
+                                RadiusX="4"
+                                RadiusY="4"
+                                Fill="#50BDF2" />
+                            <primitives:Thumb
+                                x:Name="TrimStartThumb"
+                                Width="18"
+                                Height="44"
+                                Canvas.Top="7"
+                                DragDelta="TrimStartThumb_DragDelta" />
+                            <primitives:Thumb
+                                x:Name="TrimEndThumb"
+                                Width="18"
+                                Height="44"
+                                Canvas.Top="7"
+                                DragDelta="TrimEndThumb_DragDelta" />
+                        </Canvas>
+                    </Grid>
+                </StackPanel>
             </StackPanel>
 
             <StackPanel Grid.Column="1" Spacing="16">
