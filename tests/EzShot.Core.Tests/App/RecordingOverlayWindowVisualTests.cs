@@ -514,6 +514,23 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("return null;", prepareMethod[minimumDurationIndex..saveDialogIndex]);
     }
 
+    [Fact]
+    public void RecordingPage_Uses_Selected_Trim_Range_For_Final_Save_And_Progress()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var dialogCode = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
+        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+        var createSelectionMethod = ExtractMethod(dialogCode, "public RecordingSaveSelection CreateSelection");
+
+        Assert.Contains("SelectedTrimRange", createSelectionMethod);
+        Assert.Contains("selection.TrimRange.Duration", prepareMethod);
+        Assert.Contains("new PreparedRecordingSave(outputPath, selection, sourceFrameRate, selection.TrimRange.Duration", prepareMethod);
+        Assert.Contains("selection.TrimRange", buildMethod);
+        Assert.Contains("BuildGifArgs(rawVideoPath, outputPath, sourceRect, selection.GifQuality, sourceFrameRate, selection.TrimRange)", buildMethod);
+        Assert.Contains("BuildMp4Args(rawVideoPath, outputPath, sourceRect, selection.Mp4Quality, sourceFrameRate, selection.TrimRange)", buildMethod);
+    }
+
     private static string FindAppFilePath(string directoryName, string fileName)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
