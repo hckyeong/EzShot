@@ -35,7 +35,7 @@ public sealed partial class RecordingPage : Page
     {
         if (AppServices.FfmpegPath is null)
         {
-            SetStatus(@"FFmpeg 실행 파일을 찾을 수 없습니다. C:\ffmpeg\bin\ffmpeg.exe 또는 PATH에 FFmpeg를 추가하면 녹화를 사용할 수 있습니다.");
+            SetStatus(@"FFmpeg 실행 파일을 찾을 수 없습니다. 설치 폴더의 tools\ffmpeg\ffmpeg.exe가 누락되었거나 PATH에서 FFmpeg를 찾을 수 없습니다.");
             SetControls(isRecording: false, isBusy: false);
             return;
         }

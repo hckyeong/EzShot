@@ -63,6 +63,12 @@ public static class AppServices
 
     private static string? ResolveFfmpegPath()
     {
+        var bundledPath = GetBundledFfmpegPath();
+        if (File.Exists(bundledPath))
+        {
+            return bundledPath;
+        }
+
         var pathCommand = FindExecutableOnPath("ffmpeg.exe");
         if (pathCommand is not null)
         {
@@ -81,6 +87,11 @@ public static class AppServices
         };
 
         return commonPaths.FirstOrDefault(File.Exists);
+    }
+
+    private static string GetBundledFfmpegPath()
+    {
+        return Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe");
     }
 
     private static string? FindExecutableOnPath(string fileName)
