@@ -37,8 +37,10 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("-s 1280x720", args);
         Assert.Contains("-r 30", args);
         Assert.Contains("\"temp.raw\"", args);
-        Assert.Contains("-c:v libx264", args);
-        Assert.Contains("-preset veryfast", args);
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
         Assert.Contains("-b:v 4000000", args);
         Assert.Contains("scale=1280:720", args);
         Assert.Contains("pad=ceil(iw/2)*2:ceil(ih/2)*2", args);
@@ -145,6 +147,20 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Equal(existingArgs, trimArgs);
         Assert.DoesNotContain("trim=start=", trimArgs);
         Assert.DoesNotContain("setpts=PTS-STARTPTS", trimArgs);
+    }
+
+    [Fact]
+    public void BuildPreviewMp4Args_Uses_H264_MF_Without_GPL_Only_Options()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+
+        var args = FfmpegCommandBuilder.BuildPreviewMp4Args("temp.raw", "preview.mp4", rect, inputFrameRate: 60);
+
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.Contains("-b:v 2000000", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
     }
 
     [Fact]
@@ -392,9 +408,11 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("-pix_fmt bgra", args);
         Assert.Contains("-s 1920x1080", args);
         AssertAppearsBefore(args, "-r 30", "-i \"temp.raw\"");
-        Assert.Contains("-c:v libx264", args);
-        Assert.Contains("-preset ultrafast", args);
-        Assert.Contains("-crf 30", args);
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.Contains("-b:v 2000000", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
         Assert.Contains("-r 15", args);
         Assert.Contains("scale=1280:720", args);
         Assert.Contains("pad=ceil(iw/2)*2:ceil(ih/2)*2", args);
