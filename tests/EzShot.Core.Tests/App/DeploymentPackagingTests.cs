@@ -1,0 +1,98 @@
+using System.Xml.Linq;
+
+namespace EzShot.Core.Tests.App;
+
+public sealed class DeploymentPackagingTests
+{
+    [Fact]
+    public void Lightweight_Publish_Profile_Is_Framework_Dependent_Win_X64()
+    {
+        var profile = XDocument.Load(FindRepoFilePath(
+            "src", "EzShot.App", "Properties", "PublishProfiles", "win-x64-lightweight.pubxml"));
+
+        var properties = profile.Descendants("PropertyGroup").Elements()
+            .ToDictionary(element => element.Name.LocalName, element => element.Value);
+
+        Assert.Equal("Release", properties["Configuration"]);
+        Assert.Equal("win-x64", properties["RuntimeIdentifier"]);
+        Assert.Equal("false", properties["SelfContained"]);
+        Assert.Equal("false", properties["WindowsAppSDKSelfContained"]);
+        Assert.Equal("false", properties["PublishReadyToRun"]);
+        Assert.Equal("false", properties["PublishTrimmed"]);
+        Assert.Equal("False", properties["PublishSingleFile"]);
+    }
+
+    [Fact]
+    public void App_Project_Disables_Release_Trim_For_Installer_Build()
+    {
+        var projectText = File.ReadAllText(FindRepoFilePath("src", "EzShot.App", "EzShot.App.csproj"));
+
+        Assert.DoesNotContain("<PublishTrimmed Condition=\"'$(Configuration)' != 'Debug'\">True</PublishTrimmed>", projectText);
+        Assert.Contains("<PublishTrimmed Condition=\"'$(Configuration)' != 'Debug'\">False</PublishTrimmed>", projectText);
+    }
+
+    [Fact]
+    public void AppServices_Searches_Bundled_FFmpeg_Before_System_Fallbacks()
+    {
+        var code = File.ReadAllText(FindRepoFilePath("src", "EzShot.App", "Services", "AppServices.cs"));
+
+        Assert.Contains("GetBundledFfmpegPath()", code);
+        Assert.Contains("AppContext.BaseDirectory", code);
+        Assert.Contains("\"tools\"", code);
+        Assert.Contains("\"ffmpeg\"", code);
+        AssertAppearsBefore(code, "GetBundledFfmpegPath()", "FindExecutableOnPath(\"ffmpeg.exe\")");
+    }
+
+    [Fact]
+    public void Installer_Script_Includes_Prerequisites_App_FFmpeg_And_Licenses()
+    {
+        var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
+
+        Assert.Contains("windowsdesktop-runtime-8.0-win-x64.exe", installer);
+        Assert.Contains("WindowsAppRuntimeInstall-x64.exe", installer);
+        Assert.Contains("tools\\ffmpeg\\ffmpeg.exe", installer);
+        Assert.Contains("licenses\\ffmpeg", installer);
+        Assert.Contains("EzShot.App.exe", installer);
+        Assert.Contains("OutputBaseFilename=EzShotSetup", installer);
+    }
+
+    [Fact]
+    public void FFmpeg_Verification_Script_Blocks_GPL_Nonfree_And_Requires_H264_MF()
+    {
+        var script = File.ReadAllText(FindRepoFilePath("scripts", "Verify-FfmpegLgpl.ps1"));
+
+        Assert.Contains("--enable-gpl", script);
+        Assert.Contains("--enable-nonfree", script);
+        Assert.Contains("h264_mf", script);
+        Assert.Contains("palettegen", script);
+        Assert.Contains("paletteuse", script);
+    }
+
+    private static void AssertAppearsBefore(string text, string first, string second)
+    {
+        var firstIndex = text.IndexOf(first, StringComparison.Ordinal);
+        var secondIndex = text.IndexOf(second, StringComparison.Ordinal);
+
+        Assert.True(firstIndex >= 0, $"'{first}' was not found.");
+        Assert.True(secondIndex >= 0, $"'{second}' was not found.");
+        Assert.True(firstIndex < secondIndex, $"'{first}' should appear before '{second}'.");
+    }
+
+    private static string FindRepoFilePath(params string[] relativePathParts)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null)
+        {
+            var path = Path.Combine(new[] { directory.FullName }.Concat(relativePathParts).ToArray());
+            if (File.Exists(path))
+            {
+                return path;
+            }
+
+            directory = directory.Parent;
+        }
+
+        throw new FileNotFoundException($"{Path.Combine(relativePathParts)} was not found.");
+    }
+}
