@@ -9,19 +9,54 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $repoRoot
 
 $dotNetRuntimeInstaller = Join-Path $repoRoot 'installer\prerequisites\windowsdesktop-runtime-8.0-win-x64.exe'
 $windowsAppRuntimeInstaller = Join-Path $repoRoot 'installer\prerequisites\WindowsAppRuntimeInstall-x64.exe'
+$publishOutputDirectory = Join-Path $repoRoot 'artifacts\publish\EzShot-win-x64'
 
-if (-not (Test-Path -LiteralPath $dotNetRuntimeInstaller)) {
-    throw "Missing prerequisite installer: $dotNetRuntimeInstaller"
+function Assert-FileExists([string] $Path, [string] $Description) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Missing $Description`: $Path"
+    }
 }
 
-if (-not (Test-Path -LiteralPath $windowsAppRuntimeInstaller)) {
-    throw "Missing prerequisite installer: $windowsAppRuntimeInstaller"
+function Assert-MicrosoftSignedInstaller([string] $Path, [string] $Description) {
+    Assert-FileExists -Path $Path -Description $Description
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid') {
+        throw "$Description is not signed with a valid Authenticode signature: $Path"
+    }
+
+    $subject = $signature.SignerCertificate.Subject
+    if ($subject -notmatch 'O=Microsoft Corporation') {
+        throw "$Description must be signed by Microsoft Corporation. Actual signer: $subject"
+    }
 }
+
+function Get-RepoChildPath([string] $Path, [string] $Description) {
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    $repoRootWithSeparator = $repoRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+
+    if (-not $fullPath.StartsWith($repoRootWithSeparator, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "$Description must be inside the repository: $fullPath"
+    }
+
+    return $fullPath
+}
+
+function Clear-PublishOutputDirectory([string] $Path) {
+    $safePath = Get-RepoChildPath -Path $Path -Description 'Publish output directory'
+
+    if (Test-Path -LiteralPath $safePath) {
+        Remove-Item -LiteralPath $safePath -Recurse -Force
+    }
+}
+
+Assert-MicrosoftSignedInstaller -Path $dotNetRuntimeInstaller -Description '.NET Desktop Runtime installer'
+Assert-MicrosoftSignedInstaller -Path $windowsAppRuntimeInstaller -Description 'Windows App Runtime installer'
 
 if (-not (Test-Path -LiteralPath $InnoCompilerPath)) {
     throw "Inno Setup compiler was not found: $InnoCompilerPath"
@@ -34,6 +69,8 @@ if (-not (Test-Path -LiteralPath $InnoCompilerPath)) {
 if ($LASTEXITCODE -ne 0) {
     throw "FFmpeg LGPL verification failed with exit code $LASTEXITCODE"
 }
+
+Clear-PublishOutputDirectory -Path $publishOutputDirectory
 
 dotnet publish 'src\EzShot.App\EzShot.App.csproj' `
     -c $Configuration `

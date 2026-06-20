@@ -51,6 +51,24 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("licenses\\ffmpeg", installer);
         Assert.Contains("EzShot.App.exe", installer);
         Assert.Contains("OutputBaseFilename=EzShotSetup", installer);
+        Assert.DoesNotContain("NeedsDotNetDesktopRuntime", installer);
+        Assert.DoesNotContain("NeedsWindowsAppRuntime", installer);
+        Assert.DoesNotContain("Check: Needs", installer);
+    }
+
+    [Fact]
+    public void Lightweight_Installer_Build_Script_Verifies_Prerequisites_And_Cleans_Publish_Output()
+    {
+        var script = File.ReadAllText(FindRepoFilePath("scripts", "Build-LightweightInstaller.ps1"));
+
+        Assert.Contains("Get-AuthenticodeSignature", script);
+        Assert.Contains("O=Microsoft Corporation", script);
+        Assert.Contains("Clear-PublishOutputDirectory", script);
+        Assert.Contains("Get-RepoChildPath", script);
+        Assert.Contains("Remove-Item -LiteralPath $safePath -Recurse -Force", script);
+        AssertAppearsBefore(script, "Assert-MicrosoftSignedInstaller -Path $dotNetRuntimeInstaller", "dotnet publish");
+        AssertAppearsBefore(script, "Clear-PublishOutputDirectory -Path $publishOutputDirectory", "dotnet publish");
+        AssertAppearsBefore(script, "scripts\\Verify-FfmpegLgpl.ps1", "dotnet publish");
     }
 
     [Fact]

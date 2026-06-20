@@ -46,25 +46,6 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Type: files; Name: "{app}\tools\ffmpeg\ffmpeg.exe"
 
 [Run]
-Filename: "{tmp}\windowsdesktop-runtime-8.0-win-x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: ".NET Desktop Runtime 8을 설치하는 중입니다..."; Check: NeedsDotNetDesktopRuntime
-Filename: "{tmp}\WindowsAppRuntimeInstall-x64.exe"; Parameters: "--quiet"; StatusMsg: "Windows App Runtime을 설치하는 중입니다..."; Check: NeedsWindowsAppRuntime
+Filename: "{tmp}\windowsdesktop-runtime-8.0-win-x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: ".NET Desktop Runtime 8을 설치하는 중입니다..."
+Filename: "{tmp}\WindowsAppRuntimeInstall-x64.exe"; Parameters: "--quiet"; StatusMsg: "Windows App Runtime을 설치하는 중입니다..."
 Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} 실행"; Flags: nowait postinstall skipifsilent
-
-[Code]
-function RegKeyExistsAnyRoot(SubKeyName: string; ValueName: string): Boolean;
-begin
-  Result :=
-    RegValueExists(HKLM64, SubKeyName, ValueName) or
-    RegValueExists(HKLM32, SubKeyName, ValueName) or
-    RegValueExists(HKCU, SubKeyName, ValueName);
-end;
-
-function NeedsDotNetDesktopRuntime(): Boolean;
-begin
-  Result := not RegKeyExistsAnyRoot('SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App', 'Version');
-end;
-
-function NeedsWindowsAppRuntime(): Boolean;
-begin
-  Result := not RegKeyExistsAnyRoot('Software\Microsoft\WindowsAppRuntime', 'InstallLocation');
-end;
