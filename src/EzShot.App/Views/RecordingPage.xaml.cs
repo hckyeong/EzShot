@@ -343,6 +343,7 @@ public sealed partial class RecordingPage : Page
         try
         {
             var segment = await session.StopAsync(CancellationToken.None);
+            RestoreMainWindowAfterRecording();
 
             preparedSave = await PrepareRecordingSaveAsync(
                 segment.Duration,

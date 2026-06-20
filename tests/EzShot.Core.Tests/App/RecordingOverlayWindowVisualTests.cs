@@ -169,6 +169,21 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    public void RecordingPage_Restores_Main_Window_Before_Save_Dialog_Preparation()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
+
+        var stopIndex = stopMethod.IndexOf("var segment = await session.StopAsync(CancellationToken.None);", StringComparison.Ordinal);
+        var restoreIndex = stopMethod.IndexOf("RestoreMainWindowAfterRecording();", stopIndex, StringComparison.Ordinal);
+        var prepareIndex = stopMethod.IndexOf("preparedSave = await PrepareRecordingSaveAsync(", StringComparison.Ordinal);
+
+        Assert.True(stopIndex >= 0);
+        Assert.True(restoreIndex > stopIndex);
+        Assert.True(prepareIndex > restoreIndex);
+    }
+
+    [Fact]
     public void RecordingPage_Button_Commands_Force_Main_Window_Restore_While_Hotkey_Commands_Do_Not()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
@@ -310,7 +325,9 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("RestoreLastClosedPosition();", code);
         Assert.Contains("SaveLastClosedPosition();", closedMethod);
         Assert.Contains("_lastClosedPosition = AppWindow.Position;", code);
-        Assert.Contains("AppWindow.Move(_lastClosedPosition.Value);", code);
+        Assert.Contains("WindowPlacementPolicy.ResolveVisibleBounds", code);
+        Assert.Contains("AppServices.DisplayMonitors.GetMonitors()", code);
+        Assert.Contains("MoveToResolvedLastClosedPosition", code);
         Assert.True(
             code.IndexOf("AppWindow.Resize(InitialWindowSize);", StringComparison.Ordinal)
             < code.IndexOf("RestoreLastClosedPosition();", StringComparison.Ordinal));

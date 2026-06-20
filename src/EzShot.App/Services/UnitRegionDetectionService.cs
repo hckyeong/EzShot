@@ -1,15 +1,14 @@
 using System.Runtime.InteropServices;
 using EzShot.Core.Capture;
 using Windows.Graphics;
-using System.Windows.Automation;
-using WinPoint = System.Windows.Point;
-using WinRect = System.Windows.Rect;
 
 namespace EzShot.App.Services;
 
 public sealed class UnitRegionDetectionService
 {
     private const int DwmWindowAttributeExtendedFrameBounds = 9;
+    private const int MinimumHwndCandidateWidth = 96;
+    private const int MinimumHwndCandidateHeight = 48;
     private const uint GaRoot = 2;
     private const int SmXVirtualScreen = 76;
     private const int SmYVirtualScreen = 77;
@@ -26,58 +25,7 @@ public sealed class UnitRegionDetectionService
         }
 
         var virtualScreenBounds = GetVirtualScreenBounds();
-        return TryDetectAutomationElementFromPoint(point, virtualScreenBounds)
-            ?? TryDetectWindow(point, virtualScreenBounds);
-    }
-
-    private UnitRegionCandidate? TryDetectAutomationElementFromPoint(PointInt32 point, ScreenRect virtualScreenBounds)
-    {
-        try
-        {
-            var element = AutomationElement.FromPoint(new WinPoint(point.X, point.Y));
-            if (element is null)
-            {
-                return null;
-            }
-
-            if (element.Current.ProcessId == _currentProcessId)
-            {
-                return null;
-            }
-
-            var bounds = element.Current.BoundingRectangle;
-            if (bounds == WinRect.Empty || bounds.Width <= 0 || bounds.Height <= 0)
-            {
-                return null;
-            }
-
-            var rect = new ScreenRect(
-                (int)Math.Floor(bounds.Left),
-                (int)Math.Floor(bounds.Top),
-                (int)Math.Ceiling(bounds.Width),
-                (int)Math.Ceiling(bounds.Height));
-
-            return UnitRegionCandidate.TryCreate(
-                rect,
-                UnitRegionSource.AutomationElement,
-                element.Current.Name,
-                virtualScreenBounds,
-                out var candidate)
-                ? candidate
-                : null;
-        }
-        catch (ElementNotAvailableException)
-        {
-            return null;
-        }
-        catch (COMException)
-        {
-            return null;
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
+        return TryDetectWindow(point, virtualScreenBounds);
     }
 
     private UnitRegionCandidate? TryDetectWindow(PointInt32 point, ScreenRect virtualScreenBounds)
@@ -88,28 +36,49 @@ public sealed class UnitRegionDetectionService
             return null;
         }
 
-        var rootHwnd = GetAncestor(hwnd, GaRoot);
-        if (rootHwnd == nint.Zero
-            || IsCurrentProcessWindow(rootHwnd)
-            || !IsWindowVisible(rootHwnd)
-            || !IsWindowEnabled(rootHwnd))
+        var directCandidate = TryCreateWindowCandidate(hwnd, UnitRegionSource.Window, virtualScreenBounds);
+        if (directCandidate is not null && IsLargeEnoughHwndCandidate(directCandidate.Bounds))
         {
-            return null;
+            return directCandidate;
         }
 
-        if (!TryGetVisibleWindowBounds(rootHwnd, out var bounds))
+        var rootHwnd = GetAncestor(hwnd, GaRoot);
+        if (rootHwnd == nint.Zero || rootHwnd == hwnd)
+        {
+            return directCandidate;
+        }
+
+        return TryCreateWindowCandidate(rootHwnd, UnitRegionSource.Fallback, virtualScreenBounds)
+            ?? directCandidate;
+    }
+
+    private UnitRegionCandidate? TryCreateWindowCandidate(
+        nint hwnd,
+        UnitRegionSource source,
+        ScreenRect virtualScreenBounds)
+    {
+        if (IsCurrentProcessWindow(hwnd)
+            || !IsWindowVisible(hwnd)
+            || !IsWindowEnabled(hwnd)
+            || !TryGetVisibleWindowBounds(hwnd, out var bounds))
         {
             return null;
         }
 
         return UnitRegionCandidate.TryCreate(
             bounds,
-            UnitRegionSource.Window,
-            GetWindowTitle(rootHwnd),
+            source,
+            GetWindowTitle(hwnd),
             virtualScreenBounds,
             out var candidate)
             ? candidate
             : null;
+    }
+
+    private static bool IsLargeEnoughHwndCandidate(ScreenRect bounds)
+    {
+        return bounds.Width >= MinimumHwndCandidateWidth
+            && bounds.Height >= MinimumHwndCandidateHeight;
     }
 
     private bool IsCurrentProcessWindow(nint hwnd)

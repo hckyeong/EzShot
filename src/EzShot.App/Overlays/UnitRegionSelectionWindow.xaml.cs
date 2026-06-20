@@ -151,8 +151,10 @@ public sealed partial class UnitRegionSelectionWindow : Window
             }
             else if (wParam == WmLbuttonDown)
             {
-                CompleteSelection();
-                return 1;
+                if (TryCompleteSelection())
+                {
+                    return 1;
+                }
             }
         }
 
@@ -227,10 +229,16 @@ public sealed partial class UnitRegionSelectionWindow : Window
         UnitRegionRectangle.Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 45, 140, 255));
     }
 
-    private void CompleteSelection()
+    private bool TryCompleteSelection()
     {
+        if (_currentCandidate is null)
+        {
+            return false;
+        }
+
         _completion.TrySetResult(_currentCandidate);
         Close();
+        return true;
     }
 
     private void CancelSelection()

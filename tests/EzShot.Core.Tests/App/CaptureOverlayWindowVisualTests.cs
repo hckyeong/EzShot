@@ -146,7 +146,8 @@ public sealed class CaptureOverlayWindowVisualTests
         Assert.Contains("DwmWindowAttributeWindowCornerPreference = 33", code);
         Assert.Contains("DwmColorNone = unchecked((int)0xFFFFFFFE)", code);
         Assert.Contains("DwmWindowCornerPreferenceDoNotRound = 1", code);
-        Assert.Contains("ApplyDwmVisualCleanup();", code);
+        Assert.Contains("TryApplyDwmVisualCleanup();", code);
+        Assert.Contains("DWM 시각 정리는 실패해도 캡처 좌표에는 영향을 주지 않습니다.", code);
         Assert.Contains("DwmSetWindowAttribute", code);
     }
 
