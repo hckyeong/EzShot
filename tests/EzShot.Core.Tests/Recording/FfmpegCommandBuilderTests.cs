@@ -107,6 +107,10 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("trim=start=1.25:duration=3.5", args);
         Assert.Contains("setpts=PTS-STARTPTS", args);
         Assert.Contains("trim=start=1.25:duration=3.5,setpts=PTS-STARTPTS,scale=1280:720", args);
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
         AssertAppearsBefore(args, "-i \"temp.raw\"", "-vf");
     }
 
