@@ -63,6 +63,9 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("h264_mf", script);
         Assert.Contains("palettegen", script);
         Assert.Contains("paletteuse", script);
+        Assert.Contains("ffmpeg-source-sha256.txt", script);
+        Assert.Contains("must not contain only the generic FFmpeg download page", script);
+        Assert.Contains("exact HTTPS source archive URL", script);
     }
 
     private static void AssertAppearsBefore(string text, string first, string second)

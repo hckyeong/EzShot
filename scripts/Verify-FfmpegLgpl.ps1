@@ -32,6 +32,34 @@ if ($lgplText.Length -lt 20000) {
     throw 'LGPL-2.1.txt is too short to be the complete LGPL 2.1 text.'
 }
 
+$sourceUrlText = Get-Content -LiteralPath (Join-Path $LicenseDirectory 'ffmpeg-source-url.txt') -Raw
+$sourceUrl = $sourceUrlText.Trim()
+if ([string]::IsNullOrWhiteSpace($sourceUrl)) {
+    throw 'ffmpeg-source-url.txt must contain the exact FFmpeg source archive URL for the bundled binary.'
+}
+
+if ($sourceUrl -eq 'https://ffmpeg.org/download.html') {
+    throw 'ffmpeg-source-url.txt must not contain only the generic FFmpeg download page.'
+}
+
+if ($sourceUrl -match 'PLACEHOLDER|TODO|TBD') {
+    throw 'ffmpeg-source-url.txt still contains a placeholder.'
+}
+
+if ($sourceUrl -notmatch '^https://.+\.(tar\.xz|tar\.bz2|tar\.gz|zip)$') {
+    throw 'ffmpeg-source-url.txt must contain an exact HTTPS source archive URL ending with .tar.xz, .tar.bz2, .tar.gz, or .zip.'
+}
+
+$sourceSha256Path = Join-Path $LicenseDirectory 'ffmpeg-source-sha256.txt'
+if (-not (Test-Path -LiteralPath $sourceSha256Path)) {
+    throw "Required FFmpeg source hash file is missing: $sourceSha256Path"
+}
+
+$sourceSha256 = (Get-Content -LiteralPath $sourceSha256Path -Raw).Trim()
+if ($sourceSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+    throw 'ffmpeg-source-sha256.txt must contain the SHA256 hash of the exact FFmpeg source archive.'
+}
+
 $versionOutput = & $FfmpegPath -version 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {
     throw "ffmpeg -version failed with exit code $LASTEXITCODE"
