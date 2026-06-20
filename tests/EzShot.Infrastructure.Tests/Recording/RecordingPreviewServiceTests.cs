@@ -29,7 +29,11 @@ public sealed class RecordingPreviewServiceTests : IDisposable
         Assert.EndsWith(".preview.mp4", previewPath, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"capture.raw\"", runner.Arguments);
         Assert.Contains($"\"{previewPath}\"", runner.Arguments);
-        Assert.Contains("-preset ultrafast", runner.Arguments);
+        Assert.Contains("-c:v h264_mf", runner.Arguments);
+        Assert.Contains("-b:v 2000000", runner.Arguments);
+        Assert.DoesNotContain("libx264", runner.Arguments);
+        Assert.DoesNotContain("-preset", runner.Arguments);
+        Assert.DoesNotContain("-crf", runner.Arguments);
     }
 
     [Fact]
