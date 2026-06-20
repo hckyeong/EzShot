@@ -65,6 +65,15 @@ if ($LASTEXITCODE -ne 0) {
     throw "ffmpeg -version failed with exit code $LASTEXITCODE"
 }
 
+if ($versionOutput -notmatch 'ffmpeg version (?<Version>[0-9][0-9A-Za-z.\-_]*)') {
+    throw 'Could not parse FFmpeg release version from ffmpeg -version output.'
+}
+
+$binaryVersion = $Matches['Version']
+if ($sourceUrl -notmatch "/ffmpeg-$([regex]::Escape($binaryVersion))\.(tar\.xz|tar\.bz2|tar\.gz)$") {
+    throw "ffmpeg-source-url.txt version must match bundled FFmpeg binary version $binaryVersion."
+}
+
 if ($versionOutput -match '--enable-gpl') {
     throw 'Bundled FFmpeg is not LGPL-compatible because it was built with --enable-gpl.'
 }

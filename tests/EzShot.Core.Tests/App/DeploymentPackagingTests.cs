@@ -85,6 +85,8 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("must not contain only the generic FFmpeg download page", script);
         Assert.Contains("https://ffmpeg.org/releases/ffmpeg-", script);
         Assert.Contains("exact official FFmpeg release source archive URL", script);
+        Assert.Contains("ffmpeg version", script);
+        Assert.Contains("version must match bundled FFmpeg binary version", script);
     }
 
     [Fact]
@@ -139,6 +141,24 @@ public sealed class DeploymentPackagingTests
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("--enable-gpl", result.Output);
+    }
+
+    [Fact]
+    public void FFmpeg_Verification_Script_Fails_When_Source_Url_Version_Does_Not_Match_Binary()
+    {
+        using var workspace = ScriptTestWorkspace.Create();
+        workspace.WriteLicenseFiles(
+            sourceUrl: "https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz",
+            sourceSha256: new string('a', 64));
+        var fakeFfmpegPath = workspace.WriteFakeFfmpeg(
+            versionOutput: "ffmpeg version 6.1 Copyright",
+            encodersOutput: " V..... h264_mf MediaFoundation H.264 encoder",
+            filtersOutput: " ... palettegen        V->V\n ... paletteuse        VV->V");
+
+        var result = RunPowerShellScript(fakeFfmpegPath, workspace.LicenseDirectory);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("version must match bundled FFmpeg binary version 6.1", result.Output);
     }
 
     [Fact]
