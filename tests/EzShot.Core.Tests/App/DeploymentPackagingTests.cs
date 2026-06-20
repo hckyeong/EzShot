@@ -10,25 +10,22 @@ public sealed class DeploymentPackagingTests
         var profile = XDocument.Load(FindRepoFilePath(
             "src", "EzShot.App", "Properties", "PublishProfiles", "win-x64-lightweight.pubxml"));
 
-        var properties = profile.Descendants("PropertyGroup").Elements()
-            .ToDictionary(element => element.Name.LocalName, element => element.Value);
-
-        Assert.Equal("Release", properties["Configuration"]);
-        Assert.Equal("win-x64", properties["RuntimeIdentifier"]);
-        Assert.Equal("false", properties["SelfContained"]);
-        Assert.Equal("false", properties["WindowsAppSDKSelfContained"]);
-        Assert.Equal("false", properties["PublishReadyToRun"]);
-        Assert.Equal("false", properties["PublishTrimmed"]);
-        Assert.Equal("False", properties["PublishSingleFile"]);
+        Assert.Equal("Release", GetProfilePropertyValue(profile, "Configuration"));
+        Assert.Equal("win-x64", GetProfilePropertyValue(profile, "RuntimeIdentifier"));
+        Assert.Equal("false", GetProfilePropertyValue(profile, "SelfContained"));
+        Assert.Equal("false", GetProfilePropertyValue(profile, "WindowsAppSDKSelfContained"));
+        Assert.Equal("false", GetProfilePropertyValue(profile, "PublishReadyToRun"));
+        Assert.Equal("false", GetProfilePropertyValue(profile, "PublishTrimmed"));
+        Assert.Equal("False", GetProfilePropertyValue(profile, "PublishSingleFile"));
     }
 
     [Fact]
     public void App_Project_Disables_Release_Trim_For_Installer_Build()
     {
-        var projectText = File.ReadAllText(FindRepoFilePath("src", "EzShot.App", "EzShot.App.csproj"));
+        var project = XDocument.Load(FindRepoFilePath("src", "EzShot.App", "EzShot.App.csproj"));
+        var publishTrimmed = FindProjectProperty(project, "PublishTrimmed", "'$(Configuration)' != 'Debug'");
 
-        Assert.DoesNotContain("<PublishTrimmed Condition=\"'$(Configuration)' != 'Debug'\">True</PublishTrimmed>", projectText);
-        Assert.Contains("<PublishTrimmed Condition=\"'$(Configuration)' != 'Debug'\">False</PublishTrimmed>", projectText);
+        Assert.Equal("False", publishTrimmed.Value);
     }
 
     [Fact]
@@ -76,6 +73,30 @@ public sealed class DeploymentPackagingTests
         Assert.True(firstIndex >= 0, $"'{first}' was not found.");
         Assert.True(secondIndex >= 0, $"'{second}' was not found.");
         Assert.True(firstIndex < secondIndex, $"'{first}' should appear before '{second}'.");
+    }
+
+    private static string GetProfilePropertyValue(XDocument profile, string propertyName)
+    {
+        var property = profile
+            .Descendants()
+            .FirstOrDefault(element => element.Name.LocalName == propertyName);
+
+        Assert.NotNull(property);
+
+        return property!.Value;
+    }
+
+    private static XElement FindProjectProperty(XDocument project, string propertyName, string? condition = null)
+    {
+        var property = project
+            .Descendants()
+            .FirstOrDefault(element =>
+                element.Name.LocalName == propertyName &&
+                (condition is null || (string?)element.Attribute("Condition") == condition));
+
+        Assert.NotNull(property);
+
+        return property!;
     }
 
     private static string FindRepoFilePath(params string[] relativePathParts)
