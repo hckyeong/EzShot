@@ -1,4 +1,1 @@
-FFmpeg source code:
-https://ffmpeg.org/download.html
-
-The exact source archive corresponding to the bundled binary must be hosted with the EzShot installer or linked from the same release page.
+PLACEHOLDER: replace this line with the exact HTTPS FFmpeg source archive URL matching the bundled binary.
