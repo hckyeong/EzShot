@@ -14,3 +14,6 @@ artifacts/
 !third_party/ffmpeg/bin/
 third_party/ffmpeg/bin/*
 !third_party/ffmpeg/bin/.gitkeep
+installer/prerequisites/*
+!installer/prerequisites/.gitkeep
+!installer/prerequisites/README.md
