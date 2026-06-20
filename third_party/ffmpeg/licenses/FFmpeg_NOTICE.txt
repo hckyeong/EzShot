@@ -1,7 +1,8 @@
 EzShot uses FFmpeg.
 
 FFmpeg is licensed under the GNU Lesser General Public License (LGPL) version 2.1 or later.
-FFmpeg source code is available at https://ffmpeg.org/download.html
+The exact source archive URL and SHA256 for the bundled FFmpeg binary are provided in ffmpeg-source-url.txt and ffmpeg-source-sha256.txt.
+General FFmpeg source code is available at https://ffmpeg.org/download.html
 
 The bundled FFmpeg binary for EzShot must be built without --enable-gpl and without --enable-nonfree.
 FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.

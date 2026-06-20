@@ -46,8 +46,8 @@ if ($sourceUrl -match 'PLACEHOLDER|TODO|TBD') {
     throw 'ffmpeg-source-url.txt still contains a placeholder.'
 }
 
-if ($sourceUrl -notmatch '^https://.+\.(tar\.xz|tar\.bz2|tar\.gz|zip)$') {
-    throw 'ffmpeg-source-url.txt must contain an exact HTTPS source archive URL ending with .tar.xz, .tar.bz2, .tar.gz, or .zip.'
+if ($sourceUrl -notmatch '^https://ffmpeg\.org/releases/ffmpeg-[0-9][^/]*\.(tar\.xz|tar\.bz2|tar\.gz)$') {
+    throw 'ffmpeg-source-url.txt must contain an exact official FFmpeg release source archive URL such as https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz.'
 }
 
 $sourceSha256Path = Join-Path $LicenseDirectory 'ffmpeg-source-sha256.txt'
