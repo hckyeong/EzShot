@@ -92,6 +92,9 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("HwndTopmost", code);
         Assert.Contains("SetWindowPos", code);
         Assert.Contains("SwpNoActivate", code);
+        Assert.Contains("TrySetWindowTopmost", code);
+        Assert.Contains("Marshal.GetLastWin32Error()", code);
+        Assert.Contains("SetLastError = true", code);
 
         var openMethod = ExtractMethod(code, "public static Task OpenOrActivateAsync()");
         Assert.Contains("KeepWindowTopmost();", openMethod);
@@ -115,7 +118,9 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("RestoreLastClosedPosition();", constructor);
         Assert.Contains("SaveLastClosedPosition();", closedMethod);
         Assert.Contains("_lastClosedPosition = AppWindow.Position;", code);
-        Assert.Contains("AppWindow.Move(_lastClosedPosition.Value);", code);
+        Assert.Contains("WindowPlacementPolicy.ResolveVisibleBounds", code);
+        Assert.Contains("AppServices.DisplayMonitors.GetMonitors()", code);
+        Assert.Contains("MoveToResolvedLastClosedPosition", code);
         Assert.True(
             constructor.IndexOf("AppWindow.Resize(InitialWindowSize);", StringComparison.Ordinal)
             < constructor.IndexOf("RestoreLastClosedPosition();", StringComparison.Ordinal));

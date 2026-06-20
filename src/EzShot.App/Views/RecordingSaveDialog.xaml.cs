@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
+using EzShot.App.Services;
 using EzShot.Core.Capture;
+using EzShot.Core.Display;
 using EzShot.Core.Recording;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -357,7 +359,28 @@ public sealed partial class RecordingSaveDialog : Window
             return;
         }
 
-        AppWindow.Move(_lastClosedPosition.Value);
+        MoveToResolvedLastClosedPosition(_lastClosedPosition.Value, InitialWindowSize);
+    }
+
+    private void MoveToResolvedLastClosedPosition(PointInt32 savedPosition, SizeInt32 windowSize)
+    {
+        try
+        {
+            var requestedBounds = new ScreenRect(
+                savedPosition.X,
+                savedPosition.Y,
+                windowSize.Width,
+                windowSize.Height);
+            var resolvedBounds = WindowPlacementPolicy.ResolveVisibleBounds(
+                requestedBounds,
+                AppServices.DisplayMonitors.GetMonitors());
+
+            AppWindow.Move(new PointInt32(resolvedBounds.X, resolvedBounds.Y));
+        }
+        catch (InvalidOperationException)
+        {
+            AppWindow.Move(savedPosition);
+        }
     }
 
     private void ApplyIntegratedTitleBar()

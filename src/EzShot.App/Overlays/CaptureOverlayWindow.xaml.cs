@@ -123,7 +123,7 @@ public sealed partial class CaptureOverlayWindow : Window
         SetWindowStyle(_hwnd, currentWindowStyle & ~FramelessStyleMask);
 
         SetExtendedWindowStyle(_hwnd, GetExtendedWindowStyle(_hwnd) | WsExToolWindow);
-        ApplyDwmVisualCleanup();
+        TryApplyDwmVisualCleanup();
         SetWindowPos(
             _hwnd,
             nint.Zero,
@@ -139,8 +139,9 @@ public sealed partial class CaptureOverlayWindow : Window
         }
     }
 
-    private void ApplyDwmVisualCleanup()
+    private void TryApplyDwmVisualCleanup()
     {
+        // DWM 시각 정리는 실패해도 캡처 좌표에는 영향을 주지 않습니다.
         var noBorderColor = DwmColorNone;
         _ = DwmSetWindowAttribute(
             _hwnd,

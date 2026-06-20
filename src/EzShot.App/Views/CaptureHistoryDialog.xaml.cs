@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using EzShot.App.Services;
+using EzShot.Core.Capture;
+using EzShot.Core.Display;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -230,7 +233,28 @@ public sealed partial class CaptureHistoryDialog : Window
             return;
         }
 
-        AppWindow.Move(_lastClosedPosition.Value);
+        MoveToResolvedLastClosedPosition(_lastClosedPosition.Value, InitialWindowSize);
+    }
+
+    private void MoveToResolvedLastClosedPosition(PointInt32 savedPosition, SizeInt32 windowSize)
+    {
+        try
+        {
+            var requestedBounds = new ScreenRect(
+                savedPosition.X,
+                savedPosition.Y,
+                windowSize.Width,
+                windowSize.Height);
+            var resolvedBounds = WindowPlacementPolicy.ResolveVisibleBounds(
+                requestedBounds,
+                AppServices.DisplayMonitors.GetMonitors());
+
+            AppWindow.Move(new PointInt32(resolvedBounds.X, resolvedBounds.Y));
+        }
+        catch (InvalidOperationException)
+        {
+            AppWindow.Move(savedPosition);
+        }
     }
 
     private void ApplyIntegratedTitleBar()
@@ -292,26 +316,30 @@ public sealed partial class CaptureHistoryDialog : Window
 
     private void KeepWindowTopmost()
     {
-        SetWindowPos(
-            _hwnd,
-            HwndTopmost,
-            0,
-            0,
-            0,
-            0,
-            SwpNoMove | SwpNoSize | SwpNoActivate);
+        TrySetWindowTopmost(HwndTopmost);
     }
 
     private void ClearWindowTopmost()
     {
-        SetWindowPos(
+        TrySetWindowTopmost(HwndNotopmost);
+    }
+
+    private void TrySetWindowTopmost(nint insertAfter)
+    {
+        if (SetWindowPos(
             _hwnd,
-            HwndNotopmost,
+            insertAfter,
             0,
             0,
             0,
             0,
-            SwpNoMove | SwpNoSize | SwpNoActivate);
+            SwpNoMove | SwpNoSize | SwpNoActivate))
+        {
+            return;
+        }
+
+        var error = Marshal.GetLastWin32Error();
+        throw new InvalidOperationException($"창 topmost 상태를 변경하지 못했습니다. Win32 오류: {error}.");
     }
 
     private void RestoreTopmostAfterModalDialog()
