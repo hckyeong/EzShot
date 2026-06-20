@@ -11,3 +11,6 @@ obj/
 TestResults/
 artifacts/
 *.tmp
+!third_party/ffmpeg/bin/
+third_party/ffmpeg/bin/*
+!third_party/ffmpeg/bin/.gitkeep
