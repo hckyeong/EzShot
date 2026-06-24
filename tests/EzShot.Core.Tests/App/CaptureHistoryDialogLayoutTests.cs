@@ -8,122 +8,16 @@ public sealed class CaptureHistoryDialogLayoutTests
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     [Fact]
-    public void CaptureHistoryDialog_Is_Independent_Window_That_Hosts_HistoryPage_Frame()
-    {
-        var xaml = XDocument.Load(FindAppFilePath("Views", "CaptureHistoryDialog.xaml"));
-        var code = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
-
-        Assert.Equal(Presentation + "Window", xaml.Root!.Name);
-        Assert.Equal("EzShot.App.Views.CaptureHistoryDialog", (string?)xaml.Root.Attribute(Xaml + "Class"));
-        Assert.Equal(string.Empty, (string?)xaml.Root.Attribute("Title"));
-        Assert.Contains("new SizeInt32(1040, 720)", code);
-        Assert.Contains("AppWindow.Resize", code);
-        Assert.Contains("OpenOrActivateAsync", code);
-        Assert.Contains("Activate();", code);
-        Assert.Contains("HistoryRoot_KeyDown", code);
-        Assert.Contains("VirtualKey.Escape", code);
-        Assert.Contains("HideForCaptureOrRecording", code);
-        Assert.Contains("RestoreAfterCaptureOrRecording", code);
-        Assert.Contains("ApplyIntegratedTitleBar();", code);
-        Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
-        Assert.Contains("SetTitleBar(WindowTitleBar);", code);
-        Assert.Contains("AppWindow.TitleBar", code);
-        Assert.Contains("TitleBarSurfaceColor", code);
-        Assert.Contains("ButtonBackgroundColor", code);
-        Assert.Contains("InactiveBackgroundColor", code);
-        Assert.DoesNotContain("TitleBarForegroundColor", code);
-        Assert.DoesNotContain("SetTitleBar(HiddenTitleBar);", code);
-        Assert.DoesNotContain("SetBorderAndTitleBar", code);
-        Assert.Contains("HistoryWindowRoot_PointerPressed", code);
-        Assert.Contains("HistoryWindowRoot_PointerMoved", code);
-        Assert.Contains("HistoryWindowRoot_PointerReleased", code);
-        Assert.Contains("HistoryWindowRoot_PointerCanceled", code);
-        Assert.Contains("HistoryWindowRoot_PointerCaptureLost", code);
-        Assert.DoesNotContain("HiddenTitleBar", xaml.ToString(SaveOptions.DisableFormatting));
-        Assert.DoesNotContain("TextBlock", xaml.ToString(SaveOptions.DisableFormatting));
-
-        var windowRoot = FindElementByName(xaml.Root, "HistoryWindowRoot");
-        Assert.Equal(Presentation + "Grid", windowRoot.Name);
-        Assert.Equal("True", (string?)windowRoot.Attribute("IsTabStop"));
-        Assert.Null((string?)windowRoot.Attribute("SizeChanged"));
-        Assert.Equal("HistoryWindowRoot_PointerPressed", (string?)windowRoot.Attribute("PointerPressed"));
-        Assert.Equal("HistoryWindowRoot_PointerMoved", (string?)windowRoot.Attribute("PointerMoved"));
-        Assert.Equal("HistoryWindowRoot_PointerReleased", (string?)windowRoot.Attribute("PointerReleased"));
-        Assert.Equal("HistoryWindowRoot_PointerCanceled", (string?)windowRoot.Attribute("PointerCanceled"));
-        Assert.Equal("HistoryWindowRoot_PointerCaptureLost", (string?)windowRoot.Attribute("PointerCaptureLost"));
-        var windowTitleBar = FindElementByName(xaml.Root, "WindowTitleBar");
-        Assert.Equal(Presentation + "Grid", windowTitleBar.Name);
-        Assert.Equal("#202020", (string?)windowTitleBar.Attribute("Background"));
-        var historyFrame = FindElementByName(xaml.Root, "HistoryFrame");
-        Assert.Equal(Presentation + "Frame", historyFrame.Name);
-        Assert.Contains("HistoryFrame.Navigate(typeof(HistoryPage));", NormalizeWhitespace(code));
-    }
-
-    [Fact]
-    public void CaptureHistoryDialog_Uses_Client_Area_Drag_So_Escape_Closes_During_Window_Move()
+    public void CaptureHistoryDialog_Delegates_To_Integrated_ImageEditorWindow()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
-        var normalizedCode = NormalizeWhitespace(code);
 
-        Assert.DoesNotContain("WindowDragMoveController", code);
-        Assert.DoesNotContain("InputNonClientPointerSource", code);
-        Assert.DoesNotContain("NonClientRegionKind.Caption", code);
-        Assert.Contains("StartWindowDrag", code);
-        Assert.Contains("MoveWindowWithPointer", code);
-        Assert.Contains("AppWindow.Move", code);
-        Assert.Contains("CancelWindowDrag();", code);
-
-        var keyDownIndex = normalizedCode.IndexOf("private void HistoryRoot_KeyDown", StringComparison.Ordinal);
-        var cancelDragIndex = normalizedCode.IndexOf("CancelWindowDrag();", keyDownIndex, StringComparison.Ordinal);
-        var closeIndex = normalizedCode.IndexOf("Close();", keyDownIndex, StringComparison.Ordinal);
-
-        Assert.True(keyDownIndex >= 0);
-        Assert.True(cancelDragIndex > keyDownIndex);
-        Assert.True(closeIndex > cancelDragIndex);
-    }
-
-    [Fact]
-    public void CaptureHistoryDialog_Keeps_Window_Above_Main_Page()
-    {
-        var code = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
-        var normalizedCode = NormalizeWhitespace(code);
-
-        Assert.Contains("KeepWindowTopmost();", code);
-        Assert.Contains("HwndTopmost", code);
-        Assert.Contains("SetWindowPos", code);
-        Assert.Contains("SwpNoActivate", code);
-        Assert.Contains("TrySetWindowTopmost", code);
-        Assert.Contains("Marshal.GetLastWin32Error()", code);
-        Assert.Contains("SetLastError = true", code);
-
-        var openMethod = ExtractMethod(code, "public static Task OpenOrActivateAsync()");
-        Assert.Contains("KeepWindowTopmost();", openMethod);
-
-        var restoreMethod = ExtractMethod(code, "public static void RestoreAfterCaptureOrRecording()");
-        Assert.Contains("KeepWindowTopmost();", restoreMethod);
-
-        var constructorIndex = normalizedCode.IndexOf("private CaptureHistoryDialog()", StringComparison.Ordinal);
-        var topmostIndex = normalizedCode.IndexOf("KeepWindowTopmost();", constructorIndex, StringComparison.Ordinal);
-        Assert.True(topmostIndex > constructorIndex);
-    }
-
-    [Fact]
-    public void CaptureHistoryDialog_Reopens_At_Last_Closed_Position()
-    {
-        var code = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
-        var constructor = ExtractMethod(code, "private CaptureHistoryDialog()");
-        var closedMethod = ExtractMethod(code, "private void CaptureHistoryDialog_Closed");
-
-        Assert.Contains("private static PointInt32? _lastClosedPosition;", code);
-        Assert.Contains("RestoreLastClosedPosition();", constructor);
-        Assert.Contains("SaveLastClosedPosition();", closedMethod);
-        Assert.Contains("_lastClosedPosition = AppWindow.Position;", code);
-        Assert.Contains("WindowPlacementPolicy.ResolveVisibleBounds", code);
-        Assert.Contains("AppServices.DisplayMonitors.GetMonitors()", code);
-        Assert.Contains("MoveToResolvedLastClosedPosition", code);
-        Assert.True(
-            constructor.IndexOf("AppWindow.Resize(InitialWindowSize);", StringComparison.Ordinal)
-            < constructor.IndexOf("RestoreLastClosedPosition();", StringComparison.Ordinal));
+        Assert.Contains("ImageEditorWindow.OpenOrActivateLatestAsync()", code);
+        Assert.Contains("ImageEditorWindow.CurrentWindowHandle", code);
+        Assert.Contains("ImageEditorWindow.SuspendCurrentTopmostForModalDialog()", code);
+        Assert.Contains("ImageEditorWindow.HideForCaptureOrRecording()", code);
+        Assert.Contains("ImageEditorWindow.RestoreAfterCaptureOrRecording()", code);
+        Assert.DoesNotContain("HistoryFrame.Navigate(typeof(HistoryPage));", code);
     }
 
     [Fact]
@@ -220,6 +114,29 @@ public sealed class CaptureHistoryDialogLayoutTests
     }
 
     [Fact]
+    public void CapturePage_Crops_Direct_And_Region_Captures_From_Selection_Snapshot()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
+        var directMethod = ExtractMethod(code, "private Task ExecuteDirectCaptureAsync(bool restoreMainWindowAfterCapture)");
+        var regionMethod = ExtractMethod(code, "private Task ExecuteRegionCaptureAsync(bool restoreMainWindowAfterCapture)");
+
+        Assert.Contains("var selection = await SelectCaptureRegionAsync();", directMethod);
+        Assert.Contains("selection.SelectedRect", directMethod);
+        Assert.Contains("CaptureAndStoreSnapshotSelectionAsync", directMethod);
+        Assert.DoesNotContain("CaptureAndStoreAsync", directMethod);
+        Assert.DoesNotContain("Task.Delay(120)", directMethod);
+
+        Assert.Contains("var selection = await SelectCaptureRegionAsync(AppServices.LastCaptureRect);", regionMethod);
+        Assert.Contains("selection.SelectedRect", regionMethod);
+        Assert.Contains("CaptureAndStoreSnapshotSelectionAsync", regionMethod);
+        Assert.DoesNotContain("CaptureAndStoreAsync", regionMethod);
+        Assert.DoesNotContain("Task.Delay(120)", regionMethod);
+
+        Assert.Contains("private static async Task<CaptureSelectionResult?> SelectCaptureRegionAsync", code);
+        Assert.Contains("AppServices.ScreenshotCapture.CropRegionFromSnapshotPng", code);
+    }
+
+    [Fact]
     public void HistoryPage_Hides_Save_Accelerator_Hint_And_Selects_Latest_Item()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "HistoryPage.xaml"));
@@ -279,6 +196,7 @@ public sealed class CaptureHistoryDialogLayoutTests
     {
         var historyPageCode = File.ReadAllText(FindAppFilePath("Views", "HistoryPage.xaml.cs"));
         var dialogCode = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
+        var editorCode = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
         var saveMethod = ExtractMethod(historyPageCode, "private async Task SaveSelectedItemAsync");
 
         Assert.Contains("CaptureHistoryDialog.CurrentWindowHandle", saveMethod);
@@ -287,10 +205,11 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("await picker.PickSaveFileAsync();", saveMethod);
         Assert.DoesNotContain("WindowNative.GetWindowHandle(window)", saveMethod);
 
-        Assert.Contains("HwndNotopmost", dialogCode);
         Assert.Contains("SuspendTopmostForModalDialog", dialogCode);
-        Assert.Contains("ClearWindowTopmost", dialogCode);
-        Assert.Contains("RestoreTopmostAfterModalDialog", dialogCode);
+        Assert.Contains("ImageEditorWindow.SuspendCurrentTopmostForModalDialog()", dialogCode);
+        Assert.Contains("HwndNotopmost", editorCode);
+        Assert.Contains("ClearWindowTopmost", editorCode);
+        Assert.Contains("RestoreTopmostAfterModalDialog", editorCode);
     }
 
     [Fact]

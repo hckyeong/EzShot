@@ -12,7 +12,7 @@ public static class AreaSelectionService
     private const int HideStateMaxWaitMilliseconds = 2000;
     private const int CompositionSettleDelayMilliseconds = 150;
 
-    public static async Task<ScreenRect?> SelectAsync(ScreenRect? initialRect = null)
+    public static async Task<CaptureSelectionResult?> SelectAsync(ScreenRect? initialRect = null)
     {
         await HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
 

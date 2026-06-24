@@ -26,10 +26,6 @@ public sealed partial class CaptureOverlayWindow : Window
     private const int GwlExStyle = -20;
     private const int IdcCross = 32515;
     private const int MinimumSelectionPixels = 8;
-    private const int SmXVirtualScreen = 76;
-    private const int SmYVirtualScreen = 77;
-    private const int SmCxVirtualScreen = 78;
-    private const int SmCyVirtualScreen = 79;
     private const double TopmostReinforcementDurationMilliseconds = 500d;
     private const uint SwpFrameChanged = 0x0020;
     private const uint SwpNoActivate = 0x0010;
@@ -58,13 +54,14 @@ public sealed partial class CaptureOverlayWindow : Window
         WsThickFrame;
     private static readonly nint HwndTopmost = new(-1);
 
-    private readonly TaskCompletionSource<ScreenRect?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<CaptureSelectionResult?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SelectionSession _selectionSession = new();
     private readonly SubclassProc _subclassProc;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _topmostReinforcementTimer;
     private readonly nint _crossCursor;
     private readonly byte[] _desktopSnapshotPng;
     private readonly nint _hwnd;
+    private readonly ScreenRect _snapshotBounds;
     private DateTimeOffset _topmostReinforcementStartedAt;
     private RectInt32 _overlayBounds;
     private ScreenRect? _selectedRect;
@@ -81,9 +78,10 @@ public sealed partial class CaptureOverlayWindow : Window
 
         _hwnd = WindowNative.GetWindowHandle(this);
         _crossCursor = LoadCursor(nint.Zero, (nint)IdcCross);
-        _desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureFullScreenPng();
+        _snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();
+        _desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(_snapshotBounds);
         _subclassProc = CaptureOverlaySubclassProc;
-        _overlayBounds = GetVirtualScreenBounds();
+        _overlayBounds = ToRectInt32(_snapshotBounds);
         _topmostReinforcementTimer = DispatcherQueue.CreateTimer();
         _topmostReinforcementTimer.Interval = TopmostReinforcementInterval;
         _topmostReinforcementTimer.IsRepeating = true;
@@ -95,7 +93,7 @@ public sealed partial class CaptureOverlayWindow : Window
         Closed += CaptureOverlayWindow_Closed;
     }
 
-    public Task<ScreenRect?> SelectAsync()
+    public Task<CaptureSelectionResult?> SelectAsync()
     {
         Activate();
         MoveToTopmost();
@@ -297,7 +295,9 @@ public sealed partial class CaptureOverlayWindow : Window
 
     private void CompleteSelection(ScreenRect? rect)
     {
-        _completion.TrySetResult(rect);
+        _completion.TrySetResult(rect is null
+            ? null
+            : new CaptureSelectionResult(rect.Value, _snapshotBounds, _desktopSnapshotPng));
         Close();
     }
 
@@ -455,7 +455,7 @@ public sealed partial class CaptureOverlayWindow : Window
 
     private void MoveToTopmost()
     {
-        _overlayBounds = GetVirtualScreenBounds();
+        _overlayBounds = ToRectInt32(_snapshotBounds);
         AppWindow.MoveAndResize(_overlayBounds);
         UpdateOverlayMask(_selectedRect);
         KeepWindowTopmost();
@@ -473,13 +473,9 @@ public sealed partial class CaptureOverlayWindow : Window
             SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
     }
 
-    private static RectInt32 GetVirtualScreenBounds()
+    private static RectInt32 ToRectInt32(ScreenRect rect)
     {
-        return new RectInt32(
-            GetSystemMetrics(SmXVirtualScreen),
-            GetSystemMetrics(SmYVirtualScreen),
-            GetSystemMetrics(SmCxVirtualScreen),
-            GetSystemMetrics(SmCyVirtualScreen));
+        return new RectInt32(rect.X, rect.Y, rect.Width, rect.Height);
     }
 
     private delegate nint SubclassProc(
@@ -525,9 +521,6 @@ public sealed partial class CaptureOverlayWindow : Window
 
         SetWindowLong(hwnd, GwlStyle, style.ToInt32());
     }
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
     private static extern int GetWindowLong(nint hwnd, int index);
