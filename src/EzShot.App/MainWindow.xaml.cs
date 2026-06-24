@@ -33,7 +33,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
 
         AppWindow.Resize(InitialWindowSize);
-        AppWindow.SetIcon("Assets/AppIcon.ico");
+        AppWindow.SetIcon(GetAppIconPath());
         AppWindow.Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
 
@@ -50,6 +50,20 @@ public sealed partial class MainWindow : Window
         }
 
         _hotkeyRegistrationManager.RegisterAll(_windowHandle, AppServices.CurrentSettings);
+    }
+
+    public void ShowFromExternalActivation()
+    {
+        AppWindow.Show(true);
+        Activate();
+    }
+
+    public void ShowCapturePage()
+    {
+        AppWindow.Show(true);
+        Activate();
+        RootNavigation.SelectedItem = CaptureNavigationItem;
+        NavigateToPage(typeof(CapturePage));
     }
 
     private void RootNavigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -191,6 +205,11 @@ public sealed partial class MainWindow : Window
         AppServices.History.Clear();
         AppServices.MainWindow = null;
         _trayService.Dispose();
+    }
+
+    private static string GetAppIconPath()
+    {
+        return Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
     }
 
     private delegate nint SubclassProc(

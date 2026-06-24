@@ -20,12 +20,42 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
+    public void Lightweight_Publish_Profile_Copies_WinUI_Xaml_Resources_To_Publish_Directory()
+    {
+        var profileText = File.ReadAllText(FindRepoFilePath(
+            "src", "EzShot.App", "Properties", "PublishProfiles", "win-x64-lightweight.pubxml"));
+
+        Assert.Contains("CopyWinUIResourcesToLightweightPublish", profileText);
+        Assert.Contains("EzShot.App.pri", profileText);
+        Assert.Contains("App.xbf", profileText);
+        Assert.Contains("MainPage.xbf", profileText);
+        Assert.Contains("MainWindow.xbf", profileText);
+        Assert.Contains("WinUIRootPublishResource", profileText);
+        Assert.Contains("WinUIAssetPublishResource", profileText);
+        Assert.Contains("WinUIViewPublishResource", profileText);
+        Assert.Contains("WinUIOverlayPublishResource", profileText);
+        Assert.Contains(@"Assets\**\*", profileText);
+        Assert.Contains(@"Views\**\*", profileText);
+        Assert.Contains(@"Overlays\**\*", profileText);
+        Assert.Contains("DestinationFiles", profileText);
+    }
+
+    [Fact]
     public void App_Project_Disables_Release_Trim_For_Installer_Build()
     {
         var project = XDocument.Load(FindRepoFilePath("src", "EzShot.App", "EzShot.App.csproj"));
         var publishTrimmed = FindProjectProperty(project, "PublishTrimmed", "'$(Configuration)' != 'Debug'");
 
         Assert.Equal("False", publishTrimmed.Value);
+    }
+
+    [Fact]
+    public void App_Project_Embeds_AppIcon_For_Taskbar_And_Executable()
+    {
+        var project = XDocument.Load(FindRepoFilePath("src", "EzShot.App", "EzShot.App.csproj"));
+        var applicationIcon = FindProjectProperty(project, "ApplicationIcon");
+
+        Assert.Equal(@"Assets\AppIcon.ico", applicationIcon.Value);
     }
 
     [Fact]

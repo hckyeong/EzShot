@@ -12,6 +12,7 @@ public sealed partial class CapturePage : Page
 {
     private bool _openHistoryAfterCapture;
     private bool _isCaptureBusy;
+    private bool _shouldRestoreImageEditorAfterCapture;
 
     public CapturePage()
     {
@@ -53,16 +54,15 @@ public sealed partial class CapturePage : Page
     {
         return RunCaptureAsync(async () =>
         {
-            var rect = await SelectCaptureRectAsync();
-            if (rect is null)
+            var selection = await SelectCaptureRegionAsync();
+            if (selection is null)
             {
                 SetStatus("직접 지정이 취소되었습니다.");
                 return;
             }
 
-            AppServices.LastCaptureRect = rect.Value;
-            await Task.Delay(120);
-            await CaptureAndStoreAsync("직접 지정", rect.Value);
+            AppServices.LastCaptureRect = selection.SelectedRect;
+            await CaptureAndStoreSnapshotSelectionAsync("직접 지정", selection);
         }, restoreMainWindowAfterCapture: restoreMainWindowAfterCapture);
     }
 
@@ -75,16 +75,15 @@ public sealed partial class CapturePage : Page
     {
         return RunCaptureAsync(async () =>
         {
-            var rect = await SelectCaptureRectAsync(AppServices.LastCaptureRect);
-            if (rect is null)
+            var selection = await SelectCaptureRegionAsync(AppServices.LastCaptureRect);
+            if (selection is null)
             {
                 SetStatus("영역 캡처가 취소되었습니다.");
                 return;
             }
 
-            AppServices.LastCaptureRect = rect.Value;
-            await Task.Delay(120);
-            await CaptureAndStoreAsync("영역 캡처", rect.Value);
+            AppServices.LastCaptureRect = selection.SelectedRect;
+            await CaptureAndStoreSnapshotSelectionAsync("영역 캡처", selection);
         }, restoreMainWindowAfterCapture: restoreMainWindowAfterCapture);
     }
 
@@ -189,7 +188,7 @@ public sealed partial class CapturePage : Page
         }
     }
 
-    private static async Task<ScreenRect?> SelectCaptureRectAsync(ScreenRect? initialRect = null)
+    private static async Task<CaptureSelectionResult?> SelectCaptureRegionAsync(ScreenRect? initialRect = null)
     {
         return await AreaSelectionService.SelectAsync(initialRect);
     }
@@ -210,6 +209,7 @@ public sealed partial class CapturePage : Page
         var mainWindowState = MainWindowVisibilityState.Capture(AppServices.MainWindow, restoreWhenHidden: restoreMainWindowAfterCapture);
         var shouldOpenHistory = false;
         var shouldRestoreHistory = CaptureHistoryDialog.HideForCaptureOrRecording();
+        HideImageEditorForCapture();
 
         try
         {
@@ -252,11 +252,22 @@ public sealed partial class CapturePage : Page
         {
             CaptureHistoryDialog.RestoreAfterCaptureOrRecording();
         }
+
+        RestoreImageEditorAfterCapture();
     }
 
     private Task CaptureAndStoreAsync(string captureMode, ScreenRect rect)
     {
         var pngBytes = AppServices.ScreenshotCapture.CaptureRegionPng(rect);
+        return AddHistoryAsync(captureMode, pngBytes);
+    }
+
+    private Task CaptureAndStoreSnapshotSelectionAsync(string captureMode, CaptureSelectionResult selection)
+    {
+        var pngBytes = AppServices.ScreenshotCapture.CropRegionFromSnapshotPng(
+            selection.SnapshotPng,
+            selection.SnapshotBounds,
+            selection.SelectedRect);
         return AddHistoryAsync(captureMode, pngBytes);
     }
 
@@ -286,5 +297,25 @@ public sealed partial class CapturePage : Page
     private void SetStatus(string message)
     {
         CaptureStatusText.Text = message;
+    }
+
+    private void HideImageEditorForCapture()
+    {
+        var wasHidden = ImageEditorWindow.HideForCaptureOrRecording();
+        if (wasHidden)
+        {
+            _shouldRestoreImageEditorAfterCapture = true;
+        }
+    }
+
+    private void RestoreImageEditorAfterCapture()
+    {
+        if (!_shouldRestoreImageEditorAfterCapture)
+        {
+            return;
+        }
+
+        ImageEditorWindow.RestoreAfterCaptureOrRecording();
+        _shouldRestoreImageEditorAfterCapture = false;
     }
 }

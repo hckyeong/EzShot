@@ -29,7 +29,7 @@ public sealed class MainWindowLayoutTests
         var trayCode = File.ReadAllText(FindAppFilePath("Services", "TrayService.cs"));
 
         Assert.Contains("_window = new MainWindow();", appCode);
-        Assert.Contains("_window.AppWindow.Hide();", appCode);
+        Assert.Contains("_window?.AppWindow.Hide();", appCode);
         Assert.DoesNotContain("_window.Activate();", appCode);
         Assert.DoesNotContain("AppWindow.Show", appCode);
         Assert.Contains("public void ShowWindow()", trayCode);
@@ -57,6 +57,78 @@ public sealed class MainWindowLayoutTests
             Assert.Null((string?)item.Attribute("Content"));
             Assert.NotNull((string?)item.Attribute("Icon"));
         }
+    }
+
+    [Fact]
+    public void MainWindow_Uses_Absolute_AppIcon_Path_For_Taskbar_Icon()
+    {
+        var code = File.ReadAllText(FindAppFilePath("MainWindow.xaml.cs"));
+
+        Assert.Contains("GetAppIconPath()", code);
+        Assert.Contains("Path.Combine(AppContext.BaseDirectory, \"Assets\", \"AppIcon.ico\")", code);
+        Assert.Contains("AppWindow.SetIcon(GetAppIconPath());", code);
+        Assert.DoesNotContain("AppWindow.SetIcon(\"Assets/AppIcon.ico\")", code);
+    }
+
+    [Fact]
+    public void App_Uses_Single_Instance_Service_Before_Creating_MainWindow()
+    {
+        var appCode = File.ReadAllText(FindAppFilePath("App.xaml.cs"));
+
+        Assert.Contains("private SingleInstanceService? _singleInstanceService;", appCode);
+        Assert.Contains("SingleInstanceService.TryStartPrimaryInstance()", appCode);
+        Assert.Contains("await SingleInstanceService.RequestExistingInstanceActivationAsync();", appCode);
+        Assert.Contains("Exit();", appCode);
+        Assert.Contains("_singleInstanceService.StartActivationServer", appCode);
+        Assert.Contains("DispatcherQueue.GetForCurrentThread()", appCode);
+        Assert.Contains("private bool _showMainWindowWhenReady;", appCode);
+        Assert.Contains("ShowMainWindowFromExternalActivation", appCode);
+        Assert.Contains("ShowOrHideInitialMainWindow();", appCode);
+        Assert.Contains("_window.Closed += AppWindow_Closed;", appCode);
+        Assert.Contains("_singleInstanceService?.Dispose();", appCode);
+        AssertAppearsBefore(appCode, "SingleInstanceService.TryStartPrimaryInstance()", "_window = new MainWindow();");
+        AssertAppearsBefore(appCode, "_singleInstanceService.StartActivationServer", "await AppServices.LoadSettingsAsync();");
+        AssertAppearsBefore(appCode, "await SingleInstanceService.RequestExistingInstanceActivationAsync();", "Exit();");
+    }
+
+    [Fact]
+    public void SingleInstanceService_Uses_Mutex_And_NamedPipe_For_Activation()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "SingleInstanceService.cs"));
+
+        Assert.Contains("Local\\EzShot.SingleInstance", code);
+        Assert.Contains("EzShot.SingleInstance.Activation", code);
+        Assert.Contains("new Mutex(false, MutexName)", code);
+        Assert.Contains("NamedPipeServerStream", code);
+        Assert.Contains("NamedPipeClientStream", code);
+        Assert.Contains("SHOW", code);
+        Assert.Contains("ServerReadTimeout", code);
+        Assert.Contains("CreateLinkedTokenSource", code);
+        Assert.Contains("CancelAfter", code);
+        Assert.Contains("DispatcherQueue", code);
+        Assert.Contains("TryEnqueue", code);
+    }
+
+    [Fact]
+    public void MainWindow_Exposes_External_Activation_Show_Method()
+    {
+        var mainWindowCode = File.ReadAllText(FindAppFilePath("MainWindow.xaml.cs"));
+        var trayCode = File.ReadAllText(FindAppFilePath("Services", "TrayService.cs"));
+
+        Assert.Contains("public void ShowFromExternalActivation()", mainWindowCode);
+        Assert.Contains("AppWindow.Show(true);", mainWindowCode);
+        Assert.Contains("Activate();", mainWindowCode);
+        Assert.Contains("ShowFromExternalActivation", trayCode);
+    }
+
+    private static void AssertAppearsBefore(string text, string first, string second)
+    {
+        var firstIndex = text.IndexOf(first, StringComparison.Ordinal);
+        var secondIndex = text.IndexOf(second, StringComparison.Ordinal);
+
+        Assert.True(firstIndex >= 0, $"'{first}' was not found.");
+        Assert.True(secondIndex >= 0, $"'{second}' was not found.");
+        Assert.True(firstIndex < secondIndex, $"'{first}' should appear before '{second}'.");
     }
 
     private static string FindAppFilePath(params string[] relativePathParts)

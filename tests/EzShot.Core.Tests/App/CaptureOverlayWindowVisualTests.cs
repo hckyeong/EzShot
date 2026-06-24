@@ -68,12 +68,31 @@ public sealed class CaptureOverlayWindowVisualTests
     {
         var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
 
-        Assert.Contains("CaptureFullScreenPng", code);
+        Assert.Contains("GetVirtualScreenBounds", code);
+        Assert.Contains("CaptureRegionPng(_snapshotBounds)", code);
         Assert.Contains("LoadDesktopSnapshotAsync", code);
         Assert.Contains("DesktopSnapshotImage.Source", code);
         Assert.Contains("BitmapImage", code);
         Assert.Contains("InMemoryRandomAccessStream", code);
         Assert.Contains("DataWriter", code);
+    }
+
+    [Fact]
+    public void CaptureOverlayWindow_Returns_Selection_With_Original_Desktop_Snapshot()
+    {
+        var overlayCode = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var selectionServiceCode = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
+        var resultCode = File.ReadAllText(FindAppFilePath("Services", "CaptureSelectionResult.cs"));
+
+        Assert.Contains("TaskCompletionSource<CaptureSelectionResult?>", overlayCode);
+        Assert.Contains("public Task<CaptureSelectionResult?> SelectAsync()", overlayCode);
+        Assert.Contains("new CaptureSelectionResult(", overlayCode);
+        Assert.Contains("_snapshotBounds", overlayCode);
+        Assert.Contains("_desktopSnapshotPng", overlayCode);
+        Assert.Contains("public static async Task<CaptureSelectionResult?> SelectAsync", selectionServiceCode);
+        Assert.Contains("ScreenRect SelectedRect", resultCode);
+        Assert.Contains("ScreenRect SnapshotBounds", resultCode);
+        Assert.Contains("byte[] SnapshotPng", resultCode);
     }
 
     [Fact]
@@ -155,7 +174,7 @@ public sealed class CaptureOverlayWindowVisualTests
     public void CaptureOverlayWindow_Reinforces_Topmost_During_Startup()
     {
         var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
-        var selectMethod = ExtractMethod(code, "public Task<ScreenRect?> SelectAsync");
+        var selectMethod = ExtractMethod(code, "public Task<CaptureSelectionResult?> SelectAsync");
         var closedMethod = ExtractMethod(code, "private void CaptureOverlayWindow_Closed");
         var tickMethod = ExtractMethod(code, "private void TopmostReinforcementTimer_Tick");
 

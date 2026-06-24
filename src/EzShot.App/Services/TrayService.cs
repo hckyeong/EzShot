@@ -43,6 +43,12 @@ public sealed class TrayService : IDisposable
     {
         RunOnUiThread(() =>
         {
+            if (_window is MainWindow mainWindow)
+            {
+                mainWindow.ShowFromExternalActivation();
+                return;
+            }
+
             _window.AppWindow.Show(true);
             _window.Activate();
         });

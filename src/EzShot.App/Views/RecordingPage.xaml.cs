@@ -22,6 +22,7 @@ public sealed partial class RecordingPage : Page
     private bool _isEscapeStopQueued;
     private bool _isMonitorListAvailable;
     private bool _shouldRestoreCaptureHistoryAfterRecording;
+    private bool _shouldRestoreImageEditorAfterRecording;
     private MainWindowVisibilityState? _mainWindowStateBeforeRecording;
 
     public RecordingPage()
@@ -87,19 +88,20 @@ public sealed partial class RecordingPage : Page
         var mainWindow = AppServices.MainWindow;
         _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
+        HideImageEditorForRecording();
 
         try
         {
             HideMainWindowForRecording(mainWindow);
-            var rect = await AreaSelectionService.SelectAsync();
-            if (rect is null)
+            var selection = await AreaSelectionService.SelectAsync();
+            if (selection is null)
             {
                 SetStatus("영역 녹화가 취소되었습니다.");
                 return;
             }
 
-            AppServices.LastCaptureRect = rect.Value;
-            StartRecording(rect.Value, "영역 녹화");
+            AppServices.LastCaptureRect = selection.SelectedRect;
+            StartRecording(selection.SelectedRect, "영역 녹화");
         }
         catch (Exception ex)
         {
@@ -111,6 +113,7 @@ public sealed partial class RecordingPage : Page
             {
                 RestoreMainWindowAfterRecording();
                 RestoreCaptureHistoryAfterRecording();
+                RestoreImageEditorAfterRecording();
                 SetControls(isRecording: false, isBusy: false);
             }
         }
@@ -126,6 +129,7 @@ public sealed partial class RecordingPage : Page
         var mainWindow = AppServices.MainWindow;
         _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
+        HideImageEditorForRecording();
 
         try
         {
@@ -141,6 +145,7 @@ public sealed partial class RecordingPage : Page
             SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
             RestoreMainWindowAfterRecording();
             RestoreCaptureHistoryAfterRecording();
+            RestoreImageEditorAfterRecording();
             SetControls(isRecording: false, isBusy: false);
         }
     }
@@ -163,6 +168,7 @@ public sealed partial class RecordingPage : Page
         var mainWindow = AppServices.MainWindow;
         _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
+        HideImageEditorForRecording();
 
         try
         {
@@ -187,6 +193,7 @@ public sealed partial class RecordingPage : Page
             {
                 RestoreMainWindowAfterRecording();
                 RestoreCaptureHistoryAfterRecording();
+                RestoreImageEditorAfterRecording();
                 SetControls(isRecording: false, isBusy: false);
             }
         }
@@ -213,6 +220,7 @@ public sealed partial class RecordingPage : Page
         var mainWindow = AppServices.MainWindow;
         _mainWindowStateBeforeRecording = MainWindowVisibilityState.Capture(mainWindow, restoreWhenHidden: restoreMainWindowAfterRecording);
         HideCaptureHistoryForRecording();
+        HideImageEditorForRecording();
 
         try
         {
@@ -227,6 +235,7 @@ public sealed partial class RecordingPage : Page
             SetStatus($"녹화를 시작하지 못했습니다. {ex.Message}");
             RestoreMainWindowAfterRecording();
             RestoreCaptureHistoryAfterRecording();
+            RestoreImageEditorAfterRecording();
             SetControls(isRecording: false, isBusy: false);
         }
     }
@@ -284,6 +293,26 @@ public sealed partial class RecordingPage : Page
 
         CaptureHistoryDialog.RestoreAfterCaptureOrRecording();
         _shouldRestoreCaptureHistoryAfterRecording = false;
+    }
+
+    private void HideImageEditorForRecording()
+    {
+        var wasHidden = ImageEditorWindow.HideForCaptureOrRecording();
+        if (wasHidden)
+        {
+            _shouldRestoreImageEditorAfterRecording = true;
+        }
+    }
+
+    private void RestoreImageEditorAfterRecording()
+    {
+        if (!_shouldRestoreImageEditorAfterRecording)
+        {
+            return;
+        }
+
+        ImageEditorWindow.RestoreAfterCaptureOrRecording();
+        _shouldRestoreImageEditorAfterRecording = false;
     }
 
     private void RestoreMainWindowAfterRecording()
@@ -383,6 +412,7 @@ public sealed partial class RecordingPage : Page
             _isEscapeStopQueued = false;
             SetControls(isRecording: false, isBusy: false);
             RestoreCaptureHistoryAfterRecording();
+            RestoreImageEditorAfterRecording();
             RestoreMainWindowAfterRecording();
         }
     }
