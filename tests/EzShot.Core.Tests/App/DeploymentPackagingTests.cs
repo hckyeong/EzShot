@@ -59,26 +59,44 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
-    public void AppServices_Searches_Bundled_FFmpeg_Before_System_Fallbacks()
+    public void AppServices_Searches_External_FFmpeg_Install_Locations()
     {
         var code = File.ReadAllText(FindRepoFilePath("src", "EzShot.App", "Services", "AppServices.cs"));
 
-        Assert.Contains("GetBundledFfmpegPath()", code);
-        Assert.Contains("AppContext.BaseDirectory", code);
-        Assert.Contains("\"tools\"", code);
-        Assert.Contains("\"ffmpeg\"", code);
-        AssertAppearsBefore(code, "GetBundledFfmpegPath()", "FindExecutableOnPath(\"ffmpeg.exe\")");
+        Assert.Contains("FindExecutableOnPath(\"ffmpeg.exe\")", code);
+        Assert.Contains(@"C:\ffmpeg\bin\ffmpeg.exe", code);
+        Assert.Contains("\"WinGet\"", code);
+        Assert.Contains("\"Links\"", code);
+        Assert.Contains("\"WindowsApps\"", code);
+        Assert.DoesNotContain("GetBundledFfmpegPath()", code);
+        Assert.DoesNotContain("AppContext.BaseDirectory", code);
     }
 
     [Fact]
-    public void Installer_Script_Includes_Prerequisites_App_FFmpeg_And_Licenses()
+    public void Installer_Script_Uses_Online_Bootstrap_For_Runtime_And_FFmpeg()
     {
         var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
 
-        Assert.Contains("windowsdesktop-runtime-8.0-win-x64.exe", installer);
-        Assert.Contains("WindowsAppRuntimeInstall-x64.exe", installer);
-        Assert.Contains("tools\\ffmpeg\\ffmpeg.exe", installer);
+        Assert.DoesNotContain("windowsdesktop-runtime-8.0-win-x64.exe", installer);
+        Assert.DoesNotContain("WindowsAppRuntimeInstall-x64.exe", installer);
+        Assert.DoesNotContain("tools\\ffmpeg\\ffmpeg.exe", installer);
+        Assert.DoesNotContain("Source: \"{#FfmpegDir}", installer);
+        Assert.DoesNotContain("DestDir: \"{app}\\licenses\\ffmpeg", installer);
+        Assert.Contains("tools\\ffmpeg", installer);
         Assert.Contains("licenses\\ffmpeg", installer);
+        Assert.Contains("[InstallDelete]", installer);
+        Assert.Contains("Install-EzShotDependencies.ps1", installer);
+        Assert.Contains("DestDir: \"{tmp}\"", installer);
+        Assert.Contains("Flags: deleteafterinstall", installer);
+        Assert.Contains("{sys}\\WindowsPowerShell\\v1.0\\powershell.exe", installer);
+        Assert.Contains("-WindowStyle Hidden", installer);
+        Assert.Contains("StatusMsg: \"필수 구성 요소를 온라인으로 설치하는 중입니다...\"", installer);
+        Assert.Contains("Flags: waituntilterminated", installer);
+        Assert.DoesNotContain("runhidden", installer);
+        Assert.DoesNotContain("Flags: dontcopy", installer);
+        Assert.DoesNotContain("PrepareToInstall", installer);
+        Assert.DoesNotContain("ExtractTemporaryFile('Install-EzShotDependencies.ps1')", installer);
+        Assert.DoesNotContain("필수 구성 요소 설치에 실패했습니다", installer);
         Assert.Contains("EzShot.App.exe", installer);
         Assert.Contains("OutputBaseFilename=EzShotSetup", installer);
         Assert.DoesNotContain("NeedsDotNetDesktopRuntime", installer);
@@ -87,18 +105,167 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
-    public void Lightweight_Installer_Build_Script_Verifies_Prerequisites_And_Cleans_Publish_Output()
+    public void Installer_Script_Uses_Admin_Program_Files_Install_Mode()
+    {
+        var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
+
+        Assert.Contains(@"DefaultDirName={autopf}\{#MyAppName}", installer);
+        Assert.Contains("PrivilegesRequired=admin", installer);
+        Assert.Contains("ArchitecturesAllowed=x64os", installer);
+        Assert.Contains("ArchitecturesInstallIn64BitMode=x64os", installer);
+        Assert.DoesNotContain("ArchitecturesAllowed=x64" + Environment.NewLine, installer);
+        Assert.DoesNotContain("ArchitecturesInstallIn64BitMode=x64" + Environment.NewLine, installer);
+        Assert.DoesNotContain("PrivilegesRequired=lowest", installer);
+    }
+
+    [Fact]
+    public void Installer_Script_Stops_Running_EzShot_Before_Install_And_Uninstall()
+    {
+        var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
+
+        Assert.Contains("CloseApplications=force", installer);
+        Assert.Contains("CloseApplicationsFilter={#MyAppExeName}", installer);
+        Assert.Contains("RestartApplications=no", installer);
+        Assert.Contains("StopEzShotProcessForSetup", installer);
+        Assert.Contains("CurStepChanged(CurStep: TSetupStep)", installer);
+        Assert.Contains("CurStep = ssInstall", installer);
+        Assert.Contains("CurUninstallStepChanged(CurUninstallStep: TUninstallStep)", installer);
+        Assert.Contains("CurUninstallStep = usUninstall", installer);
+        Assert.Contains("taskkill.exe", installer);
+        Assert.Contains("/IM \"{#MyAppExeName}\" /T", installer);
+        Assert.Contains("/IM \"{#MyAppExeName}\" /T /F", installer);
+        Assert.Contains("Sleep(1500)", installer);
+        AssertAppearsBefore(installer, "/IM \"{#MyAppExeName}\" /T", "/IM \"{#MyAppExeName}\" /T /F");
+    }
+
+    [Fact]
+    public void Installer_Script_Offers_Optional_Shared_Dependency_Removal_On_Uninstall()
+    {
+        var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
+
+        Assert.Contains("Uninstall-EzShotDependencies.ps1", installer);
+        Assert.Contains("DestDir: \"{app}\"", installer);
+        Assert.Contains("[UninstallRun]", installer);
+        Assert.Contains("ShouldRemoveSharedDependencies", installer);
+        Assert.Contains("RunOnceId: \"RemoveEzShotSharedDependencies\"", installer);
+        Assert.Contains("RemoveSharedDependenciesOnUninstall", installer);
+        Assert.Contains("InitializeUninstall(): Boolean", installer);
+        Assert.Contains("MsgBox(", installer);
+        Assert.Contains("MB_YESNO", installer);
+        Assert.Contains("MB_DEFBUTTON2", installer);
+        Assert.Contains(".NET Desktop Runtime 8", installer);
+        Assert.Contains("Windows App Runtime 1.8", installer);
+        Assert.Contains("FFmpeg", installer);
+        Assert.Contains("다른 프로그램", installer);
+        Assert.DoesNotContain("Check: ShouldRemoveSharedDependencies", GetInstallerRunSection(installer));
+    }
+
+    [Fact]
+    public void Uninstall_Bootstrap_Script_Removes_Runtime_And_FFmpeg_With_Winget_Best_Effort()
+    {
+        var script = File.ReadAllText(FindRepoFilePath("installer", "bootstrap", "Uninstall-EzShotDependencies.ps1"));
+
+        Assert.Contains("Get-Command 'winget.exe'", script);
+        Assert.Contains("Microsoft.DotNet.DesktopRuntime.8", script);
+        Assert.Contains("Microsoft.WindowsAppRuntime.1.8", script);
+        Assert.Contains("BtbN.FFmpeg.LGPL.8.1", script);
+        Assert.Contains("Invoke-RegistryUninstallByDisplayNamePattern", script);
+        Assert.Contains("Microsoft Windows Desktop Runtime - 8.*(x64)*", script);
+        Assert.Contains("Get-AppxPackage -AllUsers -Name 'Microsoft.WindowsAppRuntime.1.8'", script);
+        Assert.Contains("Remove-AppxPackage", script);
+        Assert.Contains("uninstall", script);
+        Assert.Contains("--id", script);
+        Assert.Contains("-e", script);
+        Assert.Contains("--silent", script);
+        Assert.Contains("--disable-interactivity", script);
+        Assert.Contains("--accept-source-agreements", script);
+        Assert.Contains("--source", script);
+        Assert.Contains("winget", script);
+        Assert.Contains("EzShotDependencyUninstall.log", script);
+        Assert.Contains("Exit code:", script);
+        Assert.Contains("catch", script);
+        Assert.DoesNotContain("throw", script);
+    }
+
+    [Fact]
+    public void Lightweight_Installer_Build_Script_Does_Not_Require_External_Runtime_Or_FFmpeg_Binaries()
     {
         var script = File.ReadAllText(FindRepoFilePath("scripts", "Build-LightweightInstaller.ps1"));
 
-        Assert.Contains("Get-AuthenticodeSignature", script);
-        Assert.Contains("O=Microsoft Corporation", script);
+        Assert.DoesNotContain("Get-AuthenticodeSignature", script);
+        Assert.DoesNotContain("O=Microsoft Corporation", script);
+        Assert.DoesNotContain("Assert-MicrosoftSignedInstaller", script);
+        Assert.DoesNotContain("Verify-FfmpegLgpl.ps1", script);
+        Assert.DoesNotContain("windowsdesktop-runtime-8.0-win-x64.exe", script);
+        Assert.DoesNotContain("WindowsAppRuntimeInstall-x64.exe", script);
+        Assert.DoesNotContain("FfmpegPath", script);
+        Assert.DoesNotContain("LicenseDirectory", script);
+        Assert.Contains("Stop-PublishOutputEzShotProcesses", script);
+        Assert.Contains("Get-Process -Name 'EzShot.App'", script);
         Assert.Contains("Clear-PublishOutputDirectory", script);
         Assert.Contains("Get-RepoChildPath", script);
         Assert.Contains("Remove-Item -LiteralPath $safePath -Recurse -Force", script);
-        AssertAppearsBefore(script, "Assert-MicrosoftSignedInstaller -Path $dotNetRuntimeInstaller", "dotnet publish");
+        AssertAppearsBefore(script, "Stop-PublishOutputEzShotProcesses -Path $publishOutputDirectory", "Clear-PublishOutputDirectory -Path $publishOutputDirectory");
         AssertAppearsBefore(script, "Clear-PublishOutputDirectory -Path $publishOutputDirectory", "dotnet publish");
-        AssertAppearsBefore(script, "scripts\\Verify-FfmpegLgpl.ps1", "dotnet publish");
+    }
+
+    [Fact]
+    public void Online_Bootstrap_Script_Installs_Missing_Runtime_And_LGPL_FFmpeg()
+    {
+        var script = File.ReadAllText(FindRepoFilePath("installer", "bootstrap", "Install-EzShotDependencies.ps1"));
+
+        Assert.Contains("Test-DotNetDesktopRuntime8Installed", script);
+        Assert.Contains("Test-WindowsAppRuntime18Installed", script);
+        Assert.Contains("Test-FfmpegInstalled", script);
+        Assert.Contains("https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/8.0/releases.json", script);
+        Assert.Contains("https://aka.ms/windowsappsdk/1.8/1.8.260529003/windowsappruntimeinstall-x64.exe", script);
+        Assert.Contains("BtbN.FFmpeg.LGPL.8.1", script);
+        Assert.Contains("--accept-package-agreements", script);
+        Assert.Contains("--accept-source-agreements", script);
+        Assert.Contains("--disable-interactivity", script);
+        Assert.Contains("WaitForExit", script);
+        Assert.Contains("Download timed out", script);
+        Assert.Contains("Install timed out", script);
+        Assert.Contains("h264_mf", script);
+        Assert.Contains("EzShotBootstrap.log", script);
+        Assert.DoesNotContain("Gyan.FFmpeg", script);
+        Assert.DoesNotContain("BtbN.FFmpeg.GPL", script);
+    }
+
+    [Fact]
+    public void Online_Bootstrap_Script_Shows_Visible_Progress_Window()
+    {
+        var script = File.ReadAllText(FindRepoFilePath("installer", "bootstrap", "Install-EzShotDependencies.ps1"));
+
+        Assert.Contains("Start-ProgressWindow", script);
+        Assert.Contains("Set-BootstrapProgress", script);
+        Assert.Contains("Close-ProgressWindow", script);
+        Assert.Contains("Show-BootstrapFailure", script);
+        Assert.Contains("System.Windows.Forms", script);
+        Assert.Contains("System.Windows.Forms.ProgressBar", script);
+        Assert.Contains("System.Windows.Forms.Label", script);
+        Assert.Contains("Application]::DoEvents", script);
+        Assert.Contains("-Percent 35", script);
+        Assert.Contains("-Percent 60", script);
+        Assert.Contains("-Percent 90", script);
+        Assert.Contains("-Percent 100", script);
+        Assert.Contains("DotNetInstall", script);
+        Assert.Contains("WindowsAppRuntimeInstall", script);
+        Assert.Contains("FfmpegInstall", script);
+    }
+
+    [Fact]
+    public void Lightweight_Installer_Build_Script_Resolves_Inno_Setup_From_Standard_Locations()
+    {
+        var script = File.ReadAllText(FindRepoFilePath("scripts", "Build-LightweightInstaller.ps1"));
+
+        Assert.Contains("Resolve-InnoCompilerPath", script);
+        Assert.Contains("ProgramFiles(x86)", script);
+        Assert.Contains("ProgramFiles", script);
+        Assert.Contains("LOCALAPPDATA", script);
+        Assert.Contains("Programs", script);
+        Assert.Contains(@"Inno Setup 6\ISCC.exe", script);
+        AssertAppearsBefore(script, "$resolvedInnoCompilerPath = Resolve-InnoCompilerPath", "& $resolvedInnoCompilerPath 'installer\\EzShot.iss'");
     }
 
     [Fact]
@@ -116,6 +283,9 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("https://ffmpeg.org/releases/ffmpeg-", script);
         Assert.Contains("exact official FFmpeg release source archive URL", script);
         Assert.Contains("ffmpeg version", script);
+        Assert.Contains("RawVersion", script);
+        Assert.Contains("TrimStart('n', 'N')", script);
+        Assert.Contains("ReleaseVersion", script);
         Assert.Contains("version must match bundled FFmpeg binary version", script);
     }
 
@@ -128,6 +298,24 @@ public sealed class DeploymentPackagingTests
             sourceSha256: new string('a', 64));
         var fakeFfmpegPath = workspace.WriteFakeFfmpeg(
             versionOutput: "ffmpeg version 7.1.1 Copyright",
+            encodersOutput: " V..... h264_mf MediaFoundation H.264 encoder",
+            filtersOutput: " ... palettegen        V->V\n ... paletteuse        VV->V");
+
+        var result = RunPowerShellScript(fakeFfmpegPath, workspace.LicenseDirectory);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("FFmpeg LGPL verification passed.", result.Output);
+    }
+
+    [Fact]
+    public void FFmpeg_Verification_Script_Passes_For_N_Prefixed_Release_Build_With_Date_Suffix()
+    {
+        using var workspace = ScriptTestWorkspace.Create();
+        workspace.WriteLicenseFiles(
+            sourceUrl: "https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz",
+            sourceSha256: new string('a', 64));
+        var fakeFfmpegPath = workspace.WriteFakeFfmpeg(
+            versionOutput: "ffmpeg version n8.1.2-20260624 Copyright",
             encodersOutput: " V..... h264_mf MediaFoundation H.264 encoder",
             filtersOutput: " ... palettegen        V->V\n ... paletteuse        VV->V");
 
@@ -217,6 +405,15 @@ public sealed class DeploymentPackagingTests
         Assert.True(firstIndex >= 0, $"'{first}' was not found.");
         Assert.True(secondIndex >= 0, $"'{second}' was not found.");
         Assert.True(firstIndex < secondIndex, $"'{first}' should appear before '{second}'.");
+    }
+
+    private static string GetInstallerRunSection(string installer)
+    {
+        var runStart = installer.IndexOf("[Run]", StringComparison.Ordinal);
+        Assert.True(runStart >= 0, "[Run] section was not found.");
+
+        var nextSectionStart = installer.IndexOf("\n[", runStart + "[Run]".Length, StringComparison.Ordinal);
+        return nextSectionStart < 0 ? installer[runStart..] : installer[runStart..nextSectionStart];
     }
 
     private static string GetProfilePropertyValue(XDocument profile, string propertyName)
