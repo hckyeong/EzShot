@@ -1,1 +1,1 @@
-PLACEHOLDER: replace this line with the exact HTTPS FFmpeg source archive URL matching the bundled binary.
+﻿https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz

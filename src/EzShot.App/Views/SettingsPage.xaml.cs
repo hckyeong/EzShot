@@ -7,6 +7,7 @@ namespace EzShot.App.Views;
 
 public sealed partial class SettingsPage : Page
 {
+    private readonly StartupRegistrationService _startupRegistration = AppServices.StartupRegistration;
     private AppSettings _settings;
     private bool _isLoading;
 
@@ -21,6 +22,7 @@ public sealed partial class SettingsPage : Page
     {
         _isLoading = true;
         SelectFrameRate(_settings.RecordingFrameRate);
+        StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
         RefreshHotkeyButtons();
         _isLoading = false;
     }
@@ -37,6 +39,29 @@ public sealed partial class SettingsPage : Page
             && frameRate > 0)
         {
             await SaveSettingsAsync(_settings with { RecordingFrameRate = frameRate });
+        }
+    }
+
+    private async void StartWithWindowsToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading)
+        {
+            return;
+        }
+
+        var startWithWindows = StartWithWindowsToggleSwitch.IsOn;
+
+        try
+        {
+            _startupRegistration.SetRegistered(startWithWindows);
+            await SaveSettingsAsync(_settings with { StartWithWindows = startWithWindows });
+        }
+        catch (Exception ex)
+        {
+            _isLoading = true;
+            StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
+            _isLoading = false;
+            SettingsStatusText.Text = $"시작프로그램 설정에 실패했습니다. {ex.Message}";
         }
     }
 
@@ -114,6 +139,7 @@ public sealed partial class SettingsPage : Page
         await AppServices.SaveSettingsAsync(settings);
         RefreshHotkeyButtons();
         SelectFrameRate(_settings.RecordingFrameRate);
+        StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
         (AppServices.MainWindow as EzShot.App.MainWindow)?.RefreshGlobalHotkeys();
         SettingsStatusText.Text = "설정이 저장되었습니다.";
     }

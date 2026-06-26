@@ -1,10 +1,9 @@
 param(
     [string] $Configuration = 'Release',
     [string] $RuntimeIdentifier = 'win-x64',
-    [string] $FfmpegPath = 'third_party\ffmpeg\bin\ffmpeg.exe',
-    [string] $LicenseDirectory = 'third_party\ffmpeg\licenses',
     [string] $PublishProfile = 'win-x64-lightweight',
-    [string] $InnoCompilerPath = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+    [string] $InnoCompilerPath = '',
+    [string] $WindowsSdkPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,29 +11,9 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $repoRoot
 
-$dotNetRuntimeInstaller = Join-Path $repoRoot 'installer\prerequisites\windowsdesktop-runtime-8.0-win-x64.exe'
-$windowsAppRuntimeInstaller = Join-Path $repoRoot 'installer\prerequisites\WindowsAppRuntimeInstall-x64.exe'
 $publishOutputDirectory = Join-Path $repoRoot 'artifacts\publish\EzShot-win-x64'
-
-function Assert-FileExists([string] $Path, [string] $Description) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "Missing $Description`: $Path"
-    }
-}
-
-function Assert-MicrosoftSignedInstaller([string] $Path, [string] $Description) {
-    Assert-FileExists -Path $Path -Description $Description
-
-    $signature = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($signature.Status -ne 'Valid') {
-        throw "$Description is not signed with a valid Authenticode signature: $Path"
-    }
-
-    $subject = $signature.SignerCertificate.Subject
-    if ($subject -notmatch 'O=Microsoft Corporation') {
-        throw "$Description must be signed by Microsoft Corporation. Actual signer: $subject"
-    }
-}
+$dotNetDesktopRuntimeInstallerPath = Join-Path $repoRoot 'installer\prerequisites\windowsdesktop-runtime-8.0-win-x64.exe'
+$windowsAppRuntimeInstallerPath = Join-Path $repoRoot 'installer\prerequisites\WindowsAppRuntimeInstall-x64.exe'
 
 function Get-RepoChildPath([string] $Path, [string] $Description) {
     $fullPath = [System.IO.Path]::GetFullPath($Path)
@@ -55,33 +34,104 @@ function Clear-PublishOutputDirectory([string] $Path) {
     }
 }
 
-Assert-MicrosoftSignedInstaller -Path $dotNetRuntimeInstaller -Description '.NET Desktop Runtime installer'
-Assert-MicrosoftSignedInstaller -Path $windowsAppRuntimeInstaller -Description 'Windows App Runtime installer'
+function Stop-PublishOutputEzShotProcesses([string] $Path) {
+    $safePath = Get-RepoChildPath -Path $Path -Description 'Publish output directory'
+    $safePathWithSeparator = $safePath.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
 
-if (-not (Test-Path -LiteralPath $InnoCompilerPath)) {
-    throw "Inno Setup compiler was not found: $InnoCompilerPath"
+    Get-Process -Name 'EzShot.App' -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Path -and $_.Path.StartsWith($safePathWithSeparator, [System.StringComparison]::OrdinalIgnoreCase)
+        } |
+        Stop-Process -Force
 }
 
-& powershell -NoProfile -File 'scripts\Verify-FfmpegLgpl.ps1' `
-    -FfmpegPath $FfmpegPath `
-    -LicenseDirectory $LicenseDirectory
+function Resolve-InnoCompilerPath([string] $RequestedPath) {
+    if (-not [string]::IsNullOrWhiteSpace($RequestedPath)) {
+        if (Test-Path -LiteralPath $RequestedPath -PathType Leaf) {
+            return $RequestedPath
+        }
 
-if ($LASTEXITCODE -ne 0) {
-    throw "FFmpeg LGPL verification failed with exit code $LASTEXITCODE"
+        throw "Inno Setup compiler was not found: $RequestedPath"
+    }
+
+    $candidateRoots = @(
+        ${env:ProgramFiles(x86)},
+        $env:ProgramFiles,
+        (Join-Path $env:LOCALAPPDATA 'Programs')
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+
+    foreach ($root in $candidateRoots) {
+        $candidate = Join-Path $root 'Inno Setup 6\ISCC.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return $candidate
+        }
+    }
+
+    throw "Inno Setup compiler was not found. Install Inno Setup 6 or pass -InnoCompilerPath."
 }
 
+function Resolve-WindowsSdkPath([string] $RequestedPath) {
+    if (-not [string]::IsNullOrWhiteSpace($RequestedPath)) {
+        if (Test-Path -LiteralPath $RequestedPath -PathType Container) {
+            return $RequestedPath
+        }
+
+        throw "Windows SDK path was not found: $RequestedPath"
+    }
+
+    $candidateRoots = @(
+        ${env:ProgramFiles(x86)},
+        $env:ProgramFiles
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+
+    foreach ($root in $candidateRoots) {
+        $candidate = Join-Path $root 'Windows Kits\10'
+        if (Test-Path -LiteralPath $candidate -PathType Container) {
+            return $candidate
+        }
+    }
+
+    throw "Windows SDK path was not found. Install Windows 10/11 SDK or pass -WindowsSdkPath."
+}
+
+function Assert-MicrosoftSignedInstaller([string] $Path, [string] $Description) {
+    $safePath = Get-RepoChildPath -Path $Path -Description $Description
+    if (-not (Test-Path -LiteralPath $safePath -PathType Leaf)) {
+        throw "$Description was not found: $safePath"
+    }
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $safePath
+    if ($signature.Status -ne 'Valid') {
+        throw "$Description signature is not valid: $safePath"
+    }
+
+    if ($signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        throw "$Description signer is not Microsoft Corporation: $safePath"
+    }
+}
+
+$resolvedInnoCompilerPath = Resolve-InnoCompilerPath -RequestedPath $InnoCompilerPath
+$resolvedWindowsSdkPath = Resolve-WindowsSdkPath -RequestedPath $WindowsSdkPath
+
+Assert-MicrosoftSignedInstaller -Path $dotNetDesktopRuntimeInstallerPath -Description '.NET Desktop Runtime 8 installer'
+Assert-MicrosoftSignedInstaller -Path $windowsAppRuntimeInstallerPath -Description 'Windows App Runtime 1.8 installer'
+
+Stop-PublishOutputEzShotProcesses -Path $publishOutputDirectory
 Clear-PublishOutputDirectory -Path $publishOutputDirectory
 
 dotnet publish 'src\EzShot.App\EzShot.App.csproj' `
     -c $Configuration `
     -r $RuntimeIdentifier `
-    -p:PublishProfile=$PublishProfile
+    -p:PublishProfile=$PublishProfile `
+    "-p:TargetPlatformSdkPath=$resolvedWindowsSdkPath" `
+    "-p:WindowsSdkPath=$resolvedWindowsSdkPath" `
+    -p:TargetPlatformDisplayName=Windows
 
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
 }
 
-& $InnoCompilerPath 'installer\EzShot.iss'
+& $resolvedInnoCompilerPath 'installer\EzShot.iss'
 
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compiler failed with exit code $LASTEXITCODE"

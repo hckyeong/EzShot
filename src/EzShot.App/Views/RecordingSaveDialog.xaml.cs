@@ -20,7 +20,6 @@ namespace EzShot.App.Views;
 
 public sealed partial class RecordingSaveDialog : Window
 {
-    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(1200, 620);
     private static readonly Color TitleBarSurfaceColor = Color.FromArgb(255, 32, 32, 32);
     private static readonly Color TitleBarButtonForegroundColor = Color.FromArgb(255, 255, 255, 255);
     private static readonly Color TitleBarButtonHoverBackgroundColor = Color.FromArgb(255, 45, 45, 45);
@@ -87,8 +86,9 @@ public sealed partial class RecordingSaveDialog : Window
         }
         ApplyIntegratedTitleBar();
 
-        AppWindow.Resize(InitialWindowSize);
-        RestoreLastClosedPosition();
+        var initialWindowSize = WindowSizingPolicy.GetRecordingSaveWindowSize(AppWindow, _lastClosedPosition);
+        AppWindow.Resize(initialWindowSize);
+        RestoreLastClosedPosition(initialWindowSize);
 
         _duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
         _sourceRect = sourceRect;
@@ -352,14 +352,14 @@ public sealed partial class RecordingSaveDialog : Window
         _lastClosedPosition = AppWindow.Position;
     }
 
-    private void RestoreLastClosedPosition()
+    private void RestoreLastClosedPosition(SizeInt32 initialWindowSize)
     {
         if (_lastClosedPosition is null)
         {
             return;
         }
 
-        MoveToResolvedLastClosedPosition(_lastClosedPosition.Value, InitialWindowSize);
+        MoveToResolvedLastClosedPosition(_lastClosedPosition.Value, initialWindowSize);
     }
 
     private void MoveToResolvedLastClosedPosition(PointInt32 savedPosition, SizeInt32 windowSize)

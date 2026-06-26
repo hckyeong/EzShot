@@ -23,6 +23,8 @@ public static class AppServices
 
     public static DisplayMonitorService DisplayMonitors { get; } = new();
 
+    public static StartupRegistrationService StartupRegistration { get; } = new();
+
     public static TempRecordingStore RecordingStore { get; } = new(
         Path.Combine(Path.GetTempPath(), "EzShot", "Recordings"));
 
@@ -75,15 +77,12 @@ public static class AppServices
             return pathCommand;
         }
 
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var commonPaths = new[]
         {
             @"C:\ffmpeg\bin\ffmpeg.exe",
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Microsoft",
-                "WinGet",
-                "Packages",
-                "ffmpeg.exe")
+            Path.Combine(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
+            Path.Combine(localAppData, "Microsoft", "WindowsApps", "ffmpeg.exe")
         };
 
         return commonPaths.FirstOrDefault(File.Exists);

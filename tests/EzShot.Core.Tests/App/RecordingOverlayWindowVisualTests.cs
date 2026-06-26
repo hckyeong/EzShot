@@ -250,8 +250,8 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("<Window", xaml);
         Assert.Contains("Title=\"\"", xaml);
         Assert.DoesNotContain("<ContentDialog", xaml);
-        Assert.Contains("new SizeInt32(1200, 620)", code);
-        Assert.Contains("AppWindow.Resize", code);
+        Assert.Contains("WindowSizingPolicy.GetRecordingSaveWindowSize(AppWindow, _lastClosedPosition)", code);
+        Assert.Contains("AppWindow.Resize(initialWindowSize);", code);
         Assert.Contains("ApplyIntegratedTitleBar();", code);
         Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
         Assert.Contains("SetTitleBar(WindowTitleBar);", code);
@@ -322,15 +322,16 @@ public sealed class RecordingOverlayWindowVisualTests
         var closedMethod = ExtractMethod(code, "private void RecordingSaveDialog_Closed");
 
         Assert.Contains("private static PointInt32? _lastClosedPosition;", code);
-        Assert.Contains("RestoreLastClosedPosition();", code);
+        Assert.Contains("RestoreLastClosedPosition(initialWindowSize);", code);
         Assert.Contains("SaveLastClosedPosition();", closedMethod);
         Assert.Contains("_lastClosedPosition = AppWindow.Position;", code);
         Assert.Contains("WindowPlacementPolicy.ResolveVisibleBounds", code);
         Assert.Contains("AppServices.DisplayMonitors.GetMonitors()", code);
         Assert.Contains("MoveToResolvedLastClosedPosition", code);
+        Assert.Contains("MoveToResolvedLastClosedPosition(_lastClosedPosition.Value, initialWindowSize);", code);
         Assert.True(
-            code.IndexOf("AppWindow.Resize(InitialWindowSize);", StringComparison.Ordinal)
-            < code.IndexOf("RestoreLastClosedPosition();", StringComparison.Ordinal));
+            code.IndexOf("AppWindow.Resize(initialWindowSize);", StringComparison.Ordinal)
+            < code.IndexOf("RestoreLastClosedPosition(initialWindowSize);", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -349,6 +350,7 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
         Assert.Contains("SetTitleBar(HiddenTitleBar);", code);
         Assert.Contains("SetBorderAndTitleBar(true, false)", code);
+        Assert.Contains("WindowSizingPolicy.GetRecordingSaveProgressWindowSize(AppWindow)", code);
         Assert.Contains("UpdateProgress(FfmpegProgress progress)", code);
         Assert.Contains("Math.Clamp(progress.Percentage", code);
         Assert.DoesNotContain("VirtualKey.Escape", code);

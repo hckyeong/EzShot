@@ -34,6 +34,8 @@ Name: "desktopicon"; Description: "바탕화면 바로가기 만들기"; GroupDe
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "prerequisites\windowsdesktop-runtime-8.0-win-x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "prerequisites\WindowsAppRuntimeInstall-x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "bootstrap\Install-EzShotDependencies.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "bootstrap\Uninstall-EzShotDependencies.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -50,7 +52,7 @@ Type: filesandordirs; Name: "{app}\tools\ffmpeg"
 Type: filesandordirs; Name: "{app}\licenses\ffmpeg"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{tmp}\Install-EzShotDependencies.ps1"""; StatusMsg: "필수 구성 요소를 온라인으로 설치하는 중입니다..."; Flags: waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{tmp}\Install-EzShotDependencies.ps1"""; StatusMsg: "필수 구성 요소를 설치하는 중입니다..."; Flags: waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} 실행"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -78,6 +80,11 @@ end;
 function ShouldRemoveSharedDependencies(): Boolean;
 begin
   Result := RemoveSharedDependenciesOnUninstall;
+end;
+
+procedure RemoveEzShotStartupRegistration();
+begin
+  RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EzShot');
 end;
 
 function InitializeUninstall(): Boolean;
@@ -115,5 +122,10 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     StopEzShotProcessForSetup();
+  end;
+
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RemoveEzShotStartupRegistration();
   end;
 end;

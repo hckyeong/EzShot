@@ -64,8 +64,8 @@
                         MinWidth="112"
                         SelectedIndex="0"
                         SelectionChanged="ToolSelector_SelectionChanged">
-                        <ComboBoxItem Content="펜" Tag="Pen" />
-                        <ComboBoxItem Content="형광펜" Tag="Highlighter" />
+                        <ComboBoxItem Content="펜" Tag="Pen" Tapped="ToolSelectorItem_Tapped" />
+                        <ComboBoxItem Content="형광펜" Tag="Highlighter" Tapped="ToolSelectorItem_Tapped" />
                     </ComboBox>
 
                     <ComboBox
@@ -73,9 +73,9 @@
                         MinWidth="112"
                         SelectedIndex="0"
                         SelectionChanged="ToolSelector_SelectionChanged">
-                        <ComboBoxItem Content="사각형" Tag="Rectangle" />
-                        <ComboBoxItem Content="원형" Tag="Ellipse" />
-                        <ComboBoxItem Content="화살표" Tag="Arrow" />
+                        <ComboBoxItem Content="사각형" Tag="Rectangle" Tapped="ToolSelectorItem_Tapped" />
+                        <ComboBoxItem Content="원형" Tag="Ellipse" Tapped="ToolSelectorItem_Tapped" />
+                        <ComboBoxItem Content="화살표" Tag="Arrow" Tapped="ToolSelectorItem_Tapped" />
                     </ComboBox>
 
                     <ComboBox
@@ -83,8 +83,8 @@
                         MinWidth="132"
                         SelectedIndex="0"
                         SelectionChanged="ToolSelector_SelectionChanged">
-                        <ComboBoxItem Content="픽셀 지우개" Tag="PixelEraser" />
-                        <ComboBoxItem Content="획 지우개" Tag="StrokeEraser" />
+                        <ComboBoxItem Content="픽셀 지우개" Tag="PixelEraser" Tapped="ToolSelectorItem_Tapped" />
+                        <ComboBoxItem Content="획 지우개" Tag="StrokeEraser" Tapped="ToolSelectorItem_Tapped" />
                     </ComboBox>
 
                     <ToggleButton

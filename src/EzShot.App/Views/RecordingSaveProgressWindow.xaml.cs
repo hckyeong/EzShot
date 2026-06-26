@@ -1,14 +1,12 @@
+using EzShot.App.Services;
 using EzShot.Infrastructure.Recording;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using Windows.Graphics;
 
 namespace EzShot.App.Views;
 
 public sealed partial class RecordingSaveProgressWindow : Window
 {
-    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(440, 180);
-
     public RecordingSaveProgressWindow()
     {
         InitializeComponent();
@@ -20,7 +18,7 @@ public sealed partial class RecordingSaveProgressWindow : Window
             presenter.IsAlwaysOnTop = true;
         }
 
-        AppWindow.Resize(InitialWindowSize);
+        AppWindow.Resize(WindowSizingPolicy.GetRecordingSaveProgressWindowSize(AppWindow));
     }
 
     public void UpdateProgress(FfmpegProgress progress)

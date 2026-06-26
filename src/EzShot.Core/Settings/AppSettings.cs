@@ -25,4 +25,6 @@ public sealed record AppSettings
     public bool CopyScreenshotToClipboard { get; init; } = true;
 
     public bool IncludeSystemAudio { get; init; }
+
+    public bool StartWithWindows { get; init; }
 }

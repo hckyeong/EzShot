@@ -4,7 +4,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Runtime.InteropServices;
-using Windows.Graphics;
 using WinRT.Interop;
 
 namespace EzShot.App;
@@ -12,7 +11,6 @@ namespace EzShot.App;
 public sealed partial class MainWindow : Window
 {
     private const int WmHotkey = 0x0312;
-    private static readonly SizeInt32 InitialWindowSize = new SizeInt32(540, 435);
 
     private readonly HotkeyRegistrationManager _hotkeyRegistrationManager = new();
     private readonly SubclassProc _subclassProc;
@@ -32,7 +30,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
 
-        AppWindow.Resize(InitialWindowSize);
+        AppWindow.Resize(WindowSizingPolicy.GetMainWindowSize(AppWindow));
         AppWindow.SetIcon(GetAppIconPath());
         AppWindow.Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;

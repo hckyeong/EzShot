@@ -1,19 +1,34 @@
-param()
+﻿param(
+    [switch] $ConsoleMode
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $logPath = Join-Path $env:TEMP 'EzShotBootstrap.log'
-$downloadTimeoutSeconds = 600
+$progressStatePath = Join-Path $env:TEMP 'EzShotBootstrap.progress.json'
+$progressWindowScriptPath = Join-Path $env:TEMP 'Show-EzShotBootstrapProgress.ps1'
 $installTimeoutSeconds = 900
-$script:progressForm = $null
-$script:progressStatusLabel = $null
-$script:progressPercentLabel = $null
-$script:progressBar = $null
+$bootstrapDirectory = if ([string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+    Split-Path -Parent $PSCommandPath
+}
+else {
+    $PSScriptRoot
+}
+$script:progressProcess = $null
 
 function Write-BootstrapLog([string] $Message) {
     $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     "[$timestamp] $Message" | Add-Content -LiteralPath $logPath -Encoding UTF8
+}
+
+function Write-ConsoleProgress([int] $Percent, [string] $Message) {
+    if (-not $ConsoleMode) {
+        return
+    }
+
+    $timestamp = Get-Date -Format 'HH:mm:ss'
+    Write-Host "[$timestamp] $Percent% $Message"
 }
 
 function New-UiText([int[]] $CodePoints) {
@@ -43,57 +58,158 @@ function Get-UiText([string] $Key) {
     return $script:UiText[$Key]
 }
 
-function Start-ProgressWindow {
+function Set-BootstrapProgressState([int] $Percent, [string] $Message, [bool] $IsClosed = $false) {
+    $boundedPercent = [Math]::Max(0, [Math]::Min(100, $Percent))
+    $state = @{
+        Percent = $boundedPercent
+        Message = $Message
+        IsClosed = $IsClosed
+    } | ConvertTo-Json -Compress
+
+    $temporaryPath = "$progressStatePath.tmp"
     try {
-        Add-Type -AssemblyName System.Windows.Forms
-        Add-Type -AssemblyName System.Drawing
-        [System.Windows.Forms.Application]::EnableVisualStyles()
+        Set-Content -LiteralPath $temporaryPath -Value $state -Encoding UTF8
+        Move-Item -LiteralPath $temporaryPath -Destination $progressStatePath -Force
+    }
+    catch {
+        Write-BootstrapLog "Progress state update failed: $($_.Exception.Message)"
+    }
+}
 
-        $form = New-Object System.Windows.Forms.Form
-        $form.Text = Get-UiText 'Title'
-        $form.Width = 480
-        $form.Height = 160
-        $form.StartPosition = 'CenterScreen'
-        $form.FormBorderStyle = 'FixedDialog'
-        $form.MaximizeBox = $false
-        $form.MinimizeBox = $false
-        $form.TopMost = $true
+function Start-ProgressWindow {
+    if ($ConsoleMode) {
+        return
+    }
 
-        $statusLabel = New-Object System.Windows.Forms.Label
-        $statusLabel.Left = 22
-        $statusLabel.Top = 20
-        $statusLabel.Width = 420
-        $statusLabel.Height = 28
-        $statusLabel.Text = Get-UiText 'Initial'
+    try {
+        Set-BootstrapProgressState -Percent 0 -Message (Get-UiText 'Initial')
 
-        $progressBar = New-Object System.Windows.Forms.ProgressBar
-        $progressBar.Left = 22
-        $progressBar.Top = 58
-        $progressBar.Width = 420
-        $progressBar.Height = 22
-        $progressBar.Minimum = 0
-        $progressBar.Maximum = 100
-        $progressBar.Style = 'Continuous'
+        $progressWindowScript = @'
+param(
+    [string] $ProgressStatePath,
+    [string] $LogPath
+)
 
-        $percentLabel = New-Object System.Windows.Forms.Label
-        $percentLabel.Left = 22
-        $percentLabel.Top = 90
-        $percentLabel.Width = 420
-        $percentLabel.Height = 22
-        $percentLabel.Text = '0%'
-        $percentLabel.TextAlign = 'MiddleRight'
+$ErrorActionPreference = 'SilentlyContinue'
 
-        $form.Controls.Add($statusLabel)
-        $form.Controls.Add($progressBar)
-        $form.Controls.Add($percentLabel)
+function Write-ProgressWindowLog([string] $Message) {
+    try {
+        $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        "[$timestamp] progress-window $Message" | Add-Content -LiteralPath $LogPath -Encoding UTF8
+    }
+    catch {
+    }
+}
 
-        $script:progressForm = $form
-        $script:progressStatusLabel = $statusLabel
-        $script:progressPercentLabel = $percentLabel
-        $script:progressBar = $progressBar
+function New-ProgressWindowText([int[]] $CodePoints) {
+    return -join ($CodePoints | ForEach-Object { [char]$_ })
+}
 
-        $form.Show()
-        [System.Windows.Forms.Application]::DoEvents()
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = New-ProgressWindowText @(0x0045, 0x007A, 0x0053, 0x0068, 0x006F, 0x0074, 0x0020, 0xD544, 0xC218, 0x0020, 0xAD6C, 0xC131, 0x0020, 0xC694, 0xC18C, 0x0020, 0xC124, 0xCE58)
+    $form.Width = 480
+    $form.Height = 160
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.TopMost = $true
+
+    $statusLabel = New-Object System.Windows.Forms.Label
+    $statusLabel.Left = 22
+    $statusLabel.Top = 20
+    $statusLabel.Width = 420
+    $statusLabel.Height = 28
+    $statusLabel.Text = New-ProgressWindowText @(0xD544, 0xC218, 0x0020, 0xAD6C, 0xC131, 0x0020, 0xC694, 0xC18C, 0x0020, 0xD655, 0xC778, 0x0020, 0xC911, 0x002E, 0x002E, 0x002E)
+
+    $progressBar = New-Object System.Windows.Forms.ProgressBar
+    $progressBar.Left = 22
+    $progressBar.Top = 58
+    $progressBar.Width = 420
+    $progressBar.Height = 22
+    $progressBar.Minimum = 0
+    $progressBar.Maximum = 100
+    $progressBar.Style = 'Continuous'
+
+    $percentLabel = New-Object System.Windows.Forms.Label
+    $percentLabel.Left = 22
+    $percentLabel.Top = 90
+    $percentLabel.Width = 420
+    $percentLabel.Height = 22
+    $percentLabel.Text = '0%'
+    $percentLabel.TextAlign = 'MiddleRight'
+
+    $form.Controls.Add($statusLabel)
+    $form.Controls.Add($progressBar)
+    $form.Controls.Add($percentLabel)
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 250
+    $timer.Add_Tick({
+        try {
+            if (-not (Test-Path -LiteralPath $ProgressStatePath -PathType Leaf)) {
+                return
+            }
+
+            $state = Get-Content -LiteralPath $ProgressStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -eq $state) {
+                return
+            }
+
+            if ($state.IsClosed -eq $true) {
+                $timer.Stop()
+                $form.Close()
+                return
+            }
+
+            $percent = [Math]::Max(0, [Math]::Min(100, [int]$state.Percent))
+            $statusLabel.Text = [string]$state.Message
+            $percentLabel.Text = "$percent%"
+            $progressBar.Value = $percent
+        }
+        catch {
+            Write-ProgressWindowLog "update failed: $($_.Exception.Message)"
+        }
+    })
+
+    $form.Add_Shown({ $timer.Start() })
+    $form.Add_FormClosed({
+        $timer.Stop()
+        $timer.Dispose()
+    })
+
+    [System.Windows.Forms.Application]::Run($form)
+}
+catch {
+    Write-ProgressWindowLog "failed: $($_.Exception.Message)"
+}
+'@
+
+        Set-Content -LiteralPath $progressWindowScriptPath -Value $progressWindowScript -Encoding UTF8
+
+        $powerShellPath = (Get-Command 'powershell.exe' -ErrorAction Stop).Source
+        $script:progressProcess = Start-Process `
+            -FilePath $powerShellPath `
+            -ArgumentList @(
+                '-NoProfile',
+                '-WindowStyle',
+                'Hidden',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-File',
+                $progressWindowScriptPath,
+                '-ProgressStatePath',
+                $progressStatePath,
+                '-LogPath',
+                $logPath
+            ) `
+            -WindowStyle Hidden `
+            -PassThru
     }
     catch {
         Write-BootstrapLog "Progress window could not start: $($_.Exception.Message)"
@@ -103,20 +219,8 @@ function Start-ProgressWindow {
 function Set-BootstrapProgress([int] $Percent, [string] $Message) {
     $boundedPercent = [Math]::Max(0, [Math]::Min(100, $Percent))
     Write-BootstrapLog "$boundedPercent% $Message"
-
-    if ($null -eq $script:progressForm -or $script:progressForm.IsDisposed) {
-        return
-    }
-
-    try {
-        $script:progressStatusLabel.Text = $Message
-        $script:progressPercentLabel.Text = "$boundedPercent%"
-        $script:progressBar.Value = $boundedPercent
-        [System.Windows.Forms.Application]::DoEvents()
-    }
-    catch {
-        Write-BootstrapLog "Progress window update failed: $($_.Exception.Message)"
-    }
+    Write-ConsoleProgress -Percent $boundedPercent -Message $Message
+    Set-BootstrapProgressState -Percent $boundedPercent -Message $Message
 }
 
 function Show-BootstrapFailure([string] $Message) {
@@ -126,24 +230,24 @@ function Show-BootstrapFailure([string] $Message) {
 }
 
 function Close-ProgressWindow {
-    if ($null -eq $script:progressForm) {
+    if ($ConsoleMode) {
         return
     }
 
     try {
-        if (-not $script:progressForm.IsDisposed) {
-            $script:progressForm.Close()
-            $script:progressForm.Dispose()
+        Set-BootstrapProgressState -Percent 100 -Message (Get-UiText 'Completed') -IsClosed $true
+
+        if ($null -ne $script:progressProcess -and -not $script:progressProcess.HasExited) {
+            if (-not $script:progressProcess.WaitForExit(3000)) {
+                Stop-Process -Id $script:progressProcess.Id -Force -ErrorAction SilentlyContinue
+            }
         }
     }
     catch {
         Write-BootstrapLog "Progress window close failed: $($_.Exception.Message)"
     }
     finally {
-        $script:progressForm = $null
-        $script:progressStatusLabel = $null
-        $script:progressPercentLabel = $null
-        $script:progressBar = $null
+        $script:progressProcess = $null
     }
 }
 
@@ -176,8 +280,15 @@ function Test-DotNetDesktopRuntime8Installed {
 }
 
 function Test-WindowsAppRuntime18Installed {
-    $package = Get-AppxPackage -AllUsers -Name 'Microsoft.WindowsAppRuntime.1.8' -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+    try {
+        $package = Get-AppxPackage -AllUsers -Name 'Microsoft.WindowsAppRuntime.1.8' -ErrorAction Stop |
+            Select-Object -First 1
+    }
+    catch {
+        Write-BootstrapLog "Windows App Runtime all-users lookup failed: $($_.Exception.Message)"
+        $package = Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.1.8' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+    }
 
     return $null -ne $package
 }
@@ -213,41 +324,6 @@ function Test-FfmpegInstalled {
     return $encoders -match '\bh264_mf\b'
 }
 
-function Get-DotNetDesktopRuntimeInstallerUrl {
-    $metadataUrl = 'https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/8.0/releases.json'
-    $metadata = Invoke-RestMethod -Uri $metadataUrl
-    $latestRuntime = $metadata.'latest-runtime'
-    $release = $metadata.releases |
-        Where-Object { $_.runtime.version -eq $latestRuntime } |
-        Select-Object -First 1
-
-    if ($null -eq $release) {
-        throw 'Could not find the latest .NET 8 runtime from release metadata.'
-    }
-
-    $installer = $release.windowsdesktop.files |
-        Where-Object { $_.rid -eq 'win-x64' -and $_.name -eq 'windowsdesktop-runtime-win-x64.exe' } |
-        Select-Object -First 1
-
-    if ($null -eq $installer -or [string]::IsNullOrWhiteSpace($installer.url)) {
-        throw 'Could not find the .NET Desktop Runtime 8 x64 installer URL.'
-    }
-
-    return $installer.url
-}
-
-function Save-OnlineFile([string] $Uri, [string] $DestinationPath) {
-    Write-BootstrapLog "Download started: $Uri"
-    try {
-        Invoke-WebRequest -Uri $Uri -OutFile $DestinationPath -UseBasicParsing -TimeoutSec $downloadTimeoutSeconds
-    }
-    catch {
-        throw "Download timed out or failed: $Uri. $($_.Exception.Message)"
-    }
-
-    Write-BootstrapLog "Download completed: $DestinationPath"
-}
-
 function Assert-MicrosoftSignedFile([string] $Path) {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ($signature.Status -ne 'Valid') {
@@ -257,6 +333,15 @@ function Assert-MicrosoftSignedFile([string] $Path) {
     if ($signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
         throw "Microsoft installer signer is not Microsoft Corporation: $Path"
     }
+}
+
+function Get-BundledInstallerPath([string] $FileName) {
+    $path = Join-Path $bootstrapDirectory $FileName
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Bundled prerequisite installer was not found: $path"
+    }
+
+    return $path
 }
 
 function Start-ProcessWithTimeout([string] $FilePath, [object] $ArgumentList, [string] $DisplayName, [int] $TimeoutSeconds) {
@@ -274,7 +359,7 @@ function Start-ProcessWithTimeout([string] $FilePath, [object] $ArgumentList, [s
     return $process.ExitCode
 }
 
-function Install-DownloadedExe([string] $Path, [string] $Arguments, [string] $DisplayName) {
+function Install-LocalInstallerExe([string] $Path, [string] $Arguments, [string] $DisplayName) {
     Write-BootstrapLog "$DisplayName install started"
     $exitCode = Start-ProcessWithTimeout -FilePath $Path -ArgumentList $Arguments -DisplayName $DisplayName -TimeoutSeconds $installTimeoutSeconds
     if ($exitCode -notin @(0, 3010, 1641)) {
@@ -293,13 +378,12 @@ function Install-DotNetDesktopRuntime8 {
         return
     }
 
-    $downloadPath = Join-Path $env:TEMP 'ezshot-windowsdesktop-runtime-8-win-x64.exe'
-    Set-BootstrapProgressText -Percent 12 -Key 'DotNetDownload'
-    $installerUrl = Get-DotNetDesktopRuntimeInstallerUrl
-    Save-OnlineFile -Uri $installerUrl -DestinationPath $downloadPath
-    Assert-MicrosoftSignedFile -Path $downloadPath
+    Set-BootstrapProgressText -Percent 12 -Key 'DotNetInstall'
+    $installerPath = Get-BundledInstallerPath -FileName 'windowsdesktop-runtime-8.0-win-x64.exe'
+    Write-BootstrapLog ".NET Desktop Runtime 8 bundled installer: $installerPath"
+    Assert-MicrosoftSignedFile -Path $installerPath
     Set-BootstrapProgressText -Percent 24 -Key 'DotNetInstall'
-    Install-DownloadedExe -Path $downloadPath -Arguments '/install /quiet /norestart' -DisplayName '.NET Desktop Runtime 8'
+    Install-LocalInstallerExe -Path $installerPath -Arguments '/install /quiet /norestart' -DisplayName '.NET Desktop Runtime 8'
     Set-BootstrapProgressText -Percent 35 -Key 'DotNetDone'
 }
 
@@ -312,13 +396,12 @@ function Install-WindowsAppRuntime18 {
         return
     }
 
-    $downloadPath = Join-Path $env:TEMP 'ezshot-WindowsAppRuntimeInstall-x64.exe'
-    $installerUrl = 'https://aka.ms/windowsappsdk/1.8/1.8.260529003/windowsappruntimeinstall-x64.exe'
-    Set-BootstrapProgressText -Percent 45 -Key 'WindowsAppRuntimeDownload'
-    Save-OnlineFile -Uri $installerUrl -DestinationPath $downloadPath
-    Assert-MicrosoftSignedFile -Path $downloadPath
+    Set-BootstrapProgressText -Percent 45 -Key 'WindowsAppRuntimeInstall'
+    $installerPath = Get-BundledInstallerPath -FileName 'WindowsAppRuntimeInstall-x64.exe'
+    Write-BootstrapLog "Windows App Runtime 1.8 bundled installer: $installerPath"
+    Assert-MicrosoftSignedFile -Path $installerPath
     Set-BootstrapProgressText -Percent 53 -Key 'WindowsAppRuntimeInstall'
-    Install-DownloadedExe -Path $downloadPath -Arguments '--quiet' -DisplayName 'Windows App Runtime 1.8'
+    Install-LocalInstallerExe -Path $installerPath -Arguments '--quiet' -DisplayName 'Windows App Runtime 1.8'
     Set-BootstrapProgressText -Percent 60 -Key 'WindowsAppRuntimeDone'
 }
 

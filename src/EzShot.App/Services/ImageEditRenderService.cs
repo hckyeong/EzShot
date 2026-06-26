@@ -101,9 +101,10 @@ public sealed class ImageEditRenderService
             return;
         }
 
-        graphics.CompositingMode = CompositingMode.SourceCopy;
+        var state = graphics.Save();
         try
         {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
             using var pen = new Pen(Color.Transparent, (float)operation.Thickness)
             {
                 StartCap = LineCap.Round,
@@ -114,7 +115,7 @@ public sealed class ImageEditRenderService
         }
         finally
         {
-            graphics.CompositingMode = CompositingMode.SourceOver;
+            graphics.Restore(state);
         }
     }
 
@@ -135,10 +136,22 @@ public sealed class ImageEditRenderService
     private static void DrawArrow(Graphics graphics, ImageEditOperation operation)
     {
         using var pen = CreatePen(operation);
-        pen.CustomEndCap = new AdjustableArrowCap(
-            (float)(operation.Thickness * 2.2d),
-            (float)(operation.Thickness * 2.2d));
-        graphics.DrawLine(pen, ToPointF(operation.Points[0]), ToPointF(operation.Points[1]));
+        var start = ToPointF(operation.Points[0]);
+        var end = ToPointF(operation.Points[1]);
+        graphics.DrawLine(pen, start, end);
+
+        var angle = Math.Atan2(end.Y - start.Y, end.X - start.X);
+        var headLength = Math.Max(10f, (float)operation.Thickness * 4f);
+        const double HeadAngle = Math.PI / 7d;
+        var first = new PointF(
+            end.X - (float)(Math.Cos(angle - HeadAngle) * headLength),
+            end.Y - (float)(Math.Sin(angle - HeadAngle) * headLength));
+        var second = new PointF(
+            end.X - (float)(Math.Cos(angle + HeadAngle) * headLength),
+            end.Y - (float)(Math.Sin(angle + HeadAngle) * headLength));
+
+        graphics.DrawLine(pen, end, first);
+        graphics.DrawLine(pen, end, second);
     }
 
     private static void DrawText(Graphics graphics, ImageEditOperation operation)

@@ -31,7 +31,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
             CaptureHistoryHotkey = new HotkeyGesture(false, false, false, false, "i"),
             RecordingFrameRate = 60,
             CopyScreenshotToClipboard = false,
-            IncludeSystemAudio = true
+            IncludeSystemAudio = true,
+            StartWithWindows = true
         };
 
         await store.SaveAsync(settings);
@@ -128,7 +129,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
             CaptureHistoryHotkey = (object?)null,
             RecordingFrameRate = 0,
             CopyScreenshotToClipboard = false,
-            IncludeSystemAudio = true
+            IncludeSystemAudio = true,
+            StartWithWindows = true
         });
         await File.WriteAllTextAsync(settingsPath, json);
         var store = new JsonSettingsStore(settingsPath);
@@ -147,6 +149,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(30, settings.RecordingFrameRate);
         Assert.False(settings.CopyScreenshotToClipboard);
         Assert.True(settings.IncludeSystemAudio);
+        Assert.True(settings.StartWithWindows);
     }
 
     public void Dispose()
