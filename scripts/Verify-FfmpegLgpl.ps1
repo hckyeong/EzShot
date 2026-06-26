@@ -65,11 +65,17 @@ if ($LASTEXITCODE -ne 0) {
     throw "ffmpeg -version failed with exit code $LASTEXITCODE"
 }
 
-if ($versionOutput -notmatch 'ffmpeg version (?<Version>[0-9][0-9A-Za-z.\-_]*)') {
+if ($versionOutput -notmatch 'ffmpeg version (?<RawVersion>[nN]?[0-9][0-9A-Za-z.\-_]*)') {
     throw 'Could not parse FFmpeg release version from ffmpeg -version output.'
 }
 
-$binaryVersion = $Matches['Version']
+$rawBinaryVersion = $Matches['RawVersion']
+$binaryVersionWithoutPrefix = $rawBinaryVersion.TrimStart('n', 'N')
+if ($binaryVersionWithoutPrefix -notmatch '^(?<ReleaseVersion>[0-9]+(?:\.[0-9]+){1,3})') {
+    throw "Could not normalize FFmpeg release version from ffmpeg version $rawBinaryVersion."
+}
+
+$binaryVersion = $Matches['ReleaseVersion']
 if ($sourceUrl -notmatch "/ffmpeg-$([regex]::Escape($binaryVersion))\.(tar\.xz|tar\.bz2|tar\.gz)$") {
     throw "ffmpeg-source-url.txt version must match bundled FFmpeg binary version $binaryVersion."
 }
@@ -82,7 +88,7 @@ if ($versionOutput -match '--enable-nonfree') {
     throw 'Bundled FFmpeg is not LGPL-compatible because it was built with --enable-nonfree.'
 }
 
-$versionOutput | Out-File -LiteralPath (Join-Path $LicenseDirectory 'ffmpeg-build-info.txt') -Encoding utf8
+$versionOutput.TrimEnd() | Out-File -LiteralPath (Join-Path $LicenseDirectory 'ffmpeg-build-info.txt') -Encoding utf8
 
 $encodersOutput = & $FfmpegPath -hide_banner -encoders 2>&1 | Out-String
 if ($encodersOutput -notmatch '\bh264_mf\b') {

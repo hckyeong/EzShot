@@ -18,8 +18,10 @@ public sealed class MainWindowLayoutTests
             .Single(element => (string?)element.Attribute(Xaml + "Name") == "RootNavigation");
 
         Assert.Equal("False", (string?)navigationView.Attribute("IsPaneOpen"));
-        Assert.Contains("new SizeInt32(540, 435)", code);
+        Assert.Contains("WindowSizingPolicy.GetMainWindowSize(AppWindow)", code);
         Assert.Contains("AppWindow.Resize", code);
+        Assert.DoesNotContain("new SizeInt32(540, 435)", code);
+        Assert.DoesNotContain("InitialWindowSize", code);
     }
 
     [Fact]

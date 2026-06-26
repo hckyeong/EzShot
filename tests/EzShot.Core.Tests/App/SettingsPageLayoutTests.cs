@@ -36,6 +36,7 @@ public sealed class SettingsPageLayoutTests
     {
         var xaml = XDocument.Load(FindAppFilePath("Views", "SettingsPage.xaml"));
 
+        Assert.NotNull(FindElementByName(xaml.Root!, "StartWithWindowsToggleSwitch"));
         Assert.NotNull(FindElementByName(xaml.Root!, "DirectCaptureHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "RegionCaptureHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "FullscreenCaptureHotkeyButton"));
@@ -77,6 +78,8 @@ public sealed class SettingsPageLayoutTests
         Assert.Contains("HasDuplicateHotkeys", code);
         Assert.Contains("같은 단축키가 이미 설정되어 있습니다.", code);
         Assert.Contains("HotkeyEditorDialog", code);
+        Assert.Contains("StartupRegistrationService", code);
+        Assert.Contains("StartWithWindowsToggleSwitch_Toggled", code);
     }
 
     private static XElement FindElementByName(XElement root, string name)

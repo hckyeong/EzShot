@@ -14,7 +14,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
-using Windows.Graphics;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
@@ -44,7 +43,6 @@ public sealed partial class ImageEditorWindow : Window
     private const double MinimumImageZoom = 0.05d;
     private const double MaximumImageZoom = 8d;
     private const double ImageZoomStep = 1.12d;
-    private static readonly SizeInt32 InitialWindowSize = new(1120, 760);
     private static readonly Color TitleBarSurfaceColor = Color.FromArgb(255, 32, 32, 32);
     private static readonly Color TitleBarButtonForegroundColor = Color.FromArgb(255, 255, 255, 255);
     private static readonly Color TitleBarButtonHoverBackgroundColor = Color.FromArgb(255, 45, 45, 45);
@@ -84,6 +82,9 @@ public sealed partial class ImageEditorWindow : Window
     private double _imageZoom = 1d;
     private int _imageLoadVersion;
     private int _renderPreviewVersion;
+    private int _editPreviewRevision;
+    private int _renderedEditPreviewRevision = -1;
+    private bool _isRenderedEditPreviewRefreshPending;
     private int _sourcePixelWidth;
     private int _sourcePixelHeight;
     private byte[] _workingPngBytes = Array.Empty<byte>();
@@ -107,7 +108,7 @@ public sealed partial class ImageEditorWindow : Window
         ApplySelectedColor();
         SelectTool(ImageEditTool.Pen);
         ApplyIntegratedTitleBar();
-        AppWindow.Resize(InitialWindowSize);
+        AppWindow.Resize(WindowSizingPolicy.GetImageEditorWindowSize(AppWindow));
         RecentCaptureListView.ItemsSource = _recentCaptures;
         _historyChanges.CollectionChanged += HistoryItems_CollectionChanged;
         Closed += ImageEditorWindow_Closed;
@@ -225,6 +226,7 @@ public sealed partial class ImageEditorWindow : Window
         ClearWorkingImageHistory();
         _document = new ImageEditDocument();
         _renderPreviewVersion++;
+        InvalidateRenderedEditPreview();
         _activePoints.Clear();
         _editingCropRect = null;
         _inlineTextPoint = null;
@@ -258,6 +260,7 @@ public sealed partial class ImageEditorWindow : Window
         ClearWorkingImageHistory();
         _document = new ImageEditDocument();
         _renderPreviewVersion++;
+        InvalidateRenderedEditPreview();
         _imageLoadVersion++;
         _activePoints.Clear();
         _editingCropRect = null;
@@ -670,6 +673,7 @@ public sealed partial class ImageEditorWindow : Window
     private void ApplyWorkingImage(BitmapImage image)
     {
         _renderPreviewVersion++;
+        InvalidateRenderedEditPreview();
         SourceImage.Source = image;
         RenderedEditPreviewImage.Source = null;
         RenderedEditPreviewImage.Visibility = Visibility.Collapsed;
@@ -744,11 +748,30 @@ public sealed partial class ImageEditorWindow : Window
             return;
         }
 
-        if (sender is ComboBox { SelectedItem: ComboBoxItem { Tag: string tag } }
-            && Enum.TryParse<ImageEditTool>(tag, out var tool))
+        if (sender is ComboBox { SelectedItem: ComboBoxItem item })
         {
-            SelectTool(tool);
+            TrySelectToolFromComboBoxItem(item);
         }
+    }
+
+    private void ToolSelectorItem_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is ComboBoxItem item)
+        {
+            TrySelectToolFromComboBoxItem(item);
+        }
+    }
+
+    private bool TrySelectToolFromComboBoxItem(ComboBoxItem item)
+    {
+        if (item.Tag is not string tag || !Enum.TryParse<ImageEditTool>(tag, out var tool))
+        {
+            return false;
+        }
+
+        SelectTool(tool);
+        FocusEditorRootForKeyboardShortcuts();
+        return true;
     }
 
     private void ToolButton_Click(object sender, RoutedEventArgs e)
@@ -1071,6 +1094,7 @@ public sealed partial class ImageEditorWindow : Window
 
         ClearWorkingImageRedoHistory();
         _document.RemoveOperation(operation);
+        InvalidateRenderedEditPreview();
         RedrawOperations();
     }
 
@@ -1286,6 +1310,7 @@ public sealed partial class ImageEditorWindow : Window
             var croppedPngBytes = _renderService.RenderPng(_workingPngBytes, _document);
             _workingPngBytes = croppedPngBytes;
             _document = new ImageEditDocument();
+            InvalidateRenderedEditPreview();
             _activePoints.Clear();
             _editingCropRect = null;
             _isCropDragging = false;
@@ -1337,6 +1362,18 @@ public sealed partial class ImageEditorWindow : Window
 
         SelectTool(ImageEditTool.Pen);
         FocusEditorRootForKeyboardShortcuts();
+    }
+
+    private bool TryCancelActiveToolModeFromKeyboard()
+    {
+        if (_currentTool == ImageEditTool.Pen)
+        {
+            return false;
+        }
+
+        SelectTool(ImageEditTool.Pen);
+        FocusEditorRootForKeyboardShortcuts();
+        return true;
     }
 
     private CropDragMode HitTestCrop(ImageEditPoint point, ImageEditRect rect)
@@ -1488,6 +1525,7 @@ public sealed partial class ImageEditorWindow : Window
             _currentColor,
             GetSelectedTextSize(),
             point));
+        InvalidateRenderedEditPreview();
         ClearWorkingImageRedoHistory();
         RedrawOperations();
     }
@@ -1605,6 +1643,7 @@ public sealed partial class ImageEditorWindow : Window
             try
             {
                 _document.AddOperation(CreateOperationFromPoints(_currentTool, _activePoints));
+                InvalidateRenderedEditPreview();
                 ClearWorkingImageRedoHistory();
             }
             catch (ArgumentException)
@@ -1685,29 +1724,8 @@ public sealed partial class ImageEditorWindow : Window
         CropPreviewImage.Visibility = Visibility.Collapsed;
         CropPreviewImage.Clip = null;
 
-        if (ShouldUseRenderedEditPreview(previewPoints))
-        {
-            var previewVersion = ++_renderPreviewVersion;
-            _ = UpdateRenderedEditPreviewImageAsync(previewPoints?.ToArray(), previewVersion);
-        }
-        else
-        {
-            _renderPreviewVersion++;
-            RenderedEditPreviewImage.Source = null;
-            RenderedEditPreviewImage.Visibility = Visibility.Collapsed;
-
-            foreach (var operation in _document.Operations)
-            {
-                DrawPreviewOperation(operation);
-            }
-
-            if (previewPoints is { Count: >= 2 }
-                && TryCreateOperationFromPreviewPoints(previewPoints, out var previewOperation)
-                && previewOperation is not null)
-            {
-                DrawPreviewOperation(previewOperation);
-            }
-        }
+        EnsureRenderedEditPreviewImage();
+        DrawActivePreviewOperation(previewPoints);
 
         var cropRect = _editingCropRect ?? _document.CropRect;
         if (cropRect is not null)
@@ -1717,14 +1735,47 @@ public sealed partial class ImageEditorWindow : Window
         }
     }
 
-    private bool ShouldUseRenderedEditPreview(IReadOnlyList<ImageEditPoint>? previewPoints)
+    private void InvalidateRenderedEditPreview()
     {
-        return _currentTool == ImageEditTool.Crop
-            || _document.Operations.Any(operation => operation.Tool == ImageEditTool.PixelEraser)
-            || (previewPoints is { Count: >= 2 } && _currentTool == ImageEditTool.PixelEraser);
+        _editPreviewRevision++;
+        _isRenderedEditPreviewRefreshPending = false;
     }
 
-    private async Task UpdateRenderedEditPreviewImageAsync(IReadOnlyList<ImageEditPoint>? previewPoints, int previewVersion)
+    private void EnsureRenderedEditPreviewImage()
+    {
+        if (_sourceItem is null || _document.Operations.Count == 0)
+        {
+            _renderPreviewVersion++;
+            _renderedEditPreviewRevision = _editPreviewRevision;
+            _isRenderedEditPreviewRefreshPending = false;
+            RenderedEditPreviewImage.Source = null;
+            RenderedEditPreviewImage.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (RenderedEditPreviewImage.Source is not null)
+        {
+            RenderedEditPreviewImage.Visibility = Visibility.Visible;
+        }
+
+        if (_renderedEditPreviewRevision == _editPreviewRevision
+            && RenderedEditPreviewImage.Source is not null)
+        {
+            return;
+        }
+
+        if (_isRenderedEditPreviewRefreshPending)
+        {
+            return;
+        }
+
+        _isRenderedEditPreviewRefreshPending = true;
+        var previewVersion = ++_renderPreviewVersion;
+        var editPreviewRevision = _editPreviewRevision;
+        _ = UpdateRenderedEditPreviewImageAsync(previewVersion, editPreviewRevision);
+    }
+
+    private async Task UpdateRenderedEditPreviewImageAsync(int previewVersion, int editPreviewRevision)
     {
         try
         {
@@ -1735,17 +1786,22 @@ public sealed partial class ImageEditorWindow : Window
 
             var sourceItemId = _sourceItem.Id;
             var sourcePngBytes = _workingPngBytes.ToArray();
-            var previewDocument = CreatePreviewDocument(previewPoints);
+            var previewDocument = _document.CloneCurrentState();
             var pngBytes = await Task.Run(() => _renderService.RenderPng(sourcePngBytes, previewDocument, applyCrop: false));
             var previewImage = await CreateBitmapImageAsync(pngBytes);
 
-            if (_isClosed || previewVersion != _renderPreviewVersion || _sourceItem is null || sourceItemId != _sourceItem.Id)
+            if (_isClosed
+                || previewVersion != _renderPreviewVersion
+                || editPreviewRevision != _editPreviewRevision
+                || _sourceItem is null
+                || sourceItemId != _sourceItem.Id)
             {
                 return;
             }
 
             RenderedEditPreviewImage.Source = previewImage;
             RenderedEditPreviewImage.Visibility = Visibility.Visible;
+            _renderedEditPreviewRevision = editPreviewRevision;
             if (_currentTool == ImageEditTool.Crop)
             {
                 CropPreviewImage.Source = previewImage;
@@ -1753,21 +1809,35 @@ public sealed partial class ImageEditorWindow : Window
         }
         catch (Exception ex)
         {
-            if (!_isClosed && previewVersion == _renderPreviewVersion)
+            if (!_isClosed
+                && previewVersion == _renderPreviewVersion
+                && editPreviewRevision == _editPreviewRevision)
             {
                 EditorStatusText.Text = $"편집 미리보기를 갱신하지 못했습니다. {ex.Message}";
             }
         }
+        finally
+        {
+            if (previewVersion == _renderPreviewVersion)
+            {
+                _isRenderedEditPreviewRefreshPending = false;
+                if (!_isClosed
+                    && editPreviewRevision != _editPreviewRevision
+                    && _document.Operations.Count > 0)
+                {
+                    EnsureRenderedEditPreviewImage();
+                    var cropRect = _editingCropRect ?? _document.CropRect;
+                    if (cropRect is not null)
+                    {
+                        UpdateCropPreviewImage(cropRect.Value);
+                    }
+                }
+            }
+        }
     }
 
-    private ImageEditDocument CreatePreviewDocument(IReadOnlyList<ImageEditPoint>? previewPoints)
+    private void DrawActivePreviewOperation(IReadOnlyList<ImageEditPoint>? previewPoints)
     {
-        var previewDocument = new ImageEditDocument();
-        foreach (var operation in _document.Operations)
-        {
-            previewDocument.AddOperation(operation);
-        }
-
         if (previewPoints is { Count: >= 2 }
             && _currentTool is ImageEditTool.Pen
                 or ImageEditTool.Highlighter
@@ -1778,10 +1848,8 @@ public sealed partial class ImageEditorWindow : Window
             && TryCreateOperationFromPreviewPoints(previewPoints, out var previewOperation)
             && previewOperation is not null)
         {
-            previewDocument.AddOperation(previewOperation);
+            DrawPreviewOperation(previewOperation);
         }
-
-        return previewDocument;
     }
 
     private bool TryCreateOperationFromPreviewPoints(
@@ -2081,6 +2149,7 @@ public sealed partial class ImageEditorWindow : Window
         var resetLoadVersion = ++_imageLoadVersion;
         var resetSourceItemId = _sourceItem.Id;
         _document = new ImageEditDocument();
+        InvalidateRenderedEditPreview();
         ClearWorkingImageHistory();
         _activePoints.Clear();
         _editingCropRect = null;
@@ -2101,6 +2170,7 @@ public sealed partial class ImageEditorWindow : Window
         if (_document.CanUndo)
         {
             _document.Undo();
+            InvalidateRenderedEditPreview();
             _editingCropRect = _currentTool == ImageEditTool.Crop
                 ? _document.CropRect ?? CreateDefaultCropRect()
                 : null;
@@ -2120,6 +2190,7 @@ public sealed partial class ImageEditorWindow : Window
         if (_document.CanRedo)
         {
             _document.Redo();
+            InvalidateRenderedEditPreview();
             _editingCropRect = _currentTool == ImageEditTool.Crop
                 ? _document.CropRect ?? CreateDefaultCropRect()
                 : null;
@@ -2138,6 +2209,7 @@ public sealed partial class ImageEditorWindow : Window
     {
         _workingPngBytes = snapshot.PngBytes.ToArray();
         _document = snapshot.Document.CloneWithHistory();
+        InvalidateRenderedEditPreview();
         _activePoints.Clear();
         _editingCropRect = null;
         _inlineTextPoint = null;
@@ -2341,6 +2413,11 @@ public sealed partial class ImageEditorWindow : Window
             if (_currentTool == ImageEditTool.Text)
             {
                 CancelTextToolFromKeyboard();
+                return;
+            }
+
+            if (TryCancelActiveToolModeFromKeyboard())
+            {
                 return;
             }
 

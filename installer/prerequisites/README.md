@@ -1,13 +1,11 @@
 # EzShot Runtime Prerequisites
 
-Place these official runtime installers in this folder before building `EzShotSetup.exe`:
+EzShotSetup.exe bundles the official runtime installers in this folder:
 
 - `windowsdesktop-runtime-8.0-win-x64.exe`
 - `WindowsAppRuntimeInstall-x64.exe`
 
-The setup script runs them silently:
+The setup bootstrap runs these local installers only when the matching runtime is missing.
+It does not download .NET Desktop Runtime or Windows App Runtime during installation.
 
-- .NET Desktop Runtime: `/install /quiet /norestart`
-- Windows App Runtime: `--quiet`
-
-These installers are external runtimes. They are installed by their own installers and are not copied into the EzShot app folder as private runtime DLLs.
+FFmpeg is intentionally not bundled here. EzShot installs LGPL FFmpeg externally with winget during setup when a usable FFmpeg is not already available.

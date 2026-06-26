@@ -20,8 +20,23 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("CropBitmap", code);
         Assert.Contains("ImageEditTool.PixelEraser", code);
         Assert.Contains("CompositingMode.SourceCopy", code);
-        Assert.Contains("CompositingMode.SourceOver", code);
+        Assert.Contains("graphics.Restore(state);", code);
         Assert.Contains("ImageFormat.Png", code);
+    }
+
+    [Fact]
+    public void ImageEditRenderService_IsolatesPixelEraserGraphicsState()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "ImageEditRenderService.cs"));
+        var eraserMethod = ExtractMethod(code, "private static void DrawPixelEraser");
+
+        Assert.Contains("var state = graphics.Save();", eraserMethod);
+        Assert.Contains("graphics.CompositingMode = CompositingMode.SourceCopy;", eraserMethod);
+        Assert.Contains("graphics.Restore(state);", eraserMethod);
+        Assert.DoesNotContain("graphics.CompositingMode = CompositingMode.SourceOver;", eraserMethod);
+        AssertAppearsBefore(eraserMethod, "var state = graphics.Save();", "graphics.CompositingMode = CompositingMode.SourceCopy;");
+        AssertAppearsBefore(eraserMethod, "graphics.CompositingMode = CompositingMode.SourceCopy;", "graphics.DrawLines(pen, points);");
+        AssertAppearsBefore(eraserMethod, "graphics.DrawLines(pen, points);", "graphics.Restore(state);");
     }
 
     [Fact]
@@ -121,7 +136,8 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("QueueLoadSourceImage", code);
         Assert.Contains("loadVersion != _imageLoadVersion || _sourceItem is null || item.Id != _sourceItem.Id", code);
         Assert.Contains("UpdateRenderedEditPreviewImageAsync", code);
-        Assert.Contains("_sourceItem is null || sourceItemId != _sourceItem.Id", code);
+        Assert.Contains("|| _sourceItem is null", code);
+        Assert.Contains("|| sourceItemId != _sourceItem.Id", code);
         Assert.Contains("CommitActiveCropEdit", code);
         Assert.DoesNotContain("NewCaptureButton_Click", code);
         Assert.Contains("ResetEditButton_Click", code);
@@ -168,7 +184,9 @@ public sealed class ImageEditorWindowLayoutTests
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
 
-        Assert.Contains("AppWindow.Resize(InitialWindowSize);", code);
+        Assert.Contains("WindowSizingPolicy.GetImageEditorWindowSize(AppWindow)", code);
+        Assert.DoesNotContain("new(1120, 760)", code);
+        Assert.DoesNotContain("InitialWindowSize", code);
         Assert.DoesNotContain("ImageWindowExtraWidth", code);
         Assert.DoesNotContain("ImageWindowExtraHeight", code);
         Assert.DoesNotContain("ResizeWindowForSourceImage", code);
@@ -215,14 +233,13 @@ public sealed class ImageEditorWindowLayoutTests
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
         var redrawMethod = ExtractMethod(code, "private void RedrawOperations");
-        var previewDocumentMethod = ExtractMethod(code, "private ImageEditDocument CreatePreviewDocument");
+        var activePreviewMethod = ExtractMethod(code, "private void DrawActivePreviewOperation");
         var tryPreviewMethod = ExtractMethod(code, "private bool TryCreateOperationFromPreviewPoints");
 
-        Assert.Contains("TryCreateOperationFromPreviewPoints(previewPoints, out var previewOperation)", redrawMethod);
-        Assert.Contains("DrawPreviewOperation(previewOperation);", redrawMethod);
+        Assert.Contains("DrawActivePreviewOperation(previewPoints);", redrawMethod);
+        Assert.Contains("TryCreateOperationFromPreviewPoints(previewPoints, out var previewOperation)", activePreviewMethod);
+        Assert.Contains("DrawPreviewOperation(previewOperation);", activePreviewMethod);
         Assert.DoesNotContain("DrawPreviewOperation(CreateOperationFromPreviewPoints(previewPoints));", redrawMethod);
-        Assert.Contains("TryCreateOperationFromPreviewPoints(previewPoints, out var previewOperation)", previewDocumentMethod);
-        Assert.Contains("previewDocument.AddOperation(previewOperation);", previewDocumentMethod);
         Assert.Contains("catch (ArgumentException)", tryPreviewMethod);
         Assert.Contains("operation = null;", tryPreviewMethod);
         Assert.Contains("return false;", tryPreviewMethod);
@@ -251,7 +268,7 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("private bool _isWindowInitialized;", code);
         AssertAppearsBefore(constructor, "InitializeComponent();", "_isWindowInitialized = true;");
         Assert.Contains("if (!_isWindowInitialized || _isToolSelectorUpdateInternal)", selectorHandler);
-        AssertAppearsBefore(selectorHandler, "if (!_isWindowInitialized || _isToolSelectorUpdateInternal)", "SelectTool(tool);");
+        AssertAppearsBefore(selectorHandler, "if (!_isWindowInitialized || _isToolSelectorUpdateInternal)", "TrySelectToolFromComboBoxItem(item);");
     }
 
     [Fact]
@@ -751,6 +768,103 @@ public sealed class ImageEditorWindowLayoutTests
         AssertAppearsBefore(closePopupMethod, "TryCloseOpenComboBox(TextSizeComboBox)", "_isClosingEditorSelectionPopupFromRoot = false;");
         AssertAppearsBefore(closePopupMethod, "_suppressNextEscapeCloseFromEditorSelectionPopup = false;", "FocusEditorRootForKeyboardShortcuts();");
         Assert.Contains("!_isClosingEditorSelectionPopupFromRoot && IsEscapePressed()", closedMethod);
+    }
+
+    [Fact]
+    public void ImageEditorWindow_ToolSelectorItemsActivateAlreadySelectedDefaultTools()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var selectionChangedMethod = ExtractMethod(code, "private void ToolSelector_SelectionChanged");
+        var tappedMethod = ExtractMethod(code, "private void ToolSelectorItem_Tapped");
+        var selectItemMethod = ExtractMethod(code, "private bool TrySelectToolFromComboBoxItem");
+
+        Assert.Contains("Tapped=\"ToolSelectorItem_Tapped\"", xaml);
+        Assert.Contains("TrySelectToolFromComboBoxItem(item)", selectionChangedMethod);
+        Assert.Contains("TrySelectToolFromComboBoxItem(item)", tappedMethod);
+        Assert.DoesNotContain("e.Handled = TrySelectToolFromComboBoxItem(item)", tappedMethod);
+        Assert.Contains("sender is ComboBoxItem item", tappedMethod);
+        Assert.Contains("item.Tag is not string tag", selectItemMethod);
+        Assert.Contains("Enum.TryParse<ImageEditTool>(tag, out var tool)", selectItemMethod);
+        Assert.Contains("SelectTool(tool);", selectItemMethod);
+        Assert.Contains("FocusEditorRootForKeyboardShortcuts();", selectItemMethod);
+    }
+
+    [Fact]
+    public void ImageEditorWindow_EscapeLeavesActiveToolModeBeforeClosingWindow()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var keyDownMethod = ExtractMethod(code, "private async void EditorWindowRoot_KeyDown");
+        var cancelToolModeMethod = ExtractMethod(code, "private bool TryCancelActiveToolModeFromKeyboard");
+
+        Assert.Contains("TryCancelActiveToolModeFromKeyboard()", keyDownMethod);
+        AssertAppearsBefore(keyDownMethod, "TryCancelActiveToolModeFromKeyboard()", "Close();");
+        Assert.Contains("_currentTool == ImageEditTool.Pen", cancelToolModeMethod);
+        Assert.Contains("return false;", cancelToolModeMethod);
+        Assert.Contains("SelectTool(ImageEditTool.Pen);", cancelToolModeMethod);
+        Assert.Contains("FocusEditorRootForKeyboardShortcuts();", cancelToolModeMethod);
+        Assert.Contains("return true;", cancelToolModeMethod);
+    }
+
+    [Fact]
+    public void ImageEditRenderService_RendersArrowAsErasableLineSegments()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "ImageEditRenderService.cs"));
+        var drawArrowMethod = ExtractMethod(code, "private static void DrawArrow");
+
+        Assert.DoesNotContain("AdjustableArrowCap", drawArrowMethod);
+        Assert.DoesNotContain("CustomEndCap", drawArrowMethod);
+        Assert.Contains("graphics.DrawLine(pen, start, end);", drawArrowMethod);
+        Assert.Contains("graphics.DrawLine(pen, end, first);", drawArrowMethod);
+        Assert.Contains("graphics.DrawLine(pen, end, second);", drawArrowMethod);
+        Assert.Contains("Math.Atan2", drawArrowMethod);
+    }
+
+    [Fact]
+    public void ImageEditorWindow_UsesRenderedCacheForCommittedEditsAndXamlOnlyForActivePreview()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var redrawMethod = ExtractMethod(code, "private void RedrawOperations");
+        var ensureMethod = ExtractMethod(code, "private void EnsureRenderedEditPreviewImage");
+        var updateMethod = ExtractMethod(code, "private async Task UpdateRenderedEditPreviewImageAsync");
+        var activePreviewMethod = ExtractMethod(code, "private void DrawActivePreviewOperation");
+
+        Assert.Contains("EnsureRenderedEditPreviewImage();", redrawMethod);
+        Assert.Contains("DrawActivePreviewOperation(previewPoints);", redrawMethod);
+        Assert.DoesNotContain("foreach (var operation in _document.Operations)", redrawMethod);
+        Assert.DoesNotContain("ShouldUseRenderedEditPreview", code);
+        Assert.DoesNotContain("CreatePreviewDocument", code);
+        Assert.Contains("_document.Operations.Count == 0", ensureMethod);
+        Assert.Contains("_renderedEditPreviewRevision == _editPreviewRevision", ensureMethod);
+        Assert.Contains("_isRenderedEditPreviewRefreshPending", ensureMethod);
+        Assert.Contains("_document.CloneCurrentState()", updateMethod);
+        Assert.DoesNotContain("previewPoints", updateMethod);
+        Assert.Contains("ImageEditTool.PixelEraser", activePreviewMethod);
+        Assert.Contains("DrawPreviewOperation(previewOperation);", activePreviewMethod);
+    }
+
+    [Fact]
+    public void ImageEditorWindow_InvalidatesRenderedCacheWhenCommittedEditsChange()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var invalidateMethod = ExtractMethod(code, "private void InvalidateRenderedEditPreview");
+        var textMethod = ExtractMethod(code, "private void CommitInlineTextEdit()");
+        var drawingMethod = ExtractMethod(code, "private void CommitActiveDrawingIfPossible()");
+        var eraseMethod = ExtractMethod(code, "private void EraseStrokeAtPoint");
+        var undoMethod = ExtractMethod(code, "private async Task UndoAsync()");
+        var redoMethod = ExtractMethod(code, "private async Task RedoAsync()");
+        var applyWorkingImageMethod = ExtractMethod(code, "private void ApplyWorkingImage");
+        var cropCommitMethod = ExtractMethod(code, "private void CommitActiveCropEdit");
+
+        Assert.Contains("_editPreviewRevision++;", invalidateMethod);
+        Assert.Contains("_isRenderedEditPreviewRefreshPending = false;", invalidateMethod);
+        AssertAppearsBefore(textMethod, "_document.AddOperation(", "InvalidateRenderedEditPreview();");
+        AssertAppearsBefore(drawingMethod, "_document.AddOperation(CreateOperationFromPoints", "InvalidateRenderedEditPreview();");
+        AssertAppearsBefore(eraseMethod, "_document.RemoveOperation(operation);", "InvalidateRenderedEditPreview();");
+        AssertAppearsBefore(undoMethod, "_document.Undo();", "InvalidateRenderedEditPreview();");
+        AssertAppearsBefore(redoMethod, "_document.Redo();", "InvalidateRenderedEditPreview();");
+        Assert.Contains("InvalidateRenderedEditPreview();", applyWorkingImageMethod);
+        Assert.DoesNotContain("InvalidateRenderedEditPreview();", cropCommitMethod);
     }
 
     [Fact]

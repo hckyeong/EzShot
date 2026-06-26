@@ -56,6 +56,9 @@
 8. 배포와 설치 패키징
    - `win-x64-lightweight.pubxml`은 framework-dependent, WinAppSDK 비자체포함, trim/R2R 비활성화 경량 publish 프로필입니다.
    - publish 후 WinUI `.pri`, `.xbf`, `Assets`, `Views`, `Overlays` 리소스를 publish 폴더로 복사합니다.
+   - `win-x64-portable.pubxml`은 폴더째 배포용 self-contained publish 프로필이며 출력 폴더는 `artifacts/publish/EzShot-win-x64-portable`입니다.
+   - `scripts/Build-PortableFolder.ps1`는 portable publish 후 `third_party/ffmpeg/bin/ffmpeg.exe`를 `tools/ffmpeg/ffmpeg.exe`로, `third_party/ffmpeg/licenses`를 `licenses/ffmpeg`로 복사합니다.
+   - portable 폴더는 .NET 런타임, Windows App SDK 앱 로컬 파일, FFmpeg를 포함하므로 폴더째 압축해 배포할 수 있습니다.
    - `AppServices`는 번들 `tools/ffmpeg/ffmpeg.exe`를 PATH와 일반 설치 경로보다 먼저 탐색합니다.
    - 설치 스크립트는 .NET Desktop Runtime, Windows App Runtime, FFmpeg, 라이선스 파일 포함을 검증하는 구조입니다.
    - `Verify-FfmpegLgpl.ps1`는 GPL/nonfree 빌드 차단, `h264_mf`, `palettegen`, `paletteuse`, 정확한 FFmpeg 소스 URL/해시를 검증합니다.

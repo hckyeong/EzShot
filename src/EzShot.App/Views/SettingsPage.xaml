@@ -38,6 +38,17 @@
                 <TextBlock
                     FontSize="16"
                     FontWeight="SemiBold"
+                    Text="시스템" />
+                <ToggleSwitch
+                    x:Name="StartWithWindowsToggleSwitch"
+                    Header="Windows 시작 시 실행"
+                    Toggled="StartWithWindowsToggleSwitch_Toggled" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    FontSize="16"
+                    FontWeight="SemiBold"
                     Text="단축키" />
                 <Grid ColumnSpacing="24" RowSpacing="8">
                     <Grid.ColumnDefinitions>
