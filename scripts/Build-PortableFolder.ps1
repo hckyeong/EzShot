@@ -68,6 +68,16 @@ function Resolve-WindowsSdkPath([string] $RequestedPath) {
     throw "Windows SDK path was not found. Install Windows 10/11 SDK or pass -WindowsSdkPath."
 }
 
+function Assert-SupportedPortableFolderTarget() {
+    if ($RuntimeIdentifier -ne 'win-x64') {
+        throw "Portable folder build supports only RuntimeIdentifier win-x64. Requested: $RuntimeIdentifier"
+    }
+
+    if ($PublishProfile -ne 'win-x64-portable') {
+        throw "Portable folder build supports only PublishProfile win-x64-portable. Requested: $PublishProfile"
+    }
+}
+
 function Copy-PortableFfmpegFiles([string] $ResolvedFfmpegPath, [string] $ResolvedLicenseDirectory) {
     $safeFfmpegPath = Get-RepoChildPath -Path $ResolvedFfmpegPath -Description 'FFmpeg executable'
     $safeLicenseDirectory = Get-RepoChildPath -Path $ResolvedLicenseDirectory -Description 'FFmpeg license directory'
@@ -92,6 +102,7 @@ function Copy-PortableFfmpegFiles([string] $ResolvedFfmpegPath, [string] $Resolv
         Copy-Item -Destination $licenseDestinationDirectory -Recurse -Force
 }
 
+Assert-SupportedPortableFolderTarget
 $resolvedWindowsSdkPath = Resolve-WindowsSdkPath -RequestedPath $WindowsSdkPath
 $resolvedFfmpegPath = Get-RepoChildPath -Path $FfmpegPath -Description 'FFmpeg executable'
 $resolvedLicenseDirectory = Get-RepoChildPath -Path $LicenseDirectory -Description 'FFmpeg license directory'
@@ -99,6 +110,10 @@ $resolvedLicenseDirectory = Get-RepoChildPath -Path $LicenseDirectory -Descripti
 powershell -NoProfile -File 'scripts\Verify-FfmpegLgpl.ps1' `
     -FfmpegPath $resolvedFfmpegPath `
     -LicenseDirectory $resolvedLicenseDirectory
+
+if ($LASTEXITCODE -ne 0) {
+    throw "FFmpeg LGPL verification failed with exit code $LASTEXITCODE"
+}
 
 Stop-PublishOutputEzShotProcesses -Path $publishOutputDirectory
 Clear-PublishOutputDirectory -Path $publishOutputDirectory

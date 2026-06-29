@@ -9,6 +9,11 @@ namespace EzShot.App.Services;
 
 public static class AppServices
 {
+    private static readonly string RecordingTempDirectory = Path.Combine(
+        Path.GetTempPath(),
+        "EzShot",
+        "Recordings");
+
     private static readonly JsonSettingsStore SettingsStore = new(
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -25,8 +30,7 @@ public static class AppServices
 
     public static StartupRegistrationService StartupRegistration { get; } = new();
 
-    public static TempRecordingStore RecordingStore { get; } = new(
-        Path.Combine(Path.GetTempPath(), "EzShot", "Recordings"));
+    public static TempRecordingStore RecordingStore { get; } = new(RecordingTempDirectory);
 
     public static string? FfmpegPath { get; } = ResolveFfmpegPath();
 
@@ -61,6 +65,20 @@ public static class AppServices
             : new RecordingPreviewService(
                 RecordingStore,
                 new FfmpegProcessRunner(FfmpegPath));
+    }
+
+    public static string CreateSystemAudioWavPath()
+    {
+        Directory.CreateDirectory(RecordingTempDirectory);
+        var path = Path.Combine(RecordingTempDirectory, $"{Guid.NewGuid():N}.system.wav");
+        RecordingStore.DeleteIfExists(path);
+
+        return path;
+    }
+
+    internal static WasapiLoopbackRecorder CreateSystemAudioRecorder()
+    {
+        return new WasapiLoopbackRecorder();
     }
 
     private static string? ResolveFfmpegPath()

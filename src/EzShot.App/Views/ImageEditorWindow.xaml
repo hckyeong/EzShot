@@ -81,7 +81,7 @@
                     <ComboBox
                         x:Name="EraserToolSelector"
                         MinWidth="132"
-                        SelectedIndex="0"
+                        SelectedIndex="1"
                         SelectionChanged="ToolSelector_SelectionChanged">
                         <ComboBoxItem Content="픽셀 지우개" Tag="PixelEraser" Tapped="ToolSelectorItem_Tapped" />
                         <ComboBoxItem Content="획 지우개" Tag="StrokeEraser" Tapped="ToolSelectorItem_Tapped" />

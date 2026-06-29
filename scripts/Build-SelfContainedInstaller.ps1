@@ -1,0 +1,100 @@
+param(
+    [string] $Configuration = 'Release',
+    [string] $RuntimeIdentifier = 'win-x64',
+    [string] $PublishProfile = 'win-x64-portable',
+    [string] $FfmpegPath = 'third_party\ffmpeg\bin\ffmpeg.exe',
+    [string] $LicenseDirectory = 'third_party\ffmpeg\licenses',
+    [string] $InnoCompilerPath = '',
+    [string] $WindowsSdkPath = ''
+)
+
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location $repoRoot
+
+$publishOutputDirectory = Join-Path $repoRoot 'artifacts\publish\EzShot-win-x64-portable'
+
+function Assert-SupportedSelfContainedInstallerTarget() {
+    if ($RuntimeIdentifier -ne 'win-x64') {
+        throw "Self-contained installer supports only RuntimeIdentifier win-x64. Requested: $RuntimeIdentifier"
+    }
+
+    if ($PublishProfile -ne 'win-x64-portable') {
+        throw "Self-contained installer supports only PublishProfile win-x64-portable. Requested: $PublishProfile"
+    }
+}
+
+function Resolve-InnoCompilerPath([string] $RequestedPath) {
+    if (-not [string]::IsNullOrWhiteSpace($RequestedPath)) {
+        if (Test-Path -LiteralPath $RequestedPath -PathType Leaf) {
+            return $RequestedPath
+        }
+
+        throw "Inno Setup compiler was not found: $RequestedPath"
+    }
+
+    $candidateRoots = @(
+        ${env:ProgramFiles(x86)},
+        $env:ProgramFiles,
+        (Join-Path $env:LOCALAPPDATA 'Programs')
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+
+    foreach ($root in $candidateRoots) {
+        $candidate = Join-Path $root 'Inno Setup 6\ISCC.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return $candidate
+        }
+    }
+
+    throw "Inno Setup compiler was not found. Install Inno Setup 6 or pass -InnoCompilerPath."
+}
+
+Assert-SupportedSelfContainedInstallerTarget
+$resolvedInnoCompilerPath = Resolve-InnoCompilerPath -RequestedPath $InnoCompilerPath
+
+$portableBuildArguments = @(
+    '-NoProfile',
+    '-File', 'scripts\Build-PortableFolder.ps1',
+    '-Configuration', $Configuration,
+    '-RuntimeIdentifier', $RuntimeIdentifier,
+    '-PublishProfile', $PublishProfile,
+    '-FfmpegPath', $FfmpegPath,
+    '-LicenseDirectory', $LicenseDirectory
+)
+
+if (-not [string]::IsNullOrWhiteSpace($WindowsSdkPath)) {
+    $portableBuildArguments += @('-WindowsSdkPath', $WindowsSdkPath)
+}
+
+& powershell @portableBuildArguments
+
+if ($LASTEXITCODE -ne 0) {
+    throw "portable publish failed with exit code $LASTEXITCODE"
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'EzShot.App.exe') -PathType Leaf)) {
+    throw "Portable publish output is missing EzShot.App.exe: $publishOutputDirectory"
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'tools\ffmpeg\ffmpeg.exe') -PathType Leaf)) {
+    throw "Portable publish output is missing bundled FFmpeg: $publishOutputDirectory"
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'licenses\ffmpeg') -PathType Container)) {
+    throw "Portable publish output is missing FFmpeg license directory: $publishOutputDirectory"
+}
+
+& $resolvedInnoCompilerPath 'installer\EzShot.iss'
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
+}
+
+$installerPath = Join-Path $repoRoot 'artifacts\installer\EzShotSetup.exe'
+if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+    throw "Installer was not produced: $installerPath"
+}
+
+$installerSizeMb = [Math]::Round((Get-Item -LiteralPath $installerPath).Length / 1MB, 1)
+Write-Host "Self-contained installer created: $installerPath ($installerSizeMb MB)"

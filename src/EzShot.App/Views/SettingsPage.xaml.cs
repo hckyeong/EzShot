@@ -22,6 +22,7 @@ public sealed partial class SettingsPage : Page
     {
         _isLoading = true;
         SelectFrameRate(_settings.RecordingFrameRate);
+        IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
         StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
         RefreshHotkeyButtons();
         _isLoading = false;
@@ -40,6 +41,17 @@ public sealed partial class SettingsPage : Page
         {
             await SaveSettingsAsync(_settings with { RecordingFrameRate = frameRate });
         }
+    }
+
+    private async void IncludeSystemAudioToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading)
+        {
+            return;
+        }
+
+        var includeSystemAudio = IncludeSystemAudioToggleSwitch.IsOn;
+        await SaveSettingsAsync(_settings with { IncludeSystemAudio = includeSystemAudio });
     }
 
     private async void StartWithWindowsToggleSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -139,6 +151,7 @@ public sealed partial class SettingsPage : Page
         await AppServices.SaveSettingsAsync(settings);
         RefreshHotkeyButtons();
         SelectFrameRate(_settings.RecordingFrameRate);
+        IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
         StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
         (AppServices.MainWindow as EzShot.App.MainWindow)?.RefreshGlobalHotkeys();
         SettingsStatusText.Text = "설정이 저장되었습니다.";

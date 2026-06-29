@@ -26,7 +26,6 @@ public sealed partial class CaptureOverlayWindow : Window
     private const int GwlExStyle = -20;
     private const int IdcCross = 32515;
     private const int MinimumSelectionPixels = 8;
-    private const double TopmostReinforcementDurationMilliseconds = 500d;
     private const uint SwpFrameChanged = 0x0020;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpNoMove = 0x0002;
@@ -62,7 +61,6 @@ public sealed partial class CaptureOverlayWindow : Window
     private readonly byte[] _desktopSnapshotPng;
     private readonly nint _hwnd;
     private readonly ScreenRect _snapshotBounds;
-    private DateTimeOffset _topmostReinforcementStartedAt;
     private RectInt32 _overlayBounds;
     private ScreenRect? _selectedRect;
     private bool _isSelecting;
@@ -71,15 +69,20 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         InitializeComponent();
 
-        if (initialRect is { } rect && !rect.IsTooSmall(MinimumSelectionPixels))
-        {
-            _selectedRect = rect;
-        }
-
         _hwnd = WindowNative.GetWindowHandle(this);
         _crossCursor = LoadCursor(nint.Zero, (nint)IdcCross);
         _snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();
         _desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(_snapshotBounds);
+
+        if (initialRect is { } rect)
+        {
+            var clippedRect = rect.ClipTo(_snapshotBounds);
+            if (!clippedRect.IsTooSmall(MinimumSelectionPixels))
+            {
+                _selectedRect = clippedRect;
+            }
+        }
+
         _subclassProc = CaptureOverlaySubclassProc;
         _overlayBounds = ToRectInt32(_snapshotBounds);
         _topmostReinforcementTimer = DispatcherQueue.CreateTimer();
@@ -95,9 +98,17 @@ public sealed partial class CaptureOverlayWindow : Window
 
     public Task<CaptureSelectionResult?> SelectAsync()
     {
-        Activate();
-        MoveToTopmost();
-        StartTopmostReinforcement();
+        try
+        {
+            MoveToTopmost();
+            ActivateOverlayForSelection();
+            StartTopmostReinforcement();
+        }
+        catch (InvalidOperationException ex)
+        {
+            FailSelection(ex);
+        }
+
         _ = OverlayPage.Focus(FocusState.Programmatic);
         return _completion.Task;
     }
@@ -293,11 +304,26 @@ public sealed partial class CaptureOverlayWindow : Window
         CancelSelection();
     }
 
+    private void FailSelection(Exception exception)
+    {
+        _topmostReinforcementTimer.Stop();
+        _completion.TrySetException(exception);
+        Close();
+    }
+
     private void CompleteSelection(ScreenRect? rect)
     {
-        _completion.TrySetResult(rect is null
+        if (rect is not { } selectedRect)
+        {
+            _completion.TrySetResult(null);
+            Close();
+            return;
+        }
+
+        var clippedRect = selectedRect.ClipTo(_snapshotBounds);
+        _completion.TrySetResult(clippedRect.IsTooSmall(MinimumSelectionPixels)
             ? null
-            : new CaptureSelectionResult(rect.Value, _snapshotBounds, _desktopSnapshotPng));
+            : new CaptureSelectionResult(clippedRect, _snapshotBounds, _desktopSnapshotPng));
         Close();
     }
 
@@ -425,10 +451,12 @@ public sealed partial class CaptureOverlayWindow : Window
     private ScreenPoint ToScreenPoint(Point position)
     {
         var scale = GetRasterizationScale();
+        var x = _overlayBounds.X + (int)Math.Round(position.X * scale);
+        var y = _overlayBounds.Y + (int)Math.Round(position.Y * scale);
 
         return new ScreenPoint(
-            _overlayBounds.X + (int)Math.Round(position.X * scale),
-            _overlayBounds.Y + (int)Math.Round(position.Y * scale));
+            Math.Clamp(x, _snapshotBounds.X, _snapshotBounds.X + _snapshotBounds.Width),
+            Math.Clamp(y, _snapshotBounds.Y, _snapshotBounds.Y + _snapshotBounds.Height));
     }
 
     private double GetRasterizationScale()
@@ -438,18 +466,19 @@ public sealed partial class CaptureOverlayWindow : Window
 
     private void StartTopmostReinforcement()
     {
-        _topmostReinforcementStartedAt = DateTimeOffset.UtcNow;
         KeepWindowTopmost();
         _topmostReinforcementTimer.Start();
     }
 
     private void TopmostReinforcementTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        KeepWindowTopmost();
-
-        if ((DateTimeOffset.UtcNow - _topmostReinforcementStartedAt).TotalMilliseconds >= TopmostReinforcementDurationMilliseconds)
+        try
         {
-            _topmostReinforcementTimer.Stop();
+            KeepWindowTopmost();
+        }
+        catch (InvalidOperationException ex)
+        {
+            FailSelection(ex);
         }
     }
 
@@ -458,19 +487,37 @@ public sealed partial class CaptureOverlayWindow : Window
         _overlayBounds = ToRectInt32(_snapshotBounds);
         AppWindow.MoveAndResize(_overlayBounds);
         UpdateOverlayMask(_selectedRect);
-        KeepWindowTopmost();
+        TrySetWindowTopmost(HwndTopmost, SwpNoMove | SwpNoSize | SwpShowWindow);
+    }
+
+    private void ActivateOverlayForSelection()
+    {
+        AppWindow.Show(true);
+        Activate();
+        SetForegroundWindow(_hwnd);
     }
 
     private void KeepWindowTopmost()
     {
-        SetWindowPos(
+        TrySetWindowTopmost(HwndTopmost, SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
+    }
+
+    private void TrySetWindowTopmost(nint insertAfter, uint flags)
+    {
+        if (SetWindowPos(
             _hwnd,
-            HwndTopmost,
+            insertAfter,
             0,
             0,
             0,
             0,
-            SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
+            flags))
+        {
+            return;
+        }
+
+        var error = Marshal.GetLastWin32Error();
+        throw new InvalidOperationException($"캡처 오버레이를 최상단으로 이동하지 못했습니다. Win32 오류: {error}.");
     }
 
     private static RectInt32 ToRectInt32(ScreenRect rect)
@@ -549,6 +596,9 @@ public sealed partial class CaptureOverlayWindow : Window
         int cx,
         int cy,
         uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hwnd);
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(

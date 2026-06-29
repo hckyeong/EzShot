@@ -52,8 +52,22 @@ public sealed partial class MainWindow : Window
 
     public void ShowFromExternalActivation()
     {
+        RestoreMainWindowForExternalActivation();
         AppWindow.Show(true);
         Activate();
+        if (_windowHandle != nint.Zero)
+        {
+            SetForegroundWindow(_windowHandle);
+        }
+    }
+
+    private void RestoreMainWindowForExternalActivation()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter presenter
+            && presenter.State == OverlappedPresenterState.Minimized)
+        {
+            presenter.Restore();
+        }
     }
 
     public void ShowCapturePage()
@@ -233,4 +247,7 @@ public sealed partial class MainWindow : Window
 
     [DllImport("comctl32.dll")]
     private static extern nint DefSubclassProc(nint hwnd, uint message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hwnd);
 }

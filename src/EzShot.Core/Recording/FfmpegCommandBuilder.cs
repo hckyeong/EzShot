@@ -77,7 +77,9 @@ public static class FfmpegCommandBuilder
         ScreenRect sourceRect,
         Mp4Quality quality,
         int inputFrameRate,
-        RecordingTrimRange trimRange)
+        RecordingTrimRange trimRange,
+        string? systemAudioPath = null,
+        TimeSpan systemAudioStartOffset = default)
     {
         ValidatePath(inputPath, nameof(inputPath));
         ValidatePath(outputPath, nameof(outputPath));
@@ -87,6 +89,35 @@ public static class FfmpegCommandBuilder
         ValidateTrimRange(trimRange, nameof(trimRange));
 
         var videoFilter = BuildMp4VideoFilter(quality, trimRange);
+        var includeSystemAudio = quality.IncludeSystemAudio && !string.IsNullOrWhiteSpace(systemAudioPath);
+
+        if (includeSystemAudio)
+        {
+            var audioFilter = BuildMp4AudioFilter(trimRange, systemAudioStartOffset);
+            var filterGraph = $"[0:v]{videoFilter}[v];[1:a]{audioFilter}[a]";
+
+            return string.Join(' ', new[]
+            {
+                "-y",
+                "-f rawvideo",
+                "-pix_fmt bgra",
+                $"-s {sourceRect.Width}x{sourceRect.Height}",
+                $"-r {inputFrameRate}",
+                $"-i {Quote(inputPath)}",
+                $"-i {Quote(systemAudioPath!)}",
+                $"-filter_complex {Quote(filterGraph)}",
+                $"-map {Quote("[v]")}",
+                $"-map {Quote("[a]")}",
+                "-c:v h264_mf",
+                $"-b:v {quality.VideoBitrateBitsPerSecond}",
+                $"-r {quality.Fps}",
+                "-pix_fmt yuv420p",
+                "-c:a aac",
+                $"-b:a {quality.AudioBitrateBitsPerSecond}",
+                "-shortest",
+                Quote(outputPath)
+            });
+        }
 
         return string.Join(' ', new[]
         {
@@ -271,6 +302,25 @@ public static class FfmpegCommandBuilder
     private static string BuildMp4VideoFilter(Mp4Quality quality, RecordingTrimRange? trimRange = null)
     {
         return $"{BuildTrimFilterPrefix(trimRange)}scale={quality.Width}:{quality.Height}:flags=lanczos,pad=ceil(iw/2)*2:ceil(ih/2)*2";
+    }
+
+    private static string BuildMp4AudioFilter(RecordingTrimRange trimRange, TimeSpan systemAudioStartOffset)
+    {
+        var audioSourceStart = trimRange.Start - systemAudioStartOffset;
+        if (audioSourceStart >= TimeSpan.Zero)
+        {
+            return $"atrim=start={FormatFilterSeconds(audioSourceStart)}:duration={FormatFilterSeconds(trimRange.Duration)},asetpts=PTS-STARTPTS";
+        }
+
+        var audioDelay = -audioSourceStart;
+        var audioDuration = trimRange.Duration - audioDelay;
+        if (audioDuration < TimeSpan.Zero)
+        {
+            audioDuration = TimeSpan.Zero;
+        }
+
+        var delayMilliseconds = Math.Max(0, (int)Math.Round(audioDelay.TotalMilliseconds));
+        return $"atrim=start=0:duration={FormatFilterSeconds(audioDuration)},asetpts=PTS-STARTPTS,adelay={delayMilliseconds}:all=1";
     }
 
     private static string BuildTrimFilterPrefix(RecordingTrimRange? trimRange)

@@ -43,6 +43,7 @@ public sealed partial class ImageEditorWindow : Window
     private const double MinimumImageZoom = 0.05d;
     private const double MaximumImageZoom = 8d;
     private const double ImageZoomStep = 1.12d;
+    private const ImageEditTool DefaultEditTool = ImageEditTool.StrokeEraser;
     private static readonly Color TitleBarSurfaceColor = Color.FromArgb(255, 32, 32, 32);
     private static readonly Color TitleBarButtonForegroundColor = Color.FromArgb(255, 255, 255, 255);
     private static readonly Color TitleBarButtonHoverBackgroundColor = Color.FromArgb(255, 45, 45, 45);
@@ -59,7 +60,7 @@ public sealed partial class ImageEditorWindow : Window
     private readonly nint _hwnd;
     private ScreenshotHistoryItem? _sourceItem;
     private ImageEditDocument _document = new();
-    private ImageEditTool _currentTool = ImageEditTool.Pen;
+    private ImageEditTool _currentTool = DefaultEditTool;
     private string _currentColor = "#E5484D";
     private bool _isWindowInitialized;
     private bool _isToolSelectorUpdateInternal;
@@ -106,7 +107,7 @@ public sealed partial class ImageEditorWindow : Window
         _hasSourceItem = sourceItem is not null;
         _hwnd = WindowNative.GetWindowHandle(this);
         ApplySelectedColor();
-        SelectTool(ImageEditTool.Pen);
+        SelectTool(DefaultEditTool);
         ApplyIntegratedTitleBar();
         AppWindow.Resize(WindowSizingPolicy.GetImageEditorWindowSize(AppWindow));
         RecentCaptureListView.ItemsSource = _recentCaptures;
@@ -218,7 +219,7 @@ public sealed partial class ImageEditorWindow : Window
         titleBar.ButtonPressedForegroundColor = TitleBarButtonForegroundColor;
     }
 
-    private void SetSourceItem(ScreenshotHistoryItem sourceItem)
+    private void SetSourceItem(ScreenshotHistoryItem sourceItem, bool restoreHistorySelection = true)
     {
         _hasSourceItem = true;
         _sourceItem = sourceItem;
@@ -249,7 +250,11 @@ public sealed partial class ImageEditorWindow : Window
         _imageZoom = 1d;
         UpdateOutputActionButtons();
         ResetEditButton.IsEnabled = true;
-        RestoreHistorySelection(sourceItem.Id);
+        if (restoreHistorySelection)
+        {
+            RestoreHistorySelection(sourceItem.Id);
+        }
+
         QueueLoadSourceImage(sourceItem);
     }
 
@@ -356,7 +361,7 @@ public sealed partial class ImageEditorWindow : Window
                 return;
             }
 
-            SetSourceItem(entry.Item);
+            SetSourceItem(entry.Item, restoreHistorySelection: false);
         }
         finally
         {
@@ -511,6 +516,23 @@ public sealed partial class ImageEditorWindow : Window
         await DeleteHistoryItemsAsync(selectedItems);
     }
 
+    private ScreenshotHistoryItem[] GetSelectedHistoryItems()
+    {
+        var selectedEntries = RecentCaptureListView.SelectedItems
+            .OfType<RecentCaptureEntry>()
+            .ToHashSet();
+
+        if (selectedEntries.Count == 0)
+        {
+            return Array.Empty<ScreenshotHistoryItem>();
+        }
+
+        return _recentCaptures
+            .Where(entry => selectedEntries.Contains(entry))
+            .Select(entry => entry.Item)
+            .ToArray();
+    }
+
     private async Task DeleteHistoryItemsAsync(ScreenshotHistoryItem[] items)
     {
         if (items.Length == 0)
@@ -619,6 +641,62 @@ public sealed partial class ImageEditorWindow : Window
         catch (Exception ex)
         {
             EditorStatusText.Text = $"전체 저장에 실패했습니다. {ex.Message}";
+        }
+        finally
+        {
+            EndOutputAction();
+        }
+    }
+
+    private async Task SaveSelectedHistoryAsync(ScreenshotHistoryItem[] selectedItems)
+    {
+        if (selectedItems.Length == 0)
+        {
+            EditorStatusText.Text = "선택한 캡처가 없습니다.";
+            return;
+        }
+
+        if (!TryBeginOutputAction())
+        {
+            return;
+        }
+
+        try
+        {
+            CommitInlineTextEdit();
+            var picker = new FolderPicker
+            {
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary
+            };
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, _hwnd);
+
+            StorageFolder? folder;
+            using (SuspendTopmostForModalDialog())
+            {
+                folder = await picker.PickSingleFolderAsync();
+            }
+
+            if (folder is null)
+            {
+                EditorStatusText.Text = "저장이 취소되었습니다.";
+                return;
+            }
+
+            for (var index = 0; index < selectedItems.Length; index++)
+            {
+                var item = selectedItems[index];
+                var fileName = $"EzShot_{item.CapturedAt:yyyyMMdd_HHmmss}_{index + 1:D2}.png";
+                var file = await folder.CreateFileAsync(fileName, CreationCollisionOption.GenerateUniqueName);
+                await FileIO.WriteBytesAsync(file, GetHistorySavePngBytes(item));
+            }
+
+            EditorStatusText.Text = $"{selectedItems.Length}개 선택 캡처 저장이 완료되었습니다.";
+            OpenFolder(folder.Path);
+        }
+        catch (Exception ex)
+        {
+            EditorStatusText.Text = $"선택 저장에 실패했습니다. {ex.Message}";
         }
         finally
         {
@@ -1321,7 +1399,7 @@ public sealed partial class ImageEditorWindow : Window
                 return;
             }
 
-            SelectTool(ImageEditTool.Pen);
+            SelectTool(DefaultEditTool);
             FocusEditorRootForKeyboardShortcuts();
             EditorStatusText.Text = "자르기를 적용했습니다.";
         }
@@ -1342,7 +1420,7 @@ public sealed partial class ImageEditorWindow : Window
         _editingCropRect = null;
         _isCropDragging = false;
         ImageSurface.ReleasePointerCaptures();
-        SelectTool(ImageEditTool.Pen);
+        SelectTool(DefaultEditTool);
         EditorStatusText.Text = "자르기를 취소했습니다.";
     }
 
@@ -1360,18 +1438,18 @@ public sealed partial class ImageEditorWindow : Window
             return;
         }
 
-        SelectTool(ImageEditTool.Pen);
+        SelectTool(DefaultEditTool);
         FocusEditorRootForKeyboardShortcuts();
     }
 
     private bool TryCancelActiveToolModeFromKeyboard()
     {
-        if (_currentTool == ImageEditTool.Pen)
+        if (_currentTool == DefaultEditTool)
         {
             return false;
         }
 
-        SelectTool(ImageEditTool.Pen);
+        SelectTool(DefaultEditTool);
         FocusEditorRootForKeyboardShortcuts();
         return true;
     }
@@ -1560,7 +1638,7 @@ public sealed partial class ImageEditorWindow : Window
         if (IsControlPressed() && e.Key == VirtualKey.S)
         {
             e.Handled = true;
-            await SaveCurrentEditAsync();
+            await SaveFromKeyboardShortcutAsync();
             return;
         }
 
@@ -2161,7 +2239,7 @@ public sealed partial class ImageEditorWindow : Window
             return;
         }
 
-        SelectTool(ImageEditTool.Pen);
+        SelectTool(DefaultEditTool);
         EditorStatusText.Text = "편집 내용을 초기화했습니다.";
     }
 
@@ -2228,7 +2306,7 @@ public sealed partial class ImageEditorWindow : Window
             return;
         }
 
-        SelectTool(ImageEditTool.Pen);
+        SelectTool(DefaultEditTool);
     }
 
     private async void CopyEditButton_Click(object sender, RoutedEventArgs e)
@@ -2324,6 +2402,18 @@ public sealed partial class ImageEditorWindow : Window
         {
             EndOutputAction();
         }
+    }
+
+    private async Task SaveFromKeyboardShortcutAsync()
+    {
+        var selectedItems = GetSelectedHistoryItems();
+        if (selectedItems.Length > 1)
+        {
+            await SaveSelectedHistoryAsync(selectedItems);
+            return;
+        }
+
+        await SaveCurrentEditAsync();
     }
 
     private void OpenSavedFolder(string outputPath)
@@ -2456,7 +2546,7 @@ public sealed partial class ImageEditorWindow : Window
         if (IsControlPressed() && e.Key == VirtualKey.S)
         {
             e.Handled = true;
-            await SaveCurrentEditAsync();
+            await SaveFromKeyboardShortcutAsync();
         }
     }
 

@@ -50,6 +50,18 @@ public sealed class SettingsPageLayoutTests
     }
 
     [Fact]
+    public void SettingsPage_Contains_System_Audio_Toggle_In_Recording_Section()
+    {
+        var xamlText = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml"));
+        var xaml = XDocument.Parse(xamlText);
+
+        var toggle = FindElementByName(xaml.Root!, "IncludeSystemAudioToggleSwitch");
+        Assert.Equal("시스템 소리 녹음", (string?)toggle.Attribute("Header"));
+        Assert.Equal("IncludeSystemAudioToggleSwitch_Toggled", (string?)toggle.Attribute("Toggled"));
+        Assert.Contains("IncludeSystemAudioToggleSwitch", xamlText);
+    }
+
+    [Fact]
     public void HotkeyEditorDialog_Captures_Keyboard_Input_And_Clear_Control()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "HotkeyEditorDialog.xaml"));
@@ -80,6 +92,16 @@ public sealed class SettingsPageLayoutTests
         Assert.Contains("HotkeyEditorDialog", code);
         Assert.Contains("StartupRegistrationService", code);
         Assert.Contains("StartWithWindowsToggleSwitch_Toggled", code);
+    }
+
+    [Fact]
+    public void SettingsPage_Code_Loads_And_Saves_System_Audio_Setting()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml.cs"));
+
+        Assert.Contains("IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;", code);
+        Assert.Contains("IncludeSystemAudioToggleSwitch_Toggled", code);
+        Assert.Contains("IncludeSystemAudio = includeSystemAudio", code);
     }
 
     private static XElement FindElementByName(XElement root, string name)
