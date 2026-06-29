@@ -171,7 +171,23 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
-    public void CaptureOverlayWindow_Reinforces_Topmost_During_Startup()
+    public void CaptureOverlayWindow_Clamps_Selection_Coordinates_To_Snapshot_Bounds()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var constructor = ExtractMethod(code, "public CaptureOverlayWindow");
+        var toScreenPointMethod = ExtractMethod(code, "private ScreenPoint ToScreenPoint");
+        var completeSelectionMethod = ExtractMethod(code, "private void CompleteSelection");
+
+        Assert.Contains("rect.ClipTo(_snapshotBounds)", constructor);
+        Assert.Contains("Math.Clamp", toScreenPointMethod);
+        Assert.Contains("_snapshotBounds.X + _snapshotBounds.Width", toScreenPointMethod);
+        Assert.Contains("_snapshotBounds.Y + _snapshotBounds.Height", toScreenPointMethod);
+        Assert.Contains("selectedRect.ClipTo(_snapshotBounds)", completeSelectionMethod);
+        Assert.Contains("clippedRect.IsTooSmall(MinimumSelectionPixels)", completeSelectionMethod);
+    }
+
+    [Fact]
+    public void CaptureOverlayWindow_Reinforces_Topmost_Until_Selection_Window_Closes()
     {
         var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
         var selectMethod = ExtractMethod(code, "public Task<CaptureSelectionResult?> SelectAsync");
@@ -179,19 +195,53 @@ public sealed class CaptureOverlayWindowVisualTests
         var tickMethod = ExtractMethod(code, "private void TopmostReinforcementTimer_Tick");
 
         Assert.Contains("using Microsoft.UI.Dispatching;", code);
-        Assert.Contains("TopmostReinforcementDurationMilliseconds = 500d", code);
         Assert.Contains("TopmostReinforcementInterval = TimeSpan.FromMilliseconds(50)", code);
         Assert.Contains("_topmostReinforcementTimer = DispatcherQueue.CreateTimer();", code);
         Assert.Contains("_topmostReinforcementTimer.Tick += TopmostReinforcementTimer_Tick;", code);
-        Assert.Contains("StartTopmostReinforcement();", selectMethod);
         Assert.Contains("MoveToTopmost();", selectMethod);
+        Assert.Contains("ActivateOverlayForSelection();", selectMethod);
+        Assert.Contains("StartTopmostReinforcement();", selectMethod);
         Assert.Contains("KeepWindowTopmost();", tickMethod);
-        Assert.Contains("_topmostReinforcementTimer.Stop();", tickMethod);
+        Assert.DoesNotContain("_topmostReinforcementTimer.Stop();", tickMethod);
         Assert.Contains("_topmostReinforcementTimer.Stop();", closedMethod);
         Assert.Contains("_topmostReinforcementTimer.Tick -= TopmostReinforcementTimer_Tick;", closedMethod);
-        Assert.Contains("SetWindowPos", code);
-        Assert.Contains("HwndTopmost", code);
-        Assert.Contains("SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow", code);
+        Assert.DoesNotContain("TopmostReinforcementDurationMilliseconds", code);
+        Assert.DoesNotContain("_topmostReinforcementStartedAt", code);
+    }
+
+    [Fact]
+    public void CaptureOverlayWindow_Activates_Interactive_Overlay_And_Checks_Topmost_Failures()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var activateMethod = ExtractMethod(code, "private void ActivateOverlayForSelection");
+        var keepTopmostMethod = ExtractMethod(code, "private void KeepWindowTopmost");
+        var tryTopmostMethod = ExtractMethod(code, "private void TrySetWindowTopmost");
+        var setWindowPosDeclaration = ExtractDllImportDeclaration(code, "SetWindowPos");
+
+        Assert.Contains("AppWindow.Show(true);", activateMethod);
+        Assert.Contains("Activate();", activateMethod);
+        Assert.Contains("SetForegroundWindow(_hwnd);", activateMethod);
+        Assert.Contains("TrySetWindowTopmost(HwndTopmost", keepTopmostMethod);
+        Assert.Contains("Marshal.GetLastWin32Error()", tryTopmostMethod);
+        Assert.Contains("캡처 오버레이를 최상단으로 이동하지 못했습니다.", tryTopmostMethod);
+        Assert.Contains("SetLastError = true", setWindowPosDeclaration);
+        Assert.Contains("private static extern bool SetForegroundWindow", code);
+    }
+
+    [Fact]
+    public void CaptureOverlayWindow_Faults_And_Closes_When_Initial_Topmost_Reinforcement_Fails()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var selectMethod = ExtractMethod(code, "public Task<CaptureSelectionResult?> SelectAsync");
+
+        Assert.Contains("try", selectMethod);
+        Assert.Contains("MoveToTopmost();", selectMethod);
+        Assert.Contains("StartTopmostReinforcement();", selectMethod);
+        Assert.Contains("catch (InvalidOperationException ex)", selectMethod);
+        Assert.Contains("FailSelection(ex);", selectMethod);
+        AssertAppearsBefore(selectMethod, "MoveToTopmost();", "ActivateOverlayForSelection();");
+        AssertAppearsBefore(selectMethod, "ActivateOverlayForSelection();", "StartTopmostReinforcement();");
+        AssertAppearsBefore(selectMethod, "StartTopmostReinforcement();", "return _completion.Task;");
     }
 
     [Fact]
@@ -298,6 +348,39 @@ public sealed class CaptureOverlayWindowVisualTests
         }
 
         throw new FileNotFoundException($"{fileName} was not found.");
+    }
+
+    private static void AssertAppearsBefore(string text, string first, string second)
+    {
+        var firstIndex = text.IndexOf(first, StringComparison.Ordinal);
+        var secondIndex = text.IndexOf(second, StringComparison.Ordinal);
+
+        Assert.True(firstIndex >= 0, $"'{first}'를 찾을 수 없습니다.");
+        Assert.True(secondIndex >= 0, $"'{second}'를 찾을 수 없습니다.");
+        Assert.True(firstIndex < secondIndex, $"'{first}'가 '{second}'보다 먼저 나와야 합니다.");
+    }
+
+    private static string ExtractDllImportDeclaration(string code, string methodName)
+    {
+        var methodIndex = code.IndexOf($"private static extern bool {methodName}", StringComparison.Ordinal);
+        if (methodIndex < 0)
+        {
+            throw new InvalidOperationException($"{methodName} P/Invoke 선언을 찾을 수 없습니다.");
+        }
+
+        var attributeStartIndex = code.LastIndexOf("[DllImport", methodIndex, StringComparison.Ordinal);
+        if (attributeStartIndex < 0)
+        {
+            throw new InvalidOperationException($"{methodName} DllImport 특성을 찾을 수 없습니다.");
+        }
+
+        var semicolonIndex = code.IndexOf(';', methodIndex);
+        if (semicolonIndex < 0)
+        {
+            throw new InvalidOperationException($"{methodName} P/Invoke 선언의 끝을 찾을 수 없습니다.");
+        }
+
+        return code[attributeStartIndex..(semicolonIndex + 1)];
     }
 
     private static string ExtractMethod(string code, string signature)

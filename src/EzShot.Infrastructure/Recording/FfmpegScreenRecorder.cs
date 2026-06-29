@@ -54,7 +54,7 @@ public sealed class FfmpegScreenRecorder
             var process = Process.Start(startInfo)
                 ?? throw new InvalidOperationException("FFmpeg 녹화 프로세스를 시작하지 못했습니다.");
 
-            return new FfmpegRecordingSession(process, rawVideoPath, sourceRect, frameRate);
+            return new FfmpegRecordingSession(process, rawVideoPath, sourceRect, frameRate, DateTimeOffset.UtcNow);
         }
         catch (Win32Exception ex)
         {
@@ -71,6 +71,7 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
     private readonly string _rawVideoPath;
     private readonly ScreenRect _sourceRect;
     private readonly int _frameRate;
+    private readonly DateTimeOffset _startedAtUtc;
     private readonly Stopwatch _stopwatch;
     private readonly Task<string> _standardOutputTask;
     private readonly Task<string> _standardErrorTask;
@@ -78,18 +79,26 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
     private bool _stopped;
     private FfmpegRecordedSegment? _recordedSegment;
 
-    internal FfmpegRecordingSession(Process process, string rawVideoPath, ScreenRect sourceRect, int frameRate)
+    internal FfmpegRecordingSession(
+        Process process,
+        string rawVideoPath,
+        ScreenRect sourceRect,
+        int frameRate,
+        DateTimeOffset startedAtUtc)
     {
         _process = process;
         _rawVideoPath = rawVideoPath;
         _sourceRect = sourceRect;
         _frameRate = frameRate;
+        _startedAtUtc = startedAtUtc;
         _stopwatch = Stopwatch.StartNew();
         _standardOutputTask = process.StandardOutput.ReadToEndAsync();
         _standardErrorTask = process.StandardError.ReadToEndAsync();
     }
 
     public string RawVideoPath => _rawVideoPath;
+
+    public DateTimeOffset StartedAtUtc => _startedAtUtc;
 
     public bool IsRunning => !_stopped && !_process.HasExited;
 

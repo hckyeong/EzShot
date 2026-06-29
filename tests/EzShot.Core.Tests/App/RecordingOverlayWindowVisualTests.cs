@@ -599,6 +599,46 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    public void RecordingPage_Starts_System_Audio_Only_When_Setting_Is_On()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("AppServices.CurrentSettings.IncludeSystemAudio", code);
+        Assert.Contains("StartSystemAudioRecordingAsync", code);
+        Assert.Contains("AppServices.CreateSystemAudioRecorder()", code);
+        Assert.Contains("_systemAudioSession", code);
+        Assert.Contains("systemAudioSession.StartedAtUtc - session.StartedAtUtc", code);
+    }
+
+    [Fact]
+    public void RecordingPage_Passes_System_Audio_Path_Only_To_Final_Mp4_Save()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+        var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
+
+        Assert.Contains("string? systemAudioPath", prepareMethod);
+        Assert.Contains("TimeSpan systemAudioStartOffset", prepareMethod);
+        Assert.Contains("systemAudioPath", buildMethod);
+        Assert.Contains("systemAudioStartOffset", buildMethod);
+        Assert.Contains("selection.Format == RecordingSaveFormat.Gif", buildMethod);
+        Assert.Contains("BuildMp4Arguments", buildMethod);
+        Assert.DoesNotContain("GetMethod", code);
+        Assert.DoesNotContain("Invoke(", code);
+    }
+
+    [Fact]
+    public void RecordingPage_Cleans_System_Audio_Wav_Temp_File()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
+
+        Assert.Contains("DeleteSystemAudioIfExists(systemAudioPath);", stopMethod);
+        Assert.Contains("StopSystemAudioRecordingBestEffortAsync", code);
+        Assert.Contains("DeleteSystemAudioIfExists", code);
+    }
+
+    [Fact]
     public void RecordingPage_Updates_Last_Save_Folder_After_Successful_Save()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
@@ -667,8 +707,11 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("selection.TrimRange.Duration", prepareMethod);
         Assert.Contains("new PreparedRecordingSave(outputPath, selection, sourceFrameRate, selection.TrimRange.Duration", prepareMethod);
         Assert.Contains("selection.TrimRange", buildMethod);
-        Assert.Contains("BuildGifArgs(rawVideoPath, outputPath, sourceRect, selection.GifQuality, sourceFrameRate, selection.TrimRange)", buildMethod);
-        Assert.Contains("BuildMp4Args(rawVideoPath, outputPath, sourceRect, selection.Mp4Quality, sourceFrameRate, selection.TrimRange)", buildMethod);
+        Assert.Contains("FfmpegCommandBuilder.BuildGifArgs(", buildMethod);
+        Assert.Contains("selection.GifQuality", buildMethod);
+        Assert.Contains("BuildMp4Arguments(", buildMethod);
+        Assert.Contains("FfmpegCommandBuilder.BuildMp4Args(", code);
+        Assert.Contains("selection.TrimRange", code);
     }
 
     private static string FindAppFilePath(string directoryName, string fileName)

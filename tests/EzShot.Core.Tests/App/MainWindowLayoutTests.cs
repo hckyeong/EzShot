@@ -118,8 +118,13 @@ public sealed class MainWindowLayoutTests
         var trayCode = File.ReadAllText(FindAppFilePath("Services", "TrayService.cs"));
 
         Assert.Contains("public void ShowFromExternalActivation()", mainWindowCode);
+        Assert.Contains("RestoreMainWindowForExternalActivation();", mainWindowCode);
+        Assert.Contains("AppWindow.Presenter is OverlappedPresenter presenter", mainWindowCode);
+        Assert.Contains("presenter.State == OverlappedPresenterState.Minimized", mainWindowCode);
+        Assert.Contains("presenter.Restore();", mainWindowCode);
         Assert.Contains("AppWindow.Show(true);", mainWindowCode);
         Assert.Contains("Activate();", mainWindowCode);
+        Assert.Contains("SetForegroundWindow(_windowHandle);", mainWindowCode);
         Assert.Contains("ShowFromExternalActivation", trayCode);
     }
 

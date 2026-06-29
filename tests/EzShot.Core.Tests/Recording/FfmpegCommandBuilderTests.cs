@@ -115,6 +115,130 @@ public sealed class FfmpegCommandBuilderTests
     }
 
     [Fact]
+    public void BuildMp4Args_With_SystemAudio_Uses_Second_Input_Filter_Maps_And_Aac()
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 192_000, true);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1.25),
+            TimeSpan.FromSeconds(4.75),
+            TimeSpan.FromSeconds(8));
+
+        var args = FfmpegCommandBuilder.BuildMp4Args(
+            "temp.raw",
+            "out.mp4",
+            rect,
+            quality,
+            inputFrameRate: 60,
+            trimRange,
+            "C:\\temp audio\\system.wav");
+
+        Assert.Contains("-i \"temp.raw\"", args);
+        Assert.Contains("-i \"C:\\temp audio\\system.wav\"", args);
+        Assert.Contains("-filter_complex", args);
+        Assert.Contains("[0:v]trim=start=1.25:duration=3.5,setpts=PTS-STARTPTS,scale=1280:720", args);
+        Assert.Contains("pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", args);
+        Assert.Contains("[1:a]atrim=start=1.25:duration=3.5,asetpts=PTS-STARTPTS[a]", args);
+        Assert.Contains("-map \"[v]\"", args);
+        Assert.Contains("-map \"[a]\"", args);
+        Assert.Contains("-c:a aac", args);
+        Assert.Contains("-b:a 192000", args);
+        Assert.Contains("-shortest", args);
+        Assert.DoesNotContain("-vf", args);
+        AssertAppearsBefore(args, "-i \"temp.raw\"", "-i \"C:\\temp audio\\system.wav\"");
+        AssertAppearsBefore(args, "-i \"C:\\temp audio\\system.wav\"", "-filter_complex");
+        AssertAppearsBefore(args, "-filter_complex", "-map \"[v]\"");
+        AssertAppearsBefore(args, "-map \"[a]\"", "-c:a aac");
+        Assert.Contains("\"out.mp4\"", args);
+    }
+
+    [Fact]
+    public void BuildMp4Args_With_SystemAudio_Offsets_Audio_When_Capture_Starts_Before_Video()
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 192_000, true);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1.25),
+            TimeSpan.FromSeconds(4.75),
+            TimeSpan.FromSeconds(8));
+
+        var args = FfmpegCommandBuilder.BuildMp4Args(
+            "temp.raw",
+            "out.mp4",
+            rect,
+            quality,
+            inputFrameRate: 60,
+            trimRange,
+            "system.wav",
+            systemAudioStartOffset: TimeSpan.FromMilliseconds(-250));
+
+        Assert.Contains("[1:a]atrim=start=1.5:duration=3.5,asetpts=PTS-STARTPTS[a]", args);
+        Assert.DoesNotContain("adelay=", args);
+    }
+
+    [Fact]
+    public void BuildMp4Args_With_SystemAudio_Delays_Audio_When_Capture_Starts_After_Trim_Start()
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 192_000, true);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromMilliseconds(100),
+            TimeSpan.FromSeconds(2),
+            TimeSpan.FromSeconds(8));
+
+        var args = FfmpegCommandBuilder.BuildMp4Args(
+            "temp.raw",
+            "out.mp4",
+            rect,
+            quality,
+            inputFrameRate: 60,
+            trimRange,
+            "system.wav",
+            systemAudioStartOffset: TimeSpan.FromMilliseconds(250));
+
+        Assert.Contains("[1:a]atrim=start=0:duration=1.75,asetpts=PTS-STARTPTS,adelay=150:all=1[a]", args);
+    }
+
+    [Theory]
+    [InlineData(false, "C:\\temp audio\\system.wav")]
+    [InlineData(true, null)]
+    [InlineData(true, "")]
+    [InlineData(true, "   ")]
+    public void BuildMp4Args_Uses_Video_Only_When_SystemAudio_Is_Not_Enabled_With_Valid_Path(
+        bool includeSystemAudio,
+        string? systemAudioPath)
+    {
+        var rect = new ScreenRect(10, 20, 1280, 720);
+        var quality = new Mp4Quality(1280, 720, 30, 4_000_000, 160_000, includeSystemAudio);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(4),
+            TimeSpan.FromSeconds(8));
+
+        var existingArgs = FfmpegCommandBuilder.BuildMp4Args(
+            "temp.raw",
+            "out.mp4",
+            rect,
+            quality,
+            inputFrameRate: 60,
+            trimRange);
+        var args = FfmpegCommandBuilder.BuildMp4Args(
+            "temp.raw",
+            "out.mp4",
+            rect,
+            quality,
+            inputFrameRate: 60,
+            trimRange,
+            systemAudioPath);
+
+        Assert.Equal(existingArgs, args);
+        Assert.DoesNotContain("-i \"C:\\temp audio\\system.wav\"", args);
+        Assert.DoesNotContain("-map \"[a]\"", args);
+        Assert.DoesNotContain("-c:a", args);
+        Assert.DoesNotContain("atrim=", args);
+    }
+
+    [Fact]
     public void BuildMp4Args_With_Default_TrimRange_Throws()
     {
         var rect = new ScreenRect(10, 20, 1280, 720);

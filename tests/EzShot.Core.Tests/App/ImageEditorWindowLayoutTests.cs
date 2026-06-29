@@ -322,7 +322,7 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.DoesNotContain("_sourceItem.PngBytes", copyMethod);
         Assert.DoesNotContain("_sourceItem.PngBytes", saveMethod);
         Assert.Contains("await CopyCurrentEditAsync();", keyDownMethod);
-        Assert.Contains("await SaveCurrentEditAsync();", keyDownMethod);
+        Assert.Contains("await SaveFromKeyboardShortcutAsync();", keyDownMethod);
         Assert.Contains("FileSavePicker", code);
         Assert.Contains("OpenSavedFolder", code);
     }
@@ -392,6 +392,20 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
+    public void ImageEditorWindow_Preserves_RecentCapture_MultiSelection_When_Switching_Source()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var selectionChangedMethod = ExtractMethod(code, "private async void RecentCaptureListView_SelectionChanged");
+        var setSourceMethod = ExtractMethod(code, "private void SetSourceItem(ScreenshotHistoryItem sourceItem, bool restoreHistorySelection = true)");
+
+        Assert.Contains("SelectionMode=\"Extended\"", xaml);
+        Assert.Contains("SetSourceItem(entry.Item, restoreHistorySelection: false);", selectionChangedMethod);
+        Assert.Contains("if (restoreHistorySelection)", setSourceMethod);
+        AssertAppearsBefore(setSourceMethod, "if (restoreHistorySelection)", "RestoreHistorySelection(sourceItem.Id);");
+    }
+
+    [Fact]
     public void ImageEditorWindow_DeleteCurrentSource_ConfirmsPendingEditBeforeRemoval()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
@@ -426,17 +440,45 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
+    public void ImageEditorWindow_CtrlS_Saves_Selected_Captures_When_Multiple_RecentCaptures_Are_Selected()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var rootKeyDownMethod = ExtractMethod(code, "private async void EditorWindowRoot_KeyDown");
+        var inlineKeyDownMethod = ExtractMethod(code, "private async void InlineTextBox_KeyDown");
+        var shortcutMethod = ExtractMethod(code, "private async Task SaveFromKeyboardShortcutAsync()");
+        var selectedSaveMethod = ExtractMethod(code, "private async Task SaveSelectedHistoryAsync");
+        var selectedItemsMethod = ExtractMethod(code, "private ScreenshotHistoryItem[] GetSelectedHistoryItems()");
+
+        Assert.Contains("await SaveFromKeyboardShortcutAsync();", rootKeyDownMethod);
+        Assert.Contains("await SaveFromKeyboardShortcutAsync();", inlineKeyDownMethod);
+        Assert.Contains("var selectedItems = GetSelectedHistoryItems();", shortcutMethod);
+        Assert.Contains("selectedItems.Length > 1", shortcutMethod);
+        Assert.Contains("await SaveSelectedHistoryAsync(selectedItems);", shortcutMethod);
+        Assert.Contains("await SaveCurrentEditAsync();", shortcutMethod);
+        Assert.Contains("RecentCaptureListView.SelectedItems", selectedItemsMethod);
+        Assert.Contains("return _recentCaptures", selectedItemsMethod);
+        Assert.Contains(".Where(entry => selectedEntries.Contains(entry))", selectedItemsMethod);
+        Assert.Contains("selectedEntries.Contains(entry)", selectedItemsMethod);
+        Assert.Contains("CommitInlineTextEdit();", selectedSaveMethod);
+        Assert.Contains("FolderPicker", selectedSaveMethod);
+        Assert.Contains("GetHistorySavePngBytes(item)", selectedSaveMethod);
+        Assert.Contains("OpenFolder(folder.Path);", selectedSaveMethod);
+        Assert.DoesNotContain("AppServices.History.Items.ToArray()", selectedSaveMethod);
+    }
+
+    [Fact]
     public void ImageEditorWindow_InlineTextShortcutsCopyAndSaveEditedImage()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
         var method = ExtractMethod(code, "private async void InlineTextBox_KeyDown");
 
         Assert.Contains("InlineTextBox.AddHandler(UIElement.KeyDownEvent", code);
+        Assert.DoesNotContain("EditableTextBox_KeyDown", code);
         Assert.DoesNotContain("KeyDown=\"InlineTextBox_KeyDown\"", File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml")));
         Assert.Contains("IsControlPressed() && e.Key == VirtualKey.C", method);
         Assert.Contains("await CopyCurrentEditAsync();", method);
         Assert.Contains("IsControlPressed() && e.Key == VirtualKey.S", method);
-        Assert.Contains("await SaveCurrentEditAsync();", method);
+        Assert.Contains("await SaveFromKeyboardShortcutAsync();", method);
     }
 
     [Fact]
@@ -483,9 +525,9 @@ public sealed class ImageEditorWindowLayoutTests
         AssertAppearsBefore(applyMethod, "try", "PushWorkingImageUndoSnapshot(clearCrop: true);");
         AssertAppearsBefore(applyMethod, "if (!await LoadWorkingImageAsync(croppedPngBytes, cropLoadVersion, cropSourceItemId))", "finally");
         AssertAppearsBefore(applyMethod, "finally", "_isApplyingCropFromKeyboard = false;");
-        Assert.Contains("SelectTool(ImageEditTool.Pen);", applyMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", applyMethod);
         Assert.Contains("FocusEditorRootForKeyboardShortcuts();", applyMethod);
-        AssertAppearsBefore(applyMethod, "SelectTool(ImageEditTool.Pen);", "FocusEditorRootForKeyboardShortcuts();");
+        AssertAppearsBefore(applyMethod, "SelectTool(DefaultEditTool);", "FocusEditorRootForKeyboardShortcuts();");
     }
 
     [Fact]
@@ -507,10 +549,10 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("_workingPngBytes = croppedPngBytes;", applyMethod);
         Assert.Contains("if (!await LoadWorkingImageAsync(croppedPngBytes, cropLoadVersion, cropSourceItemId))", applyMethod);
         Assert.Contains("_document = new ImageEditDocument();", applyMethod);
-        Assert.Contains("SelectTool(ImageEditTool.Pen);", applyMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", applyMethod);
         Assert.Contains("_hasUncommittedCropEdit = false;", cancelMethod);
         Assert.Contains("_editingCropRect = null;", cancelMethod);
-        Assert.Contains("SelectTool(ImageEditTool.Pen);", cancelMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", cancelMethod);
         Assert.Contains("_currentTool == ImageEditTool.Crop", isCropEditActiveMethod);
         Assert.Contains("_editingCropRect is not null", isCropEditActiveMethod);
         Assert.Contains("_isCropDragging", isCropEditActiveMethod);
@@ -527,9 +569,9 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("CancelTextToolFromKeyboard();", keyDownMethod);
         AssertAppearsBefore(keyDownMethod, "CancelTextToolFromKeyboard();", "Close();");
         Assert.Contains("_currentTool != ImageEditTool.Text", cancelTextToolMethod);
-        Assert.Contains("SelectTool(ImageEditTool.Pen);", cancelTextToolMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", cancelTextToolMethod);
         Assert.Contains("FocusEditorRootForKeyboardShortcuts();", cancelTextToolMethod);
-        AssertAppearsBefore(cancelTextToolMethod, "SelectTool(ImageEditTool.Pen);", "FocusEditorRootForKeyboardShortcuts();");
+        AssertAppearsBefore(cancelTextToolMethod, "SelectTool(DefaultEditTool);", "FocusEditorRootForKeyboardShortcuts();");
     }
 
     [Fact]
@@ -561,8 +603,8 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("_isCropDragging = false;", applyMethod);
         Assert.Contains("_hasUncommittedCropEdit = false;", applyMethod);
         Assert.Contains("if (!await LoadWorkingImageAsync(croppedPngBytes, cropLoadVersion, cropSourceItemId))", applyMethod);
-        Assert.Contains("SelectTool(ImageEditTool.Pen);", applyMethod);
-        AssertAppearsBefore(applyMethod, "if (!await LoadWorkingImageAsync(croppedPngBytes, cropLoadVersion, cropSourceItemId))", "SelectTool(ImageEditTool.Pen);");
+        Assert.Contains("SelectTool(DefaultEditTool);", applyMethod);
+        AssertAppearsBefore(applyMethod, "if (!await LoadWorkingImageAsync(croppedPngBytes, cropLoadVersion, cropSourceItemId))", "SelectTool(DefaultEditTool);");
     }
 
     [Fact]
@@ -592,7 +634,7 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("var restoreLoadVersion = ++_imageLoadVersion;", restoreMethod);
         Assert.Contains("var restoreSourceItemId = _sourceItem?.Id;", restoreMethod);
         Assert.Contains("if (!await LoadWorkingImageAsync(_workingPngBytes, restoreLoadVersion, restoreSourceItemId))", restoreMethod);
-        Assert.Contains("SelectTool(ImageEditTool.Pen);", restoreMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", restoreMethod);
     }
 
     [Fact]
@@ -611,7 +653,7 @@ public sealed class ImageEditorWindowLayoutTests
     public void ImageEditorWindow_WorkingImageUndoHistoryResetsWhenSourceChanges()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
-        var setSourceMethod = ExtractMethod(code, "private void SetSourceItem(ScreenshotHistoryItem sourceItem)");
+        var setSourceMethod = ExtractMethod(code, "private void SetSourceItem(ScreenshotHistoryItem sourceItem, bool restoreHistorySelection = true)");
         var clearSourceMethod = ExtractMethod(code, "private void ClearCurrentSourceItem()");
         var resetMethod = ExtractMethod(code, "private async void ResetEditButton_Click");
         var clearHistoryMethod = ExtractMethod(code, "private void ClearWorkingImageHistory()");
@@ -688,6 +730,7 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("IsEventSourceWithinInlineTextBox(e.OriginalSource)", inlineEventMethod);
         AssertAppearsBefore(inlineEventMethod, "IsEventSourceWithinInlineTextBox(e.OriginalSource)", "_inlineTextPoint is null");
         Assert.Contains("IsEventSourceWithinElement(source, InlineTextBox)", sourceWithinTextBoxMethod);
+        Assert.DoesNotContain("_editableTextOverlays", sourceWithinTextBoxMethod);
         Assert.Contains("VisualTreeHelper.GetParent", elementCheckMethod);
     }
 
@@ -799,9 +842,9 @@ public sealed class ImageEditorWindowLayoutTests
 
         Assert.Contains("TryCancelActiveToolModeFromKeyboard()", keyDownMethod);
         AssertAppearsBefore(keyDownMethod, "TryCancelActiveToolModeFromKeyboard()", "Close();");
-        Assert.Contains("_currentTool == ImageEditTool.Pen", cancelToolModeMethod);
+        Assert.Contains("_currentTool == DefaultEditTool", cancelToolModeMethod);
         Assert.Contains("return false;", cancelToolModeMethod);
-        Assert.Contains("SelectTool(ImageEditTool.Pen);", cancelToolModeMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", cancelToolModeMethod);
         Assert.Contains("FocusEditorRootForKeyboardShortcuts();", cancelToolModeMethod);
         Assert.Contains("return true;", cancelToolModeMethod);
     }
@@ -889,6 +932,54 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
+    public void ImageEditorWindow_DefaultToolIsStrokeEraser()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var constructor = ExtractMethod(code, "private ImageEditorWindow(ScreenshotHistoryItem? sourceItem)");
+        var resetMethod = ExtractMethod(code, "private async void ResetEditButton_Click");
+        var restoreMethod = ExtractMethod(code, "private async Task RestoreWorkingImageSnapshotAsync");
+        var cancelToolModeMethod = ExtractMethod(code, "private bool TryCancelActiveToolModeFromKeyboard");
+
+        Assert.Contains("private const ImageEditTool DefaultEditTool = ImageEditTool.StrokeEraser;", code);
+        Assert.Contains("private ImageEditTool _currentTool = DefaultEditTool;", code);
+        Assert.Contains("x:Name=\"EraserToolSelector\"", xaml);
+        Assert.Contains("SelectedIndex=\"1\"", ExtractElement(xaml, "x:Name=\"EraserToolSelector\""));
+        Assert.Contains("SelectTool(DefaultEditTool);", constructor);
+        Assert.Contains("SelectTool(DefaultEditTool);", resetMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", restoreMethod);
+        Assert.Contains("_currentTool == DefaultEditTool", cancelToolModeMethod);
+        Assert.Contains("SelectTool(DefaultEditTool);", cancelToolModeMethod);
+    }
+
+    [Fact]
+    public void ImageEditorWindow_CommitsInlineTextImmediatelyWhenEditingEnds()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var beginMethod = ExtractMethod(code, "private void BeginInlineTextEdit");
+        var commitMethod = ExtractMethod(code, "private void CommitInlineTextEdit()");
+        var renderMethod = ExtractMethod(code, "private byte[] RenderCurrentPng()");
+        var copyMethod = ExtractMethod(code, "private async Task CopyCurrentEditAsync()");
+        var saveMethod = ExtractMethod(code, "private async Task SaveCurrentEditAsync()");
+        var pendingMethod = ExtractMethod(code, "private void CommitPendingEditInteractions");
+
+        Assert.Contains("CancelInlineTextEdit(commit: true);", beginMethod);
+        Assert.Contains("InlineTextBox.Visibility = Visibility.Visible;", beginMethod);
+        Assert.Contains("Canvas.SetLeft(InlineTextBox", beginMethod);
+        Assert.Contains("_document.AddOperation(ImageEditOperation.CreateText", commitMethod);
+        Assert.Contains("InvalidateRenderedEditPreview();", commitMethod);
+        Assert.Contains("ClearWorkingImageRedoHistory();", commitMethod);
+        Assert.Contains("RedrawOperations();", commitMethod);
+        Assert.Contains("CommitPendingEditInteractions();", renderMethod);
+        Assert.Contains("_renderService.RenderPng(_workingPngBytes, _document)", renderMethod);
+        Assert.Contains("CommitInlineTextEdit();", copyMethod);
+        Assert.Contains("CommitInlineTextEdit();", saveMethod);
+        Assert.Contains("CommitInlineTextEdit();", pendingMethod);
+        Assert.DoesNotContain("EditableTextOverlay", code);
+        Assert.DoesNotContain("CreateRenderDocumentWithEditableTextOverlays", code);
+    }
+
+    [Fact]
     public void ImageEditorWindow_SupportsShortcutsAndSuspendsTopmostForSavePicker()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
@@ -961,6 +1052,20 @@ public sealed class ImageEditorWindowLayoutTests
         }
 
         throw new InvalidOperationException($"{signature} 메서드 본문을 찾을 수 없습니다.");
+    }
+
+    private static string ExtractElement(string xaml, string marker)
+    {
+        var markerIndex = xaml.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(markerIndex >= 0, $"{marker} 요소를 찾을 수 없습니다.");
+
+        var elementStart = xaml.LastIndexOf('<', markerIndex);
+        Assert.True(elementStart >= 0, $"{marker} 요소 시작을 찾을 수 없습니다.");
+
+        var elementEnd = xaml.IndexOf("</ComboBox>", markerIndex, StringComparison.Ordinal);
+        Assert.True(elementEnd >= 0, $"{marker} 요소 끝을 찾을 수 없습니다.");
+
+        return xaml[elementStart..(elementEnd + "</ComboBox>".Length)];
     }
 
     private static void AssertAppearsBefore(string text, string first, string second)

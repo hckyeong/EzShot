@@ -16,6 +16,7 @@ namespace EzShot.App.Views;
 public sealed partial class RecordingPage : Page
 {
     private FfmpegRecordingSession? _recordingSession;
+    private WasapiLoopbackRecordingSession? _systemAudioSession;
     private RecordingOverlayWindow? _recordingOverlay;
     private RecordingEscapeStopHook? _escapeStopHook;
     private bool _isBusy;
@@ -101,7 +102,7 @@ public sealed partial class RecordingPage : Page
             }
 
             AppServices.LastCaptureRect = selection.SelectedRect;
-            StartRecording(selection.SelectedRect, "영역 녹화");
+            await StartRecordingAsync(selection.SelectedRect, "영역 녹화");
         }
         catch (Exception ex)
         {
@@ -138,7 +139,7 @@ public sealed partial class RecordingPage : Page
             await Task.Delay(120);
 
             var rect = AppServices.ScreenshotCapture.GetVirtualScreenBounds();
-            StartRecording(rect, "전체 화면 녹화");
+            await StartRecordingAsync(rect, "전체 화면 녹화");
         }
         catch (Exception ex)
         {
@@ -181,7 +182,7 @@ public sealed partial class RecordingPage : Page
             }
 
             AppServices.LastCaptureRect = candidate.Bounds;
-            StartRecording(candidate.Bounds, "단위영역 녹화");
+            await StartRecordingAsync(candidate.Bounds, "단위영역 녹화");
         }
         catch (Exception ex)
         {
@@ -228,7 +229,7 @@ public sealed partial class RecordingPage : Page
             HideMainWindowForRecording(mainWindow);
             await Task.Delay(120);
 
-            StartRecording(monitor.Bounds, "선택 모니터 녹화");
+            await StartRecordingAsync(monitor.Bounds, "선택 모니터 녹화");
         }
         catch (Exception ex)
         {
@@ -240,7 +241,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    private void StartRecording(ScreenRect rect, string modeName)
+    private async Task StartRecordingAsync(ScreenRect rect, string modeName)
     {
         var recorder = AppServices.CreateScreenRecorder();
         if (recorder is null)
@@ -249,6 +250,7 @@ public sealed partial class RecordingPage : Page
         }
 
         var rawVideoPath = AppServices.RecordingStore.CreateRawVideoPath();
+        WasapiLoopbackRecordingSession? systemAudioSession = null;
 
         try
         {
@@ -257,18 +259,32 @@ public sealed partial class RecordingPage : Page
             _recordingOverlay = new RecordingOverlayWindow(rect);
             _recordingOverlay.ShowOverlay();
 
+            if (AppServices.CurrentSettings.IncludeSystemAudio)
+            {
+                systemAudioSession = await StartSystemAudioRecordingAsync(CancellationToken.None);
+            }
+
             _recordingSession = recorder.StartRawVideoRecording(
                 rawVideoPath,
                 rect,
                 AppServices.CurrentSettings.RecordingFrameRate,
                 drawMouse: true);
+            _systemAudioSession = systemAudioSession;
+            systemAudioSession = null;
 
             SetStatus($"{modeName} 중입니다. 중지하면 저장 옵션을 선택합니다.");
             SetControls(isRecording: true, isBusy: false);
         }
         catch
         {
-            _recordingSession = null;
+            if (_recordingSession is not null)
+            {
+                await _recordingSession.DisposeAsync();
+                _recordingSession = null;
+            }
+
+            await StopSystemAudioRecordingBestEffortAsync(systemAudioSession);
+            DeleteSystemAudioIfExists(systemAudioSession?.WavPath);
             DisableRecordingEscapeStop();
             CloseRecordingOverlay();
             AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
@@ -360,6 +376,12 @@ public sealed partial class RecordingPage : Page
 
         var session = _recordingSession;
         _recordingSession = null;
+        var systemAudioSession = _systemAudioSession;
+        _systemAudioSession = null;
+        var systemAudioPath = systemAudioSession?.WavPath;
+        var systemAudioStartOffset = systemAudioSession is null
+            ? TimeSpan.Zero
+            : systemAudioSession.StartedAtUtc - session.StartedAtUtc;
 
         DisableRecordingEscapeStop();
         CloseRecordingOverlay();
@@ -372,18 +394,22 @@ public sealed partial class RecordingPage : Page
         try
         {
             var segment = await session.StopAsync(CancellationToken.None);
+            await StopSystemAudioRecordingAsync(systemAudioSession, CancellationToken.None);
             RestoreMainWindowAfterRecording();
 
             preparedSave = await PrepareRecordingSaveAsync(
                 segment.Duration,
                 segment.SourceRect,
                 segment.RawVideoPath,
-                includeSystemAudio: false,
+                includeSystemAudio: systemAudioPath is not null,
+                systemAudioPath,
+                systemAudioStartOffset,
                 segment.FrameRate);
 
             if (preparedSave is null)
             {
                 AppServices.RecordingStore.DeleteIfExists(segment.RawVideoPath);
+                DeleteSystemAudioIfExists(systemAudioPath);
                 return;
             }
 
@@ -393,6 +419,7 @@ public sealed partial class RecordingPage : Page
             var progress = new Progress<FfmpegProgress>(progress => progressWindow.UpdateProgress(progress));
             await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);
             AppServices.RecordingStore.DeleteIfExists(segment.RawVideoPath);
+            DeleteSystemAudioIfExists(systemAudioPath);
             DeletePreviewIfExists(preparedSave.PreviewPath);
             UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);
 
@@ -401,7 +428,9 @@ public sealed partial class RecordingPage : Page
         }
         catch (Exception ex)
         {
+            await StopSystemAudioRecordingBestEffortAsync(systemAudioSession);
             TryDeleteRawVideo(session.RawVideoPath);
+            DeleteSystemAudioIfExists(systemAudioPath);
             DeletePreviewIfExists(preparedSave?.PreviewPath);
             SetStatus($"녹화 저장에 실패했습니다. {ex.Message}");
         }
@@ -422,6 +451,8 @@ public sealed partial class RecordingPage : Page
         ScreenRect sourceRect,
         string rawVideoPath,
         bool includeSystemAudio,
+        string? systemAudioPath,
+        TimeSpan systemAudioStartOffset,
         int sourceFrameRate)
     {
         if (string.IsNullOrWhiteSpace(rawVideoPath))
@@ -438,7 +469,7 @@ public sealed partial class RecordingPage : Page
         var dialog = new RecordingSaveDialog(
             actualDuration,
             sourceRect,
-            includeSystemAudio,
+            includeSystemAudio && !string.IsNullOrWhiteSpace(systemAudioPath),
             sourceFrameRate,
             cancellationToken => CreateRecordingPreviewAsync(
                 rawVideoPath,
@@ -468,7 +499,14 @@ public sealed partial class RecordingPage : Page
                 }
 
                 dialog.CloseAfterSavePathPicker();
-                var ffmpegArguments = BuildFfmpegArguments(rawVideoPath, outputPath, sourceRect, selection, sourceFrameRate);
+                var ffmpegArguments = BuildFfmpegArguments(
+                    rawVideoPath,
+                    outputPath,
+                    sourceRect,
+                    selection,
+                    sourceFrameRate,
+                    systemAudioPath,
+                    systemAudioStartOffset);
                 return new PreparedRecordingSave(outputPath, selection, sourceFrameRate, selection.TrimRange.Duration, ffmpegArguments, dialog.PreviewPath);
             }
             catch
@@ -494,6 +532,51 @@ public sealed partial class RecordingPage : Page
             sourceRect,
             sourceFrameRate,
             cancellationToken);
+    }
+
+    private static async Task<WasapiLoopbackRecordingSession> StartSystemAudioRecordingAsync(CancellationToken cancellationToken)
+    {
+        var wavPath = AppServices.CreateSystemAudioWavPath();
+        var recorder = AppServices.CreateSystemAudioRecorder();
+
+        try
+        {
+            return await Task.Run(() => recorder.StartRecording(wavPath), cancellationToken);
+        }
+        catch
+        {
+            DeleteSystemAudioIfExists(wavPath);
+            throw;
+        }
+    }
+
+    private static async Task StopSystemAudioRecordingAsync(
+        WasapiLoopbackRecordingSession? session,
+        CancellationToken cancellationToken)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        await session.StopAsync(cancellationToken);
+    }
+
+    private static async Task StopSystemAudioRecordingBestEffortAsync(WasapiLoopbackRecordingSession? session)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await session.StopAsync(CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // 저장 흐름의 주 오류를 유지하기 위해 시스템 오디오 중지 실패는 무시합니다.
+        }
     }
 
     private async Task<string?> PickSavePathAsync(RecordingSaveSelection selection, Window ownerWindow)
@@ -523,11 +606,60 @@ public sealed partial class RecordingPage : Page
         string outputPath,
         ScreenRect sourceRect,
         RecordingSaveSelection selection,
-        int sourceFrameRate)
+        int sourceFrameRate,
+        string? systemAudioPath,
+        TimeSpan systemAudioStartOffset)
     {
-        return selection.Format == RecordingSaveFormat.Gif
-            ? FfmpegCommandBuilder.BuildGifArgs(rawVideoPath, outputPath, sourceRect, selection.GifQuality, sourceFrameRate, selection.TrimRange)
-            : FfmpegCommandBuilder.BuildMp4Args(rawVideoPath, outputPath, sourceRect, selection.Mp4Quality, sourceFrameRate, selection.TrimRange);
+        if (selection.Format == RecordingSaveFormat.Gif)
+        {
+            return FfmpegCommandBuilder.BuildGifArgs(
+                rawVideoPath,
+                outputPath,
+                sourceRect,
+                selection.GifQuality,
+                sourceFrameRate,
+                selection.TrimRange);
+        }
+
+        return BuildMp4Arguments(
+            rawVideoPath,
+            outputPath,
+            sourceRect,
+            selection,
+            sourceFrameRate,
+            systemAudioPath,
+            systemAudioStartOffset);
+    }
+
+    private static string BuildMp4Arguments(
+        string rawVideoPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        RecordingSaveSelection selection,
+        int sourceFrameRate,
+        string? systemAudioPath,
+        TimeSpan systemAudioStartOffset)
+    {
+        if (!selection.Mp4Quality.IncludeSystemAudio || string.IsNullOrWhiteSpace(systemAudioPath))
+        {
+            return FfmpegCommandBuilder.BuildMp4Args(
+                rawVideoPath,
+                outputPath,
+                sourceRect,
+                selection.Mp4Quality,
+                sourceFrameRate,
+                selection.TrimRange);
+        }
+
+        return FfmpegCommandBuilder.BuildMp4Args(
+            rawVideoPath,
+            outputPath,
+            sourceRect,
+            selection.Mp4Quality,
+            sourceFrameRate,
+            selection.TrimRange,
+            systemAudioPath,
+            systemAudioStartOffset);
     }
 
     private static RecordingSaveProgressWindow ShowSaveProgressWindow()
@@ -623,6 +755,23 @@ public sealed partial class RecordingPage : Page
         catch (Exception)
         {
             // 저장 흐름의 주 오류를 유지하기 위해 미리보기 정리 실패는 무시합니다.
+        }
+    }
+
+    private static void DeleteSystemAudioIfExists(string? systemAudioPath)
+    {
+        if (string.IsNullOrWhiteSpace(systemAudioPath))
+        {
+            return;
+        }
+
+        try
+        {
+            AppServices.RecordingStore.DeleteIfExists(systemAudioPath);
+        }
+        catch (Exception)
+        {
+            // 저장 흐름의 주 오류를 유지하기 위해 시스템 오디오 정리 실패는 무시합니다.
         }
     }
 
