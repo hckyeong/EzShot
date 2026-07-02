@@ -6,6 +6,85 @@ namespace EzShot.Core.Tests.Recording;
 public sealed class FfmpegCommandBuilderTests
 {
     [Fact]
+    public void BuildGdiGrabEncodedVideoArgs_Writes_H264_Mkv_Instead_Of_RawVideo()
+    {
+        var rect = new ScreenRect(-100, 20, 1280, 720);
+        var options = new RealtimeRecordingEncodingOptions(
+            FrameRate: 30,
+            VideoBitrateBitsPerSecond: 12_000_000,
+            UseHardwareEncoding: true,
+            KeyFrameInterval: 60);
+
+        var args = FfmpegCommandBuilder.BuildGdiGrabEncodedVideoArgs(
+            "temp.capture.mkv",
+            rect,
+            drawMouse: true,
+            options);
+
+        Assert.Contains("-f gdigrab", args);
+        Assert.Contains("-framerate 30", args);
+        Assert.Contains("-offset_x -100", args);
+        Assert.Contains("-offset_y 20", args);
+        Assert.Contains("-video_size 1280x720", args);
+        Assert.Contains("-draw_mouse 1", args);
+        Assert.Contains("-i desktop", args);
+        Assert.Contains("-vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2,format=nv12\"", args);
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.Contains("-hw_encoding 1", args);
+        Assert.Contains("-rate_control cbr", args);
+        Assert.Contains("-b:v 12000000", args);
+        Assert.Contains("-g 60", args);
+        Assert.Contains("-f matroska", args);
+        Assert.Contains("\"temp.capture.mkv\"", args);
+        Assert.DoesNotContain("-f rawvideo", args);
+        Assert.DoesNotContain(".raw", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
+    }
+
+    [Fact]
+    public void BuildGdiGrabEncodedVideoArgs_Omits_Hardware_Flag_When_Disabled()
+    {
+        var rect = new ScreenRect(0, 0, 1280, 720);
+        var options = new RealtimeRecordingEncodingOptions(
+            FrameRate: 30,
+            VideoBitrateBitsPerSecond: 12_000_000,
+            UseHardwareEncoding: false,
+            KeyFrameInterval: 60);
+
+        var args = FfmpegCommandBuilder.BuildGdiGrabEncodedVideoArgs(
+            "temp.capture.mkv",
+            rect,
+            drawMouse: false,
+            options);
+
+        Assert.Contains("-draw_mouse 0", args);
+        Assert.DoesNotContain("-hw_encoding 1", args);
+    }
+
+    [Fact]
+    public void BuildGdiGrabEncodedVideoArgs_Pads_Odd_Capture_Size_Before_Nv12()
+    {
+        var rect = new ScreenRect(5, 5, 2551, 1385);
+        var options = new RealtimeRecordingEncodingOptions(
+            FrameRate: 60,
+            VideoBitrateBitsPerSecond: 50_000_000,
+            UseHardwareEncoding: false,
+            KeyFrameInterval: 120);
+
+        var args = FfmpegCommandBuilder.BuildGdiGrabEncodedVideoArgs(
+            "odd.capture.mkv",
+            rect,
+            drawMouse: true,
+            options);
+
+        Assert.Contains("-video_size 2551x1385", args);
+        Assert.Contains("-vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2,format=nv12\"", args);
+        Assert.DoesNotContain("-vf \"format=nv12\"", args);
+    }
+
+    [Fact]
     public void BuildGdiGrabRawVideoArgs_Includes_Region_FrameRate_And_Raw_Output()
     {
         var rect = new ScreenRect(-100, 20, 1280, 720);
@@ -22,6 +101,219 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("-pix_fmt bgra", args);
         Assert.Contains("-f rawvideo", args);
         Assert.Contains("\"temp.raw\"", args);
+    }
+
+    [Fact]
+    public void BuildMp4FromEncodedInputArgs_Does_Not_Use_RawVideo_Input_Options()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+        var quality = new Mp4Quality(1280, 720, 30, 8_000_000, 160_000, false);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(2),
+            TimeSpan.FromSeconds(8),
+            TimeSpan.FromSeconds(10));
+
+        var args = FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(
+            "temp.capture.mkv",
+            "out.mp4",
+            rect,
+            quality,
+            trimRange);
+
+        Assert.Contains("-i \"temp.capture.mkv\"", args);
+        Assert.Contains("trim=start=2:duration=6", args);
+        Assert.Contains("scale=1280:720", args);
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.Contains("-b:v 8000000", args);
+        Assert.Contains("-r 30", args);
+        Assert.Contains("-pix_fmt yuv420p", args);
+        Assert.Contains("\"out.mp4\"", args);
+        Assert.DoesNotContain("-f rawvideo", args);
+        Assert.DoesNotContain("-pix_fmt bgra", args);
+        Assert.DoesNotContain("-s 1920x1080", args);
+        Assert.DoesNotContain(" -s ", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
+        AssertAppearsBefore(args, "-i \"temp.capture.mkv\"", "-r 30");
+    }
+
+    [Fact]
+    public void BuildMp4FromEncodedInputArgs_With_SystemAudio_Maps_Filtered_Audio()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+        var quality = new Mp4Quality(1280, 720, 30, 8_000_000, 192_000, true);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(4),
+            TimeSpan.FromSeconds(10));
+
+        var args = FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(
+            "temp.capture.mkv",
+            "out.mp4",
+            rect,
+            quality,
+            trimRange,
+            "system.wav",
+            TimeSpan.FromMilliseconds(250));
+
+        Assert.Contains("-i \"temp.capture.mkv\"", args);
+        Assert.Contains("-i \"system.wav\"", args);
+        Assert.Contains("[0:v]trim=start=1:duration=3,setpts=PTS-STARTPTS,scale=1280:720", args);
+        Assert.Contains("[1:a]atrim=start=0.75:duration=3,asetpts=PTS-STARTPTS[a]", args);
+        Assert.Contains("-map \"[v]\"", args);
+        Assert.Contains("-map \"[a]\"", args);
+        Assert.Contains("-c:a aac", args);
+        Assert.Contains("-b:a 192000", args);
+        Assert.Contains("-shortest", args);
+        Assert.DoesNotContain("-f rawvideo", args);
+        Assert.DoesNotContain("-pix_fmt bgra", args);
+        Assert.DoesNotContain(" -s ", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
+        AssertAppearsBefore(args, "-i \"temp.capture.mkv\"", "-r 30");
+    }
+
+    [Fact]
+    public void BuildMp4FromMediaInputArgs_With_InputAudio_Maps_Filtered_Input_Audio()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+        var quality = new Mp4Quality(1280, 720, 30, 8_000_000, 192_000, true);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(4),
+            TimeSpan.FromSeconds(10));
+
+        var args = FfmpegCommandBuilder.BuildMp4FromMediaInputArgs(
+            "sample.mp4",
+            "out.mp4",
+            rect,
+            quality,
+            trimRange,
+            includeInputAudio: true);
+
+        Assert.Contains("-i \"sample.mp4\"", args);
+        Assert.Contains("[0:v]trim=start=1:duration=3,setpts=PTS-STARTPTS,scale=1280:720", args);
+        Assert.Contains("[0:a]atrim=start=1:duration=3,asetpts=PTS-STARTPTS[a]", args);
+        Assert.Contains("-map \"[v]\"", args);
+        Assert.Contains("-map \"[a]\"", args);
+        Assert.Contains("-c:a aac", args);
+        Assert.Contains("-b:a 192000", args);
+        Assert.Contains("-shortest", args);
+        Assert.DoesNotContain("-f rawvideo", args);
+        Assert.DoesNotContain("-pix_fmt bgra", args);
+        Assert.DoesNotContain(" -s ", args);
+        Assert.DoesNotContain("-i \"system.wav\"", args);
+        AssertAppearsBefore(args, "-i \"sample.mp4\"", "-filter_complex");
+    }
+
+    [Fact]
+    public void BuildMp4FromMediaInputArgs_Without_InputAudio_Exports_Video_Only()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+        var quality = new Mp4Quality(1280, 720, 30, 8_000_000, 192_000, true);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(4),
+            TimeSpan.FromSeconds(10));
+
+        var args = FfmpegCommandBuilder.BuildMp4FromMediaInputArgs(
+            "sample.mp4",
+            "out.mp4",
+            rect,
+            quality,
+            trimRange,
+            includeInputAudio: false);
+
+        Assert.Contains("-i \"sample.mp4\"", args);
+        Assert.Contains("-vf \"trim=start=1:duration=3,setpts=PTS-STARTPTS,scale=1280:720", args);
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.Contains("-b:v 8000000", args);
+        Assert.Contains("-r 30", args);
+        Assert.Contains("-pix_fmt yuv420p", args);
+        Assert.DoesNotContain("-map \"[a]\"", args);
+        Assert.DoesNotContain("-c:a", args);
+        Assert.DoesNotContain("atrim=", args);
+    }
+
+    [Fact]
+    public void BuildGifFromEncodedInputArgs_Does_Not_Use_RawVideo_Input_Options()
+    {
+        var rect = new ScreenRect(0, 0, 1920, 1080);
+        var quality = new GifQuality(960, 540, 12, GifPaletteQuality.Balanced, 128);
+        var trimRange = RecordingTrimRange.Create(
+            TimeSpan.FromSeconds(2),
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(9));
+
+        var args = FfmpegCommandBuilder.BuildGifFromEncodedInputArgs(
+            "temp.capture.mkv",
+            "out.gif",
+            rect,
+            quality,
+            trimRange);
+
+        Assert.Contains("-i \"temp.capture.mkv\"", args);
+        Assert.Contains("trim=start=2:duration=3,setpts=PTS-STARTPTS,fps=12", args);
+        Assert.Contains("scale=960:540", args);
+        Assert.Contains("palettegen=max_colors=128:reserve_transparent=0", args);
+        Assert.Contains("paletteuse", args);
+        Assert.Contains("\"out.gif\"", args);
+        Assert.DoesNotContain("-f rawvideo", args);
+        Assert.DoesNotContain("-pix_fmt bgra", args);
+        Assert.DoesNotContain("-s 1920x1080", args);
+        Assert.DoesNotContain(" -s ", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
+    }
+
+    [Fact]
+    public void BuildPreviewMp4FromEncodedInputArgs_Does_Not_Use_RawVideo_Input_Options()
+    {
+        var rect = new ScreenRect(10, 20, 1920, 1080);
+
+        var args = FfmpegCommandBuilder.BuildPreviewMp4FromEncodedInputArgs(
+            "temp.capture.mkv",
+            "preview.mp4",
+            rect,
+            inputFrameRate: 30);
+
+        Assert.Contains("-i \"temp.capture.mkv\"", args);
+        Assert.Contains("-c:v h264_mf", args);
+        Assert.Contains("-b:v 2000000", args);
+        Assert.Contains("-r 15", args);
+        Assert.Contains("scale=1280:720", args);
+        Assert.Contains("-pix_fmt yuv420p", args);
+        Assert.Contains("-an", args);
+        Assert.Contains("\"preview.mp4\"", args);
+        Assert.DoesNotContain("-f rawvideo", args);
+        Assert.DoesNotContain("-pix_fmt bgra", args);
+        Assert.DoesNotContain("-s 1920x1080", args);
+        Assert.DoesNotContain(" -s ", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
+        AssertAppearsBefore(args, "-i \"temp.capture.mkv\"", "-r 15");
+    }
+
+    [Fact]
+    public void BuildMp4RemuxFromEncodedInputArgs_Uses_Stream_Copy()
+    {
+        var args = FfmpegCommandBuilder.BuildMp4RemuxFromEncodedInputArgs(
+            "temp.capture.mkv",
+            "out.mp4");
+
+        Assert.Contains("-i \"temp.capture.mkv\"", args);
+        Assert.Contains("-c:v copy", args);
+        Assert.Contains("-an", args);
+        Assert.Contains("\"out.mp4\"", args);
+        Assert.DoesNotContain("-f rawvideo", args);
+        Assert.DoesNotContain("-pix_fmt bgra", args);
+        Assert.DoesNotContain("libx264", args);
+        Assert.DoesNotContain("-preset", args);
+        Assert.DoesNotContain("-crf", args);
     }
 
     [Fact]

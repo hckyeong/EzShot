@@ -59,6 +59,18 @@ public sealed partial class RecordingSaveDialog : Window
     }
 
     public RecordingSaveDialog(
+        VideoEditSource source,
+        Func<CancellationToken, Task<string>> createPreviewAsync)
+        : this(
+            source.Duration,
+            source.SourceRect,
+            source.IncludeAudio,
+            source.SourceFrameRate,
+            createPreviewAsync)
+    {
+    }
+
+    public RecordingSaveDialog(
         TimeSpan duration,
         ScreenRect sourceRect,
         bool includeSystemAudio,

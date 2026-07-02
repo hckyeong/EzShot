@@ -46,7 +46,56 @@ public sealed class SettingsPageLayoutTests
         Assert.NotNull(FindElementByName(xaml.Root!, "UnitRegionRecordingHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "MonitorRecordingHotkeyButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "CaptureHistoryHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "ShowMainWindowHotkeyButton"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "PrintScreenSettingsButton"));
         Assert.NotNull(FindElementByName(xaml.Root!, "SettingsStatusText"));
+    }
+
+    [Fact]
+    public void SettingsPage_Indents_Setting_Groups_And_Separates_Capture_And_Recording_Hotkeys()
+    {
+        var xaml = XDocument.Load(FindAppFilePath("Views", "SettingsPage.xaml"));
+        var xamlText = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml"));
+
+        Assert.Equal("16,0,0,0", (string?)FindElementByName(xaml.Root!, "RecordingSettingsContentPanel").Attribute("Margin"));
+        Assert.Equal("16,0,0,0", (string?)FindElementByName(xaml.Root!, "SystemSettingsContentPanel").Attribute("Margin"));
+        Assert.Equal("16,0,0,0", (string?)FindElementByName(xaml.Root!, "HotkeySettingsContentPanel").Attribute("Margin"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "ProgramHotkeyGroup"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "CaptureHotkeyGroup"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "CaptureRecordingHotkeySeparator"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "RecordingHotkeyGroup"));
+        AssertAppearsBefore(
+            xamlText,
+            "x:Name=\"CaptureHotkeyGroup\"",
+            "x:Name=\"CaptureRecordingHotkeySeparator\"");
+        AssertAppearsBefore(
+            xamlText,
+            "x:Name=\"CaptureRecordingHotkeySeparator\"",
+            "x:Name=\"RecordingHotkeyGroup\"");
+    }
+
+    [Fact]
+    public void SettingsPage_Offers_Windows_PrintScreen_Settings_When_Hotkey_Conflicts()
+    {
+        var xamlText = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml"));
+        var xaml = XDocument.Parse(xamlText);
+        var code = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml.cs"));
+        var serviceCode = File.ReadAllText(FindAppFilePath("Services", "WindowsPrintScreenShortcutService.cs"));
+
+        var button = FindElementByName(xaml.Root!, "PrintScreenSettingsButton");
+
+        Assert.Equal("Windows PrintScreen 설정 열기", (string?)button.Attribute("Content"));
+        Assert.Equal("PrintScreenSettingsButton_Click", (string?)button.Attribute("Click"));
+        Assert.Contains("PrintScreen", xamlText);
+        Assert.Contains("블루투스 및 장치 > 키보드", xamlText);
+        Assert.Contains("Print screen 키를 사용하여 화면 캡처 열기", xamlText);
+        Assert.Contains("private readonly WindowsPrintScreenShortcutService _printScreenShortcut", code);
+        Assert.Contains("_printScreenShortcut.OpenSettings();", code);
+        Assert.Contains("SetHotkeyRegistrationStatus", code);
+        Assert.Contains("ms-settings:devices-keyboard", serviceCode);
+        Assert.DoesNotContain("ms-settings:keyboard\"", serviceCode);
+        Assert.DoesNotContain("ms-settings:easeofaccess-keyboard", serviceCode);
+        Assert.Contains("UseShellExecute = true", serviceCode);
     }
 
     [Fact]
@@ -92,6 +141,10 @@ public sealed class SettingsPageLayoutTests
         Assert.Contains("HotkeyEditorDialog", code);
         Assert.Contains("StartupRegistrationService", code);
         Assert.Contains("StartWithWindowsToggleSwitch_Toggled", code);
+        Assert.Contains("ShowMainWindowHotkeyButton.Content = _settings.ShowMainWindowHotkey.DisplayText;", code);
+        Assert.Contains("AppCommandKind.ShowMainWindow => _settings.ShowMainWindowHotkey", code);
+        Assert.Contains("AppCommandKind.ShowMainWindow => settings with { ShowMainWindowHotkey = gesture }", code);
+        Assert.Contains("settings.ShowMainWindowHotkey", code);
     }
 
     [Fact]
@@ -109,6 +162,16 @@ public sealed class SettingsPageLayoutTests
         return root
             .Descendants()
             .Single(element => (string?)element.Attribute(Xaml + "Name") == name);
+    }
+
+    private static void AssertAppearsBefore(string text, string first, string second)
+    {
+        var firstIndex = text.IndexOf(first, StringComparison.Ordinal);
+        var secondIndex = text.IndexOf(second, StringComparison.Ordinal);
+
+        Assert.True(firstIndex >= 0, $"{first} was not found.");
+        Assert.True(secondIndex >= 0, $"{second} was not found.");
+        Assert.True(firstIndex < secondIndex, $"{first} should appear before {second}.");
     }
 
     private static string FindAppFilePath(params string[] relativePathParts)

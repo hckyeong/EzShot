@@ -14,10 +14,28 @@ public static class AreaSelectionService
 
     public static async Task<CaptureSelectionResult?> SelectAsync(ScreenRect? initialRect = null)
     {
-        await HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
+        var shouldHideMainWindow = IsMainWindowVisible(AppServices.MainWindow);
+        if (shouldHideMainWindow)
+        {
+            await HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
+        }
 
-        var overlay = new CaptureOverlayWindow(initialRect);
+        var snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();
+        var desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(snapshotBounds);
+        await ShellFlyoutDismissalService.DismissIfForegroundShellFlyoutAsync();
+        var overlay = new CaptureOverlayWindow(snapshotBounds, desktopSnapshotPng, initialRect);
         return await overlay.SelectAsync();
+    }
+
+    private static bool IsMainWindowVisible(Window? mainWindow)
+    {
+        if (mainWindow is null)
+        {
+            return false;
+        }
+
+        var hwnd = WindowNative.GetWindowHandle(mainWindow);
+        return IsWindowVisible(hwnd);
     }
 
     public static async Task HideMainWindowForAreaSelectionAsync(Window? mainWindow)

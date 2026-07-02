@@ -67,9 +67,15 @@ public sealed class CaptureOverlayWindowVisualTests
     public void CaptureOverlayWindow_Loads_Desktop_Snapshot_After_Service_Hides_Main_Window()
     {
         var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var serviceCode = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
 
-        Assert.Contains("GetVirtualScreenBounds", code);
-        Assert.Contains("CaptureRegionPng(_snapshotBounds)", code);
+        Assert.Contains("public CaptureOverlayWindow(ScreenRect snapshotBounds, byte[] desktopSnapshotPng, ScreenRect? initialRect = null)", code);
+        Assert.Contains("_snapshotBounds = snapshotBounds;", code);
+        Assert.Contains("_desktopSnapshotPng = desktopSnapshotPng.ToArray();", code);
+        Assert.DoesNotContain("AppServices.ScreenshotCapture", code);
+        Assert.Contains("var snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();", serviceCode);
+        Assert.Contains("var desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(snapshotBounds);", serviceCode);
+        Assert.Contains("new CaptureOverlayWindow(snapshotBounds, desktopSnapshotPng, initialRect);", serviceCode);
         Assert.Contains("LoadDesktopSnapshotAsync", code);
         Assert.Contains("DesktopSnapshotImage.Source", code);
         Assert.Contains("BitmapImage", code);
@@ -229,6 +235,22 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    public void CaptureOverlayWindow_Reinforces_Topmost_After_Foreground_Activation()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var activateMethod = ExtractMethod(code, "private void ActivateOverlayForSelection");
+
+        Assert.Contains("AppWindow.Show(true);", activateMethod);
+        Assert.Contains("Activate();", activateMethod);
+        Assert.Contains("SetForegroundWindow(_hwnd);", activateMethod);
+        Assert.Contains("BringWindowToTop(_hwnd);", activateMethod);
+        Assert.Contains("TrySetWindowTopmost(HwndTopmost, SwpNoMove | SwpNoSize | SwpShowWindow);", activateMethod);
+        Assert.Contains("private static extern bool BringWindowToTop", code);
+        AssertAppearsBefore(activateMethod, "SetForegroundWindow(_hwnd);", "BringWindowToTop(_hwnd);");
+        AssertAppearsBefore(activateMethod, "BringWindowToTop(_hwnd);", "TrySetWindowTopmost(HwndTopmost, SwpNoMove | SwpNoSize | SwpShowWindow);");
+    }
+
+    [Fact]
     public void CaptureOverlayWindow_Faults_And_Closes_When_Initial_Topmost_Reinforcement_Fails()
     {
         var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
@@ -257,31 +279,74 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
-    public void AreaSelectionService_Hides_Main_Window_Before_Creating_Overlay()
+    public void AreaSelectionService_Skips_Hide_Before_Snapshot_When_Main_Window_Is_Already_Hidden()
     {
         var code = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
         var normalizedCode = code.Replace("\r\n", "\n");
 
-        Assert.Contains("await HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);", code);
+        Assert.Contains("var shouldHideMainWindow = IsMainWindowVisible(AppServices.MainWindow);", code);
+        Assert.Contains("if (shouldHideMainWindow)", code);
+        Assert.Contains("private static bool IsMainWindowVisible(Window? mainWindow)", code);
         Assert.Contains("mainWindow.AppWindow.Hide();", code);
         Assert.Contains("WaitForWindowToBecomeHiddenAsync", code);
         Assert.Contains("await WaitForDesktopCompositionToSettleAsync();", code);
-        Assert.Contains("new CaptureOverlayWindow(initialRect);", code);
+        Assert.Contains("var snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();", code);
+        Assert.Contains("var desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(snapshotBounds);", code);
+        Assert.Contains("new CaptureOverlayWindow(snapshotBounds, desktopSnapshotPng, initialRect);", code);
 
         var hideIndex = normalizedCode.IndexOf("mainWindow.AppWindow.Hide();", StringComparison.Ordinal);
         var hiddenWaitIndex = normalizedCode.IndexOf("await WaitForWindowToBecomeHiddenAsync(mainWindow);", StringComparison.Ordinal);
         var settleWaitIndex = normalizedCode.IndexOf("await WaitForDesktopCompositionToSettleAsync();", StringComparison.Ordinal);
-        var selectHideIndex = normalizedCode.IndexOf("await HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);", StringComparison.Ordinal);
-        var overlayIndex = normalizedCode.IndexOf("new CaptureOverlayWindow(initialRect);", StringComparison.Ordinal);
+        var visibleCheckIndex = normalizedCode.IndexOf("var shouldHideMainWindow = IsMainWindowVisible(AppServices.MainWindow);", StringComparison.Ordinal);
+        var conditionalHideIndex = normalizedCode.IndexOf("if (shouldHideMainWindow)", StringComparison.Ordinal);
+        var snapshotBoundsIndex = normalizedCode.IndexOf("var snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();", StringComparison.Ordinal);
+        var snapshotPngIndex = normalizedCode.IndexOf("var desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(snapshotBounds);", StringComparison.Ordinal);
+        var overlayIndex = normalizedCode.IndexOf("new CaptureOverlayWindow(snapshotBounds, desktopSnapshotPng, initialRect);", StringComparison.Ordinal);
 
         Assert.True(hideIndex >= 0);
         Assert.True(hiddenWaitIndex >= 0);
         Assert.True(settleWaitIndex >= 0);
-        Assert.True(selectHideIndex >= 0);
+        Assert.True(visibleCheckIndex >= 0);
+        Assert.True(conditionalHideIndex >= 0);
+        Assert.True(snapshotBoundsIndex >= 0);
+        Assert.True(snapshotPngIndex >= 0);
         Assert.True(overlayIndex >= 0);
         Assert.True(hideIndex < hiddenWaitIndex);
         Assert.True(hiddenWaitIndex < settleWaitIndex);
-        Assert.True(selectHideIndex < overlayIndex);
+        Assert.True(visibleCheckIndex < conditionalHideIndex);
+        Assert.True(conditionalHideIndex < snapshotBoundsIndex);
+        Assert.True(snapshotBoundsIndex < snapshotPngIndex);
+        Assert.True(snapshotPngIndex < overlayIndex);
+    }
+
+    [Fact]
+    public void AreaSelectionService_Dismisses_Shell_Flyout_After_Snapshot_Before_Overlay_Creation()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
+        var normalizedCode = code.Replace("\r\n", "\n");
+
+        Assert.Contains("ShellFlyoutDismissalService.DismissIfForegroundShellFlyoutAsync", code);
+
+        var snapshotBoundsIndex = normalizedCode.IndexOf(
+            "var snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();",
+            StringComparison.Ordinal);
+        var snapshotPngIndex = normalizedCode.IndexOf(
+            "var desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(snapshotBounds);",
+            StringComparison.Ordinal);
+        var dismissIndex = normalizedCode.IndexOf(
+            "await ShellFlyoutDismissalService.DismissIfForegroundShellFlyoutAsync();",
+            StringComparison.Ordinal);
+        var overlayIndex = normalizedCode.IndexOf(
+            "var overlay = new CaptureOverlayWindow(snapshotBounds, desktopSnapshotPng, initialRect);",
+            StringComparison.Ordinal);
+
+        Assert.True(snapshotBoundsIndex >= 0);
+        Assert.True(snapshotPngIndex >= 0);
+        Assert.True(dismissIndex >= 0);
+        Assert.True(overlayIndex >= 0);
+        Assert.True(snapshotBoundsIndex < snapshotPngIndex);
+        Assert.True(snapshotPngIndex < dismissIndex);
+        Assert.True(dismissIndex < overlayIndex);
     }
 
     [Fact]

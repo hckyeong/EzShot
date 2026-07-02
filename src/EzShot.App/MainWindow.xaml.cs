@@ -12,7 +12,7 @@ public sealed partial class MainWindow : Window
 {
     private const int WmHotkey = 0x0312;
 
-    private readonly HotkeyRegistrationManager _hotkeyRegistrationManager = new();
+    private readonly HotkeyRegistrationManager _hotkeyRegistrationManager;
     private readonly SubclassProc _subclassProc;
     private readonly TrayService _trayService;
     private Type? _currentPageType;
@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AppServices.MainWindow = this;
         _subclassProc = WindowSubclassProc;
+        _hotkeyRegistrationManager = new HotkeyRegistrationManager(QueueHotkeyCommand);
         _windowHandle = WindowNative.GetWindowHandle(this);
         SetWindowSubclass(_windowHandle, _subclassProc, 1, nint.Zero);
         _trayService = new TrayService(this);
@@ -40,14 +41,14 @@ public sealed partial class MainWindow : Window
         RefreshGlobalHotkeys();
     }
 
-    public void RefreshGlobalHotkeys()
+    public IReadOnlyList<HotkeyRegistrationFailure> RefreshGlobalHotkeys()
     {
         if (_windowHandle == nint.Zero)
         {
-            return;
+            return Array.Empty<HotkeyRegistrationFailure>();
         }
 
-        _hotkeyRegistrationManager.RegisterAll(_windowHandle, AppServices.CurrentSettings);
+        return _hotkeyRegistrationManager.RegisterAll(_windowHandle, AppServices.CurrentSettings);
     }
 
     public void ShowFromExternalActivation()
@@ -101,6 +102,12 @@ public sealed partial class MainWindow : Window
 
     private void NavigateToPage(Type pageType)
     {
+        var navigationItem = GetNavigationItemForPage(pageType);
+        if (!ReferenceEquals(RootNavigation.SelectedItem, navigationItem))
+        {
+            RootNavigation.SelectedItem = navigationItem;
+        }
+
         if (_currentPageType == pageType)
         {
             return;
@@ -108,6 +115,21 @@ public sealed partial class MainWindow : Window
 
         ContentFrame.Navigate(pageType);
         _currentPageType = pageType;
+    }
+
+    private NavigationViewItem GetNavigationItemForPage(Type pageType)
+    {
+        if (pageType == typeof(RecordingPage))
+        {
+            return RecordingNavigationItem;
+        }
+
+        if (pageType == typeof(SettingsPage))
+        {
+            return SettingsNavigationItem;
+        }
+
+        return CaptureNavigationItem;
     }
 
     private async Task ExecuteCommandAsync(AppCommandKind commandKind)
@@ -141,6 +163,9 @@ public sealed partial class MainWindow : Window
             case AppCommandKind.CaptureHistory:
                 await ExecuteCaptureCommandAsync(page => page.OpenHistoryDialogAsync());
                 break;
+            case AppCommandKind.ShowMainWindow:
+                ShowFromExternalActivation();
+                break;
         }
     }
 
@@ -152,7 +177,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception)
         {
-            // 전역 단축키 실행 예외가 UI 스레드 밖으로 전파되어 앱을 종료하지 않도록 막습니다.
+            // 전역 단축키 실행 예외가 UI 스레드 밖으로 전파되어 앱이 종료되지 않도록 막습니다.
         }
     }
 
@@ -174,6 +199,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void QueueHotkeyCommand(AppCommandKind commandKind)
+    {
+        _ = DispatcherQueue.TryEnqueue(async () => await ExecuteHotkeyCommandAsync(commandKind));
+    }
+
     private nint WindowSubclassProc(
         nint hwnd,
         uint message,
@@ -185,7 +215,7 @@ public sealed partial class MainWindow : Window
         if (message == WmHotkey
             && _hotkeyRegistrationManager.TryGetCommand(wParam.ToInt32(), out var commandKind))
         {
-            _ = DispatcherQueue.TryEnqueue(async () => await ExecuteHotkeyCommandAsync(commandKind));
+            QueueHotkeyCommand(commandKind);
             return nint.Zero;
         }
 

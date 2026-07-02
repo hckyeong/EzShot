@@ -39,9 +39,24 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Spacing="8">
-                <TextBlock
-                    FontWeight="SemiBold"
-                    Text="미리보기" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock
+                        FontWeight="SemiBold"
+                        Text="미리보기" />
+                    <TextBlock
+                        x:Name="PreviewEncodingNoticeText"
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="미리보기는 확인용이며 실제 저장 인코딩 결과와 무관합니다."
+                        TextWrapping="WrapWholeWords" />
+                </Grid>
                 <Grid
                     x:Name="PreviewViewport"
                     Width="640"

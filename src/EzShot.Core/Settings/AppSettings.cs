@@ -20,6 +20,8 @@ public sealed record AppSettings
 
     public HotkeyGesture CaptureHistoryHotkey { get; init; } = HotkeyGesture.None;
 
+    public HotkeyGesture ShowMainWindowHotkey { get; init; } = HotkeyGesture.None;
+
     public int RecordingFrameRate { get; init; } = 30;
 
     public bool CopyScreenshotToClipboard { get; init; } = true;

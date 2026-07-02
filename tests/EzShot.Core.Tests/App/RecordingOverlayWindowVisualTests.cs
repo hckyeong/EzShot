@@ -176,7 +176,7 @@ public sealed class RecordingOverlayWindowVisualTests
 
         var stopIndex = stopMethod.IndexOf("var segment = await session.StopAsync(CancellationToken.None);", StringComparison.Ordinal);
         var restoreIndex = stopMethod.IndexOf("RestoreMainWindowAfterRecording();", stopIndex, StringComparison.Ordinal);
-        var prepareIndex = stopMethod.IndexOf("preparedSave = await PrepareRecordingSaveAsync(", StringComparison.Ordinal);
+        var prepareIndex = stopMethod.IndexOf("await SaveVideoEditSourceAsync(", StringComparison.Ordinal);
 
         Assert.True(stopIndex >= 0);
         Assert.True(restoreIndex > stopIndex);
@@ -208,16 +208,19 @@ public sealed class RecordingOverlayWindowVisualTests
     public void RecordingPage_Hides_Main_Window_Before_Showing_Area_Selection_Overlay()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
-        var normalizedCode = code.Replace("\r\n", "\n");
+        var startAreaMethod = ExtractMethod(code, "private async Task StartAreaRecordingAsync(bool restoreMainWindowAfterRecording)");
 
         Assert.Contains("AreaSelectionService.SelectAsync", code);
+        Assert.Contains("await AreaSelectionService.HideMainWindowForAreaSelectionAsync(mainWindow);", startAreaMethod);
+        Assert.Contains("var selection = await AreaSelectionService.SelectAsync();", startAreaMethod);
+        AssertAppearsBefore(
+            startAreaMethod,
+            "await AreaSelectionService.HideMainWindowForAreaSelectionAsync(mainWindow);",
+            "var selection = await AreaSelectionService.SelectAsync();");
+        Assert.DoesNotContain("HideMainWindowForRecording(mainWindow);", startAreaMethod);
         Assert.DoesNotContain("new CaptureOverlayWindow", code);
-        Assert.DoesNotContain("HideMainWindowForAreaSelectionAsync", code);
         Assert.DoesNotContain("WaitForWindowToBecomeHiddenAsync", code);
         Assert.DoesNotContain("DwmFlush", code);
-        Assert.DoesNotContain(
-            "MinimizeMainWindowForRecording(mainWindow);\n            await Task.Delay(120);\n\n            var rect = await SelectRecordingRectAsync();",
-            normalizedCode);
     }
 
     [Fact]
@@ -244,8 +247,11 @@ public sealed class RecordingOverlayWindowVisualTests
     [Fact]
     public void RecordingSaveDialog_Is_Independent_Window_With_Fixed_Letterboxed_Preview_Viewport()
     {
-        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+        var xamlPath = FindAppFilePath("Views", "RecordingSaveDialog.xaml");
+        var xaml = File.ReadAllText(xamlPath);
+        var xamlDocument = XDocument.Load(xamlPath);
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var previewEncodingNotice = FindXamlElementByName(xamlDocument, "PreviewEncodingNoticeText");
 
         Assert.Contains("<Window", xaml);
         Assert.Contains("Title=\"\"", xaml);
@@ -281,6 +287,10 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("Height=\"360\"", xaml);
         Assert.Contains("Background=\"Black\"", xaml);
         Assert.Contains("Stretch=\"Uniform\"", xaml);
+        Assert.Contains("PreviewEncodingNoticeText", xaml);
+        Assert.Contains("미리보기는 확인용이며 실제 저장 인코딩 결과와 무관합니다.", xaml);
+        Assert.Equal("12", (string?)previewEncodingNotice.Attribute("FontSize"));
+        Assert.Equal("{ThemeResource TextFillColorSecondaryBrush}", (string?)previewEncodingNotice.Attribute("Foreground"));
         Assert.DoesNotContain("MinWidth=\"640\"", xaml);
         Assert.DoesNotContain("MinHeight=\"360\"", xaml);
         Assert.DoesNotContain("OpenLastFolderButton", xaml);
@@ -535,7 +545,8 @@ public sealed class RecordingOverlayWindowVisualTests
         var pickSavePathMethod = ExtractMethod(pageCode, "private async Task<string?> PickSavePathAsync");
         var saveButtonMethod = ExtractMethod(dialogCode, "private void SaveRecordingButton_Click");
 
-        Assert.Contains("await PickSavePathAsync(selection, dialog);", pageCode);
+        Assert.Contains("source.SuggestedFileName", pageCode);
+        Assert.Contains("source.VideoPath", pageCode);
         Assert.Contains("Window ownerWindow", pickSavePathMethod);
         Assert.Contains("new FileSavePicker(ownerWindow.AppWindow.Id)", pickSavePathMethod);
         Assert.DoesNotContain("AppServices.MainWindow is not { } window", pickSavePathMethod);
@@ -546,7 +557,8 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("CancelRecordingSaveButton.IsEnabled = false;", saveButtonMethod);
 
         Assert.Contains("ownerWindow is RecordingSaveDialog recordingSaveDialog", pickSavePathMethod);
-        Assert.Contains("using (recordingSaveDialog.SuspendTopmostForModalDialog())", pickSavePathMethod);
+        Assert.Contains("PickSavePathWithTopmostSuspendedAsync", pickSavePathMethod);
+        Assert.Contains("using (recordingSaveDialog.SuspendTopmostForModalDialog())", pageCode);
         Assert.Contains("SuspendTopmostForModalDialog", dialogCode);
         Assert.Contains("RestoreTopmostAfterModalDialog", dialogCode);
         Assert.Contains("SetAlwaysOnTop(false);", dialogCode);
@@ -559,7 +571,7 @@ public sealed class RecordingOverlayWindowVisualTests
     {
         var pageCode = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var dialogCode = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
-        var prepareMethod = ExtractMethod(pageCode, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+        var prepareMethod = ExtractMethod(pageCode, "private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync");
         var restoreMethod = ExtractMethod(dialogCode, "public void RestoreAfterCanceledSavePathPicker");
 
         Assert.Contains("while (true)", prepareMethod);
@@ -599,6 +611,78 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    public void RecordingPage_Contains_Open_Existing_Mp4_Edit_Button()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("OpenExistingVideoEditButton", xaml);
+        Assert.Contains("OpenExistingVideoEditButton_Click", xaml);
+        Assert.Contains("영상 파일 편집", xaml);
+        Assert.Contains("EditExistingMp4Async", code);
+        Assert.Contains("FileOpenPicker", code);
+        Assert.Contains(".mp4", code);
+        Assert.Contains("CreateMediaMetadataProbe()", code);
+        Assert.Contains("VideoEditSource.FromExternalFile", code);
+        Assert.Contains("SaveVideoEditSourceAsync", code);
+    }
+
+    [Fact]
+    public void RecordingPage_Does_Not_Delete_External_Mp4_After_Edit_Save()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var saveMethod = ExtractMethod(code, "private async Task SaveVideoEditSourceAsync");
+
+        Assert.Contains("source.DeleteVideoAfterWorkflow", saveMethod);
+        Assert.Contains("if (source.DeleteVideoAfterWorkflow)", saveMethod);
+        Assert.Contains("AppServices.RecordingStore.DeleteIfExists(source.VideoPath);", saveMethod);
+        Assert.Contains("TryDeleteTempVideo(source.VideoPath);", saveMethod);
+        Assert.DoesNotContain("File.Delete(source.VideoPath)", saveMethod);
+    }
+
+    [Fact]
+    public void RecordingPage_Uses_Media_Input_Export_For_External_Mp4_With_Audio()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
+
+        Assert.Contains("VideoEditSource source", buildMethod);
+        Assert.Contains("source.IncludeAudio", buildMethod);
+        Assert.Contains("source.DeleteVideoAfterWorkflow", buildMethod);
+        Assert.Contains("FfmpegCommandBuilder.BuildMp4FromMediaInputArgs(", buildMethod);
+        Assert.Contains("FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(", code);
+        Assert.Contains("FfmpegCommandBuilder.BuildGifFromEncodedInputArgs(", buildMethod);
+    }
+
+    [Fact]
+    public void RecordingPage_Uses_Encoded_Temp_Video_Instead_Of_RawVideo()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+
+        Assert.Contains("CreateEncodedVideoPath()", code);
+        Assert.Contains("StartEncodedVideoRecording", code);
+        Assert.Contains("BuildMp4FromEncodedInputArgs", code);
+        Assert.Contains("BuildGifFromEncodedInputArgs", code);
+        Assert.Contains("TryDeleteTempVideo", code);
+        Assert.DoesNotContain("CreateRawVideoPath()", code);
+        Assert.DoesNotContain("StartRawVideoRecording", code);
+        Assert.DoesNotContain("TryDeleteRawVideo", code);
+    }
+
+    [Fact]
+    public void AppServices_Rejects_Ffmpeg_Without_H264_MediaFoundation_Encoder()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "AppServices.cs"));
+        var optionsMethod = ExtractMethod(
+            code,
+            "public static async Task<RealtimeRecordingEncodingOptions> CreateRealtimeEncodingOptionsAsync");
+
+        Assert.Contains("SupportsH264MediaFoundation", optionsMethod);
+        Assert.Contains("throw new InvalidOperationException", optionsMethod);
+        Assert.Contains("h264_mf", optionsMethod);
+    }
+
+    [Fact]
     public void RecordingPage_Starts_System_Audio_Only_When_Setting_Is_On()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
@@ -614,7 +698,7 @@ public sealed class RecordingOverlayWindowVisualTests
     public void RecordingPage_Passes_System_Audio_Path_Only_To_Final_Mp4_Save()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
-        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync");
         var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
 
         Assert.Contains("string? systemAudioPath", prepareMethod);
@@ -622,7 +706,7 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("systemAudioPath", buildMethod);
         Assert.Contains("systemAudioStartOffset", buildMethod);
         Assert.Contains("selection.Format == RecordingSaveFormat.Gif", buildMethod);
-        Assert.Contains("BuildMp4Arguments", buildMethod);
+        Assert.Contains("BuildRecordingMp4Arguments", buildMethod);
         Assert.DoesNotContain("GetMethod", code);
         Assert.DoesNotContain("Invoke(", code);
     }
@@ -642,8 +726,9 @@ public sealed class RecordingOverlayWindowVisualTests
     public void RecordingPage_Updates_Last_Save_Folder_After_Successful_Save()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
+        var saveMethod = ExtractMethod(code, "private async Task SaveVideoEditSourceAsync");
 
-        Assert.Contains("UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);", code);
+        Assert.Contains("UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);", saveMethod);
         Assert.Contains("AppServices.LastRecordingSaveDirectory", code);
         Assert.Contains("OpenSaveFolderButton_Click", code);
         Assert.Contains("CanOpenRecordingSaveFolder", code);
@@ -653,10 +738,10 @@ public sealed class RecordingOverlayWindowVisualTests
     public void RecordingPage_Opens_Save_Folder_After_Successful_Save()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
-        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
+        var saveMethod = ExtractMethod(code, "private async Task SaveVideoEditSourceAsync");
 
-        Assert.Contains("UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);", stopMethod);
-        Assert.Contains("OpenRecordingSaveFolder(showMissingStatus: false);", stopMethod);
+        Assert.Contains("UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);", saveMethod);
+        Assert.Contains("OpenRecordingSaveFolder(showMissingStatus: false);", saveMethod);
         Assert.Contains("private void OpenRecordingSaveFolder(bool showMissingStatus)", code);
         Assert.Contains("ProcessStartInfo", code);
         Assert.Contains("UseShellExecute = true", code);
@@ -666,32 +751,32 @@ public sealed class RecordingOverlayWindowVisualTests
     public void RecordingPage_Shows_Save_Progress_Window_While_Final_Save_Runs()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
-        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
+        var saveMethod = ExtractMethod(code, "private async Task SaveVideoEditSourceAsync");
 
         Assert.Contains("RecordingSaveProgressWindow", code);
         Assert.Contains("ShowSaveProgressWindow", code);
         Assert.Contains("CloseSaveProgressWindow", code);
-        Assert.Contains("preparedSave.ActualDuration", stopMethod);
-        Assert.Contains("progress => progressWindow.UpdateProgress(progress)", stopMethod);
+        Assert.Contains("preparedSave.ActualDuration", saveMethod);
+        Assert.Contains("progress => progressWindow.UpdateProgress(progress)", saveMethod);
         Assert.Contains(
             "await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);",
-            stopMethod);
+            saveMethod);
     }
 
     [Fact]
     public void RecordingPage_Rejects_Recordings_Shorter_Than_Minimum_Trim_Duration()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
-        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
 
-        var minimumDurationIndex = prepareMethod.IndexOf("actualDuration < RecordingTrimRange.MinimumDuration", StringComparison.Ordinal);
-        var saveDialogIndex = prepareMethod.IndexOf("new RecordingSaveDialog", StringComparison.Ordinal);
+        var minimumDurationIndex = stopMethod.IndexOf("segment.Duration < RecordingTrimRange.MinimumDuration", StringComparison.Ordinal);
+        var sourceIndex = stopMethod.IndexOf("VideoEditSource.FromRecording", StringComparison.Ordinal);
 
         Assert.True(minimumDurationIndex >= 0);
-        Assert.True(saveDialogIndex >= 0);
-        Assert.True(minimumDurationIndex < saveDialogIndex);
-        Assert.Contains("SetStatus(", prepareMethod[minimumDurationIndex..saveDialogIndex]);
-        Assert.Contains("return null;", prepareMethod[minimumDurationIndex..saveDialogIndex]);
+        Assert.True(sourceIndex >= 0);
+        Assert.True(minimumDurationIndex < sourceIndex);
+        Assert.Contains("SetStatus(", stopMethod[minimumDurationIndex..sourceIndex]);
+        Assert.Contains("return;", stopMethod[minimumDurationIndex..sourceIndex]);
     }
 
     [Fact]
@@ -700,17 +785,19 @@ public sealed class RecordingOverlayWindowVisualTests
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var dialogCode = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
         var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
-        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync");
+        var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync");
         var createSelectionMethod = ExtractMethod(dialogCode, "public RecordingSaveSelection CreateSelection");
 
         Assert.Contains("SelectedTrimRange", createSelectionMethod);
         Assert.Contains("selection.TrimRange.Duration", prepareMethod);
-        Assert.Contains("new PreparedRecordingSave(outputPath, selection, sourceFrameRate, selection.TrimRange.Duration", prepareMethod);
+        Assert.Contains("new PreparedRecordingSave(", prepareMethod);
+        Assert.Contains("source.SourceFrameRate", prepareMethod);
         Assert.Contains("selection.TrimRange", buildMethod);
-        Assert.Contains("FfmpegCommandBuilder.BuildGifArgs(", buildMethod);
+        Assert.Contains("FfmpegCommandBuilder.BuildGifFromEncodedInputArgs(", buildMethod);
         Assert.Contains("selection.GifQuality", buildMethod);
-        Assert.Contains("BuildMp4Arguments(", buildMethod);
-        Assert.Contains("FfmpegCommandBuilder.BuildMp4Args(", code);
+        Assert.Contains("BuildRecordingMp4Arguments(", buildMethod);
+        Assert.Contains("FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(", code);
+        Assert.DoesNotContain("BuildMp4RemuxFromEncodedInputArgs(", code);
         Assert.Contains("selection.TrimRange", code);
     }
 
@@ -779,5 +866,15 @@ public sealed class RecordingOverlayWindowVisualTests
         }
 
         throw new InvalidOperationException($"{signature} 메서드 끝을 찾을 수 없습니다.");
+    }
+
+    private static void AssertAppearsBefore(string text, string earlier, string later)
+    {
+        var earlierIndex = text.IndexOf(earlier, StringComparison.Ordinal);
+        var laterIndex = text.IndexOf(later, StringComparison.Ordinal);
+
+        Assert.True(earlierIndex >= 0);
+        Assert.True(laterIndex >= 0);
+        Assert.True(earlierIndex < laterIndex);
     }
 }

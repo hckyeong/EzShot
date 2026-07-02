@@ -98,6 +98,7 @@ public sealed class HotkeyGestureTests
         Assert.Equal(HotkeyGesture.None, settings.UnitRegionRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.MonitorRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.CaptureHistoryHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.ShowMainWindowHotkey);
     }
 
     [Fact]

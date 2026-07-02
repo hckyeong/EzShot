@@ -61,6 +61,52 @@ public sealed class FfmpegScreenRecorder
             throw new InvalidOperationException("FFmpeg 실행 파일을 찾거나 시작하지 못했습니다.", ex);
         }
     }
+
+    public FfmpegRecordingSession StartEncodedVideoRecording(
+        string encodedVideoPath,
+        ScreenRect sourceRect,
+        RealtimeRecordingEncodingOptions options,
+        bool drawMouse = true)
+    {
+        if (string.IsNullOrWhiteSpace(encodedVideoPath))
+        {
+            throw new ArgumentException("인코딩된 녹화 파일 경로는 비어 있을 수 없습니다.", nameof(encodedVideoPath));
+        }
+
+        var arguments = FfmpegCommandBuilder.BuildGdiGrabEncodedVideoArgs(
+            encodedVideoPath,
+            sourceRect,
+            drawMouse,
+            options);
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            Arguments = arguments,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        try
+        {
+            var process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("FFmpeg 녹화 프로세스를 시작하지 못했습니다.");
+
+            return new FfmpegRecordingSession(
+                process,
+                encodedVideoPath,
+                sourceRect,
+                options.FrameRate,
+                DateTimeOffset.UtcNow);
+        }
+        catch (Win32Exception ex)
+        {
+            throw new InvalidOperationException("FFmpeg 실행 파일을 찾거나 시작하지 못했습니다.", ex);
+        }
+    }
 }
 
 public sealed class FfmpegRecordingSession : IAsyncDisposable
@@ -68,7 +114,7 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
 
     private readonly Process _process;
-    private readonly string _rawVideoPath;
+    private readonly string _videoPath;
     private readonly ScreenRect _sourceRect;
     private readonly int _frameRate;
     private readonly DateTimeOffset _startedAtUtc;
@@ -81,13 +127,13 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
 
     internal FfmpegRecordingSession(
         Process process,
-        string rawVideoPath,
+        string videoPath,
         ScreenRect sourceRect,
         int frameRate,
         DateTimeOffset startedAtUtc)
     {
         _process = process;
-        _rawVideoPath = rawVideoPath;
+        _videoPath = videoPath;
         _sourceRect = sourceRect;
         _frameRate = frameRate;
         _startedAtUtc = startedAtUtc;
@@ -96,7 +142,9 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
         _standardErrorTask = process.StandardError.ReadToEndAsync();
     }
 
-    public string RawVideoPath => _rawVideoPath;
+    public string VideoPath => _videoPath;
+
+    public string RawVideoPath => _videoPath;
 
     public DateTimeOffset StartedAtUtc => _startedAtUtc;
 
@@ -122,7 +170,7 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
         }
 
         _recordedSegment = new FfmpegRecordedSegment(
-            _rawVideoPath,
+            _videoPath,
             _sourceRect,
             _frameRate,
             _stopwatch.Elapsed);
@@ -255,7 +303,10 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
 }
 
 public sealed record FfmpegRecordedSegment(
-    string RawVideoPath,
+    string VideoPath,
     ScreenRect SourceRect,
     int FrameRate,
-    TimeSpan Duration);
+    TimeSpan Duration)
+{
+    public string RawVideoPath => VideoPath;
+}

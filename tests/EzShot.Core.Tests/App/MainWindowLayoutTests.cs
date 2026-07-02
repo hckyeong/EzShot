@@ -62,6 +62,25 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    public void MainWindow_Synchronizes_Left_Navigation_Selection_For_Programmatic_Page_Navigation()
+    {
+        var xaml = XDocument.Load(FindAppFilePath("MainWindow.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("MainWindow.xaml.cs"));
+        var navigateMethod = ExtractMethod(code, "private void NavigateToPage");
+
+        Assert.NotNull(FindElementByName(xaml.Root!, "CaptureNavigationItem"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "RecordingNavigationItem"));
+        Assert.NotNull(FindElementByName(xaml.Root!, "SettingsNavigationItem"));
+        Assert.Contains("GetNavigationItemForPage(pageType)", navigateMethod);
+        Assert.Contains("RootNavigation.SelectedItem = navigationItem;", navigateMethod);
+        AssertAppearsBefore(navigateMethod, "GetNavigationItemForPage(pageType)", "ContentFrame.Navigate(pageType)");
+        Assert.Contains("pageType == typeof(RecordingPage)", code);
+        Assert.Contains("return RecordingNavigationItem;", code);
+        Assert.Contains("pageType == typeof(SettingsPage)", code);
+        Assert.Contains("return SettingsNavigationItem;", code);
+    }
+
+    [Fact]
     public void MainWindow_Uses_Absolute_AppIcon_Path_For_Taskbar_Icon()
     {
         var code = File.ReadAllText(FindAppFilePath("MainWindow.xaml.cs"));
@@ -91,6 +110,14 @@ public sealed class MainWindowLayoutTests
         AssertAppearsBefore(appCode, "SingleInstanceService.TryStartPrimaryInstance()", "_window = new MainWindow();");
         AssertAppearsBefore(appCode, "_singleInstanceService.StartActivationServer", "await AppServices.LoadSettingsAsync();");
         AssertAppearsBefore(appCode, "await SingleInstanceService.RequestExistingInstanceActivationAsync();", "Exit();");
+    }
+
+    [Fact]
+    public void App_Forces_Dark_Theme_Regardless_Of_Windows_Theme()
+    {
+        var appXaml = XDocument.Load(FindAppFilePath("App.xaml"));
+
+        Assert.Equal("Dark", (string?)appXaml.Root!.Attribute("RequestedTheme"));
     }
 
     [Fact]
@@ -136,6 +163,41 @@ public sealed class MainWindowLayoutTests
         Assert.True(firstIndex >= 0, $"'{first}' was not found.");
         Assert.True(secondIndex >= 0, $"'{second}' was not found.");
         Assert.True(firstIndex < secondIndex, $"'{first}' should appear before '{second}'.");
+    }
+
+    private static string ExtractMethod(string code, string methodSignature)
+    {
+        var methodStart = code.IndexOf(methodSignature, StringComparison.Ordinal);
+        Assert.True(methodStart >= 0);
+
+        var braceStart = code.IndexOf('{', methodStart);
+        Assert.True(braceStart >= 0);
+
+        var depth = 0;
+        for (var i = braceStart; i < code.Length; i++)
+        {
+            if (code[i] == '{')
+            {
+                depth++;
+            }
+            else if (code[i] == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return code[methodStart..(i + 1)];
+                }
+            }
+        }
+
+        throw new InvalidOperationException($"{methodSignature} method body was not found.");
+    }
+
+    private static XElement FindElementByName(XElement root, string name)
+    {
+        return root
+            .Descendants()
+            .Single(element => (string?)element.Attribute(Xaml + "Name") == name);
     }
 
     private static string FindAppFilePath(params string[] relativePathParts)
