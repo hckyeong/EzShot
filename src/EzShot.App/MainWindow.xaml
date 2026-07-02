@@ -46,10 +46,12 @@
                     Tag="capture"
                     ToolTipService.ToolTip="캡처" />
                 <NavigationViewItem
+                    x:Name="RecordingNavigationItem"
                     Icon="Video"
                     Tag="recording"
                     ToolTipService.ToolTip="녹화" />
                 <NavigationViewItem
+                    x:Name="SettingsNavigationItem"
                     Icon="Setting"
                     Tag="settings"
                     ToolTipService.ToolTip="설정" />

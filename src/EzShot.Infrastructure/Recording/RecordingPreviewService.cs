@@ -15,14 +15,14 @@ public sealed class RecordingPreviewService
     }
 
     public async Task<string> CreatePreviewAsync(
-        string rawVideoPath,
+        string videoPath,
         ScreenRect sourceRect,
         int sourceFrameRate,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(rawVideoPath))
+        if (string.IsNullOrWhiteSpace(videoPath))
         {
-            throw new ArgumentException("원본 녹화 파일 경로는 비어 있을 수 없습니다.", nameof(rawVideoPath));
+            throw new ArgumentException("녹화 파일 경로는 비어 있을 수 없습니다.", nameof(videoPath));
         }
 
         if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
@@ -36,8 +36,8 @@ public sealed class RecordingPreviewService
         }
 
         var previewPath = _recordingStore.CreatePreviewVideoPath();
-        var arguments = FfmpegCommandBuilder.BuildPreviewMp4Args(
-            rawVideoPath,
+        var arguments = FfmpegCommandBuilder.BuildPreviewMp4FromEncodedInputArgs(
+            videoPath,
             previewPath,
             sourceRect,
             sourceFrameRate);

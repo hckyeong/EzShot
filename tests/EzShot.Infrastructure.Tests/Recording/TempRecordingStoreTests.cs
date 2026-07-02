@@ -56,6 +56,24 @@ public sealed class TempRecordingStoreTests : IDisposable
     }
 
     [Fact]
+    public void CreateEncodedVideoPath_Creates_Directory_And_Returns_Unique_Mkv_Paths()
+    {
+        var directory = Path.Combine(_testDirectory, "recordings");
+        var store = new TempRecordingStore(directory);
+
+        var firstPath = store.CreateEncodedVideoPath();
+        var secondPath = store.CreateEncodedVideoPath();
+
+        Assert.True(Directory.Exists(directory));
+        Assert.NotEqual(firstPath, secondPath);
+        Assert.Equal(".mkv", Path.GetExtension(firstPath));
+        Assert.EndsWith(".capture.mkv", firstPath, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".capture.mkv", secondPath, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(Path.GetFullPath(directory), firstPath, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(Path.GetFullPath(directory), secondPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void DeleteIfExists_Deletes_Existing_File_And_Ignores_Missing_File()
     {
         var store = new TempRecordingStore(_testDirectory);

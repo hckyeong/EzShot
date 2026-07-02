@@ -22,20 +22,25 @@
                     FontSize="16"
                     FontWeight="SemiBold"
                     Text="녹화" />
-                <ComboBox
-                    x:Name="RecordingFrameRateComboBox"
-                    MinWidth="220"
-                    Header="원본 녹화 FPS"
-                    SelectionChanged="RecordingFrameRateComboBox_SelectionChanged">
-                    <ComboBoxItem Content="15" />
-                    <ComboBoxItem Content="24" />
-                    <ComboBoxItem Content="30" />
-                    <ComboBoxItem Content="60" />
-                </ComboBox>
-                <ToggleSwitch
-                    x:Name="IncludeSystemAudioToggleSwitch"
-                    Header="시스템 소리 녹음"
-                    Toggled="IncludeSystemAudioToggleSwitch_Toggled" />
+                <StackPanel
+                    x:Name="RecordingSettingsContentPanel"
+                    Margin="16,0,0,0"
+                    Spacing="8">
+                    <ComboBox
+                        x:Name="RecordingFrameRateComboBox"
+                        MinWidth="220"
+                        Header="원본 녹화 FPS"
+                        SelectionChanged="RecordingFrameRateComboBox_SelectionChanged">
+                        <ComboBoxItem Content="15" />
+                        <ComboBoxItem Content="24" />
+                        <ComboBoxItem Content="30" />
+                        <ComboBoxItem Content="60" />
+                    </ComboBox>
+                    <ToggleSwitch
+                        x:Name="IncludeSystemAudioToggleSwitch"
+                        Header="시스템 소리 녹음"
+                        Toggled="IncludeSystemAudioToggleSwitch_Toggled" />
+                </StackPanel>
             </StackPanel>
 
             <StackPanel Spacing="8">
@@ -43,10 +48,15 @@
                     FontSize="16"
                     FontWeight="SemiBold"
                     Text="시스템" />
-                <ToggleSwitch
-                    x:Name="StartWithWindowsToggleSwitch"
-                    Header="Windows 시작 시 실행"
-                    Toggled="StartWithWindowsToggleSwitch_Toggled" />
+                <StackPanel
+                    x:Name="SystemSettingsContentPanel"
+                    Margin="16,0,0,0"
+                    Spacing="8">
+                    <ToggleSwitch
+                        x:Name="StartWithWindowsToggleSwitch"
+                        Header="Windows 시작 시 실행"
+                        Toggled="StartWithWindowsToggleSwitch_Toggled" />
+                </StackPanel>
             </StackPanel>
 
             <StackPanel Spacing="8">
@@ -54,78 +64,157 @@
                     FontSize="16"
                     FontWeight="SemiBold"
                     Text="단축키" />
-                <Grid ColumnSpacing="24" RowSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="160" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+                <StackPanel
+                    x:Name="HotkeySettingsContentPanel"
+                    Margin="16,0,0,0"
+                    Spacing="12">
+                    <StackPanel
+                        x:Name="ProgramHotkeyGroup"
+                        Spacing="8">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="프로그램" />
+                        <Grid ColumnSpacing="24" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="EzShot 창 열기" />
+                            <Button
+                                x:Name="ShowMainWindowHotkeyButton"
+                                Grid.Column="1"
+                                Click="ShowMainWindowHotkeyButton_Click" />
+                        </Grid>
+                    </StackPanel>
 
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="직접 지정" />
+                    <StackPanel
+                        x:Name="CaptureHotkeyGroup"
+                        Spacing="8">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="캡처" />
+                        <Grid ColumnSpacing="24" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="직접 지정" />
+                            <Button
+                                x:Name="DirectCaptureHotkeyButton"
+                                Grid.Row="0"
+                                Grid.Column="1"
+                                Click="DirectCaptureHotkeyButton_Click" />
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="영역 캡처" />
+                            <Button
+                                x:Name="RegionCaptureHotkeyButton"
+                                Grid.Row="1"
+                                Grid.Column="1"
+                                Click="RegionCaptureHotkeyButton_Click" />
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="전체 화면 캡처" />
+                            <Button
+                                x:Name="FullscreenCaptureHotkeyButton"
+                                Grid.Row="2"
+                                Grid.Column="1"
+                                Click="FullscreenCaptureHotkeyButton_Click" />
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="선택 모니터 캡처" />
+                            <Button
+                                x:Name="MonitorCaptureHotkeyButton"
+                                Grid.Row="3"
+                                Grid.Column="1"
+                                Click="MonitorCaptureHotkeyButton_Click" />
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="단위영역 캡처" />
+                            <Button
+                                x:Name="UnitRegionCaptureHotkeyButton"
+                                Grid.Row="4"
+                                Grid.Column="1"
+                                Click="UnitRegionCaptureHotkeyButton_Click" />
+                        </Grid>
+                    </StackPanel>
+
+                    <Border
+                        x:Name="CaptureRecordingHotkeySeparator"
+                        Height="1"
+                        Margin="0,2,0,2"
+                        Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <StackPanel
+                        x:Name="RecordingHotkeyGroup"
+                        Spacing="8">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="녹화" />
+                        <Grid ColumnSpacing="24" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="영역 녹화" />
+                            <Button
+                                x:Name="AreaRecordingHotkeyButton"
+                                Grid.Row="0"
+                                Grid.Column="1"
+                                Click="AreaRecordingHotkeyButton_Click" />
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="단위영역 녹화" />
+                            <Button
+                                x:Name="UnitRegionRecordingHotkeyButton"
+                                Grid.Row="1"
+                                Grid.Column="1"
+                                Click="UnitRegionRecordingHotkeyButton_Click" />
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="선택 모니터 녹화" />
+                            <Button
+                                x:Name="MonitorRecordingHotkeyButton"
+                                Grid.Row="2"
+                                Grid.Column="1"
+                                Click="MonitorRecordingHotkeyButton_Click" />
+                        </Grid>
+                    </StackPanel>
+
+                    <StackPanel
+                        x:Name="HistoryHotkeyGroup"
+                        Spacing="8">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="기록" />
+                        <Grid ColumnSpacing="24" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="캡처 기록" />
+                            <Button
+                                x:Name="CaptureHistoryHotkeyButton"
+                                Grid.Column="1"
+                                Click="CaptureHistoryHotkeyButton_Click" />
+                        </Grid>
+                    </StackPanel>
+
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="PrintScreen 단축키가 Windows 화면 캡처와 충돌하면 Windows 설정의 블루투스 및 장치 > 키보드 > Print screen 키를 사용하여 화면 캡처 열기 옵션을 끄세요."
+                        TextWrapping="Wrap" />
                     <Button
-                        x:Name="DirectCaptureHotkeyButton"
-                        Grid.Row="0"
-                        Grid.Column="1"
-                        Click="DirectCaptureHotkeyButton_Click" />
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="영역 캡처" />
-                    <Button
-                        x:Name="RegionCaptureHotkeyButton"
-                        Grid.Row="1"
-                        Grid.Column="1"
-                        Click="RegionCaptureHotkeyButton_Click" />
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="전체 화면 캡처" />
-                    <Button
-                        x:Name="FullscreenCaptureHotkeyButton"
-                        Grid.Row="2"
-                        Grid.Column="1"
-                        Click="FullscreenCaptureHotkeyButton_Click" />
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="선택 모니터 캡처" />
-                    <Button
-                        x:Name="MonitorCaptureHotkeyButton"
-                        Grid.Row="3"
-                        Grid.Column="1"
-                        Click="MonitorCaptureHotkeyButton_Click" />
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="단위영역 캡처" />
-                    <Button
-                        x:Name="UnitRegionCaptureHotkeyButton"
-                        Grid.Row="4"
-                        Grid.Column="1"
-                        Click="UnitRegionCaptureHotkeyButton_Click" />
-                    <TextBlock Grid.Row="5" Grid.Column="0" Text="영역 녹화" />
-                    <Button
-                        x:Name="AreaRecordingHotkeyButton"
-                        Grid.Row="5"
-                        Grid.Column="1"
-                        Click="AreaRecordingHotkeyButton_Click" />
-                    <TextBlock Grid.Row="6" Grid.Column="0" Text="단위영역 녹화" />
-                    <Button
-                        x:Name="UnitRegionRecordingHotkeyButton"
-                        Grid.Row="6"
-                        Grid.Column="1"
-                        Click="UnitRegionRecordingHotkeyButton_Click" />
-                    <TextBlock Grid.Row="7" Grid.Column="0" Text="선택 모니터 녹화" />
-                    <Button
-                        x:Name="MonitorRecordingHotkeyButton"
-                        Grid.Row="7"
-                        Grid.Column="1"
-                        Click="MonitorRecordingHotkeyButton_Click" />
-                    <TextBlock Grid.Row="8" Grid.Column="0" Text="캡처 기록" />
-                    <Button
-                        x:Name="CaptureHistoryHotkeyButton"
-                        Grid.Row="8"
-                        Grid.Column="1"
-                        Click="CaptureHistoryHotkeyButton_Click" />
-                </Grid>
+                        x:Name="PrintScreenSettingsButton"
+                        Content="Windows PrintScreen 설정 열기"
+                        Click="PrintScreenSettingsButton_Click" />
+                </StackPanel>
             </StackPanel>
 
             <TextBlock

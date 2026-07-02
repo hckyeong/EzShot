@@ -15,6 +15,8 @@ namespace EzShot.App.Views;
 
 public sealed partial class RecordingPage : Page
 {
+    private const string CannotOverwriteInputVideoMessage = "원본 영상 파일과 같은 경로로 저장할 수 없습니다. 다른 파일 이름을 선택해 주세요.";
+
     private FfmpegRecordingSession? _recordingSession;
     private WasapiLoopbackRecordingSession? _systemAudioSession;
     private RecordingOverlayWindow? _recordingOverlay;
@@ -71,6 +73,78 @@ public sealed partial class RecordingPage : Page
         OpenRecordingSaveFolder(showMissingStatus: true);
     }
 
+    private async void OpenExistingVideoEditButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditExistingMp4Async();
+    }
+
+    private async Task EditExistingMp4Async()
+    {
+        if (_isBusy || _recordingSession is not null)
+        {
+            return;
+        }
+
+        var probe = AppServices.CreateMediaMetadataProbe();
+        if (probe is null)
+        {
+            SetStatus("FFmpeg 실행 파일을 찾을 수 없어 영상 파일을 편집할 수 없습니다.");
+            return;
+        }
+
+        try
+        {
+            SetControls(isRecording: false, isBusy: true);
+
+            var inputPath = await PickExistingMp4PathAsync();
+            if (inputPath is null)
+            {
+                SetStatus("영상 파일 편집이 취소되었습니다.");
+                return;
+            }
+
+            SetStatus("영상 파일 정보를 확인하는 중입니다.");
+            var metadata = await probe.ReadAsync(inputPath, CancellationToken.None);
+            var source = VideoEditSource.FromExternalFile(
+                inputPath,
+                metadata.Duration,
+                metadata.Width,
+                metadata.Height,
+                metadata.FrameRate,
+                metadata.HasAudio);
+
+            await SaveVideoEditSourceAsync(
+                source,
+                systemAudioPath: null,
+                systemAudioStartOffset: TimeSpan.Zero);
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"영상 파일을 편집할 수 없습니다. {ex.Message}");
+        }
+        finally
+        {
+            SetControls(isRecording: false, isBusy: false);
+        }
+    }
+
+    private async Task<string?> PickExistingMp4PathAsync()
+    {
+        if (AppServices.MainWindow is not { } ownerWindow)
+        {
+            return null;
+        }
+
+        var picker = new FileOpenPicker(ownerWindow.AppWindow.Id)
+        {
+            SuggestedStartLocation = PickerLocationId.VideosLibrary
+        };
+        picker.FileTypeFilter.Add(".mp4");
+
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
+    }
+
     public async Task StartAreaRecordingAsync()
     {
         await StartAreaRecordingAsync(restoreMainWindowAfterRecording: false);
@@ -93,7 +167,7 @@ public sealed partial class RecordingPage : Page
 
         try
         {
-            HideMainWindowForRecording(mainWindow);
+            await AreaSelectionService.HideMainWindowForAreaSelectionAsync(mainWindow);
             var selection = await AreaSelectionService.SelectAsync();
             if (selection is null)
             {
@@ -249,11 +323,16 @@ public sealed partial class RecordingPage : Page
             throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다.");
         }
 
-        var rawVideoPath = AppServices.RecordingStore.CreateRawVideoPath();
+        var videoPath = AppServices.RecordingStore.CreateEncodedVideoPath();
         WasapiLoopbackRecordingSession? systemAudioSession = null;
 
         try
         {
+            var encodingOptions = await AppServices.CreateRealtimeEncodingOptionsAsync(
+                rect,
+                AppServices.CurrentSettings.RecordingFrameRate,
+                CancellationToken.None);
+
             EnableRecordingEscapeStop();
 
             _recordingOverlay = new RecordingOverlayWindow(rect);
@@ -264,10 +343,10 @@ public sealed partial class RecordingPage : Page
                 systemAudioSession = await StartSystemAudioRecordingAsync(CancellationToken.None);
             }
 
-            _recordingSession = recorder.StartRawVideoRecording(
-                rawVideoPath,
+            _recordingSession = recorder.StartEncodedVideoRecording(
+                videoPath,
                 rect,
-                AppServices.CurrentSettings.RecordingFrameRate,
+                encodingOptions,
                 drawMouse: true);
             _systemAudioSession = systemAudioSession;
             systemAudioSession = null;
@@ -287,7 +366,7 @@ public sealed partial class RecordingPage : Page
             DeleteSystemAudioIfExists(systemAudioSession?.WavPath);
             DisableRecordingEscapeStop();
             CloseRecordingOverlay();
-            AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
+            AppServices.RecordingStore.DeleteIfExists(videoPath);
             throw;
         }
     }
@@ -388,55 +467,39 @@ public sealed partial class RecordingPage : Page
         SetControls(isRecording: true, isBusy: true);
         SetStatus("녹화를 중지하는 중입니다.");
 
-        PreparedRecordingSave? preparedSave = null;
-        RecordingSaveProgressWindow? progressWindow = null;
-
         try
         {
             var segment = await session.StopAsync(CancellationToken.None);
             await StopSystemAudioRecordingAsync(systemAudioSession, CancellationToken.None);
             RestoreMainWindowAfterRecording();
 
-            preparedSave = await PrepareRecordingSaveAsync(
-                segment.Duration,
-                segment.SourceRect,
-                segment.RawVideoPath,
-                includeSystemAudio: systemAudioPath is not null,
-                systemAudioPath,
-                systemAudioStartOffset,
-                segment.FrameRate);
-
-            if (preparedSave is null)
+            if (segment.Duration < RecordingTrimRange.MinimumDuration)
             {
-                AppServices.RecordingStore.DeleteIfExists(segment.RawVideoPath);
+                SetStatus("녹화 시간이 너무 짧아 저장할 수 없습니다.");
+                AppServices.RecordingStore.DeleteIfExists(segment.VideoPath);
                 DeleteSystemAudioIfExists(systemAudioPath);
                 return;
             }
 
-            SetStatus("녹화 파일을 저장하는 중입니다.");
-            var runner = new FfmpegProcessRunner(AppServices.FfmpegPath!);
-            progressWindow = ShowSaveProgressWindow();
-            var progress = new Progress<FfmpegProgress>(progress => progressWindow.UpdateProgress(progress));
-            await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);
-            AppServices.RecordingStore.DeleteIfExists(segment.RawVideoPath);
-            DeleteSystemAudioIfExists(systemAudioPath);
-            DeletePreviewIfExists(preparedSave.PreviewPath);
-            UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);
+            var source = VideoEditSource.FromRecording(
+                segment.VideoPath,
+                segment.Duration,
+                segment.SourceRect,
+                segment.FrameRate,
+                includeAudio: systemAudioPath is not null);
 
-            SetStatus($"녹화 저장 완료: {preparedSave.OutputPath}");
-            OpenRecordingSaveFolder(showMissingStatus: false);
+            await SaveVideoEditSourceAsync(source, systemAudioPath, systemAudioStartOffset);
+            DeleteSystemAudioIfExists(systemAudioPath);
         }
         catch (Exception ex)
         {
             await StopSystemAudioRecordingBestEffortAsync(systemAudioSession);
-            TryDeleteRawVideo(session.RawVideoPath);
+            TryDeleteTempVideo(session.VideoPath);
             DeleteSystemAudioIfExists(systemAudioPath);
-            DeletePreviewIfExists(preparedSave?.PreviewPath);
             SetStatus($"녹화 저장에 실패했습니다. {ex.Message}");
         }
         finally
         {
-            CloseSaveProgressWindow(progressWindow);
             await session.DisposeAsync();
             _isEscapeStopQueued = false;
             SetControls(isRecording: false, isBusy: false);
@@ -446,35 +509,70 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    private async Task<PreparedRecordingSave?> PrepareRecordingSaveAsync(
-        TimeSpan actualDuration,
-        ScreenRect sourceRect,
-        string rawVideoPath,
-        bool includeSystemAudio,
+    private async Task SaveVideoEditSourceAsync(
+        VideoEditSource source,
         string? systemAudioPath,
-        TimeSpan systemAudioStartOffset,
-        int sourceFrameRate)
+        TimeSpan systemAudioStartOffset)
     {
-        if (string.IsNullOrWhiteSpace(rawVideoPath))
-        {
-            throw new ArgumentException("원본 녹화 파일 경로는 비어 있을 수 없습니다.", nameof(rawVideoPath));
-        }
+        PreparedRecordingSave? preparedSave = null;
+        RecordingSaveProgressWindow? progressWindow = null;
 
-        if (actualDuration < RecordingTrimRange.MinimumDuration)
+        try
         {
-            SetStatus("녹화 시간이 너무 짧아 저장할 수 없습니다.");
-            return null;
-        }
+            preparedSave = await PrepareVideoEditSaveAsync(source, systemAudioPath, systemAudioStartOffset);
+            if (preparedSave is null)
+            {
+                if (source.DeleteVideoAfterWorkflow)
+                {
+                    AppServices.RecordingStore.DeleteIfExists(source.VideoPath);
+                }
 
+                return;
+            }
+
+            SetStatus("영상 파일을 저장하는 중입니다.");
+            var runner = new FfmpegProcessRunner(AppServices.FfmpegPath!);
+            progressWindow = ShowSaveProgressWindow();
+            var progress = new Progress<FfmpegProgress>(progress => progressWindow.UpdateProgress(progress));
+            await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);
+
+            if (source.DeleteVideoAfterWorkflow)
+            {
+                AppServices.RecordingStore.DeleteIfExists(source.VideoPath);
+            }
+
+            DeletePreviewIfExists(preparedSave.PreviewPath);
+            UpdateLastRecordingSaveDirectory(preparedSave.OutputPath);
+            SetStatus($"영상 저장 완료: {preparedSave.OutputPath}");
+            OpenRecordingSaveFolder(showMissingStatus: false);
+        }
+        catch
+        {
+            if (source.DeleteVideoAfterWorkflow)
+            {
+                TryDeleteTempVideo(source.VideoPath);
+            }
+
+            DeletePreviewIfExists(preparedSave?.PreviewPath);
+            throw;
+        }
+        finally
+        {
+            CloseSaveProgressWindow(progressWindow);
+        }
+    }
+
+    private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync(
+        VideoEditSource source,
+        string? systemAudioPath,
+        TimeSpan systemAudioStartOffset)
+    {
         var dialog = new RecordingSaveDialog(
-            actualDuration,
-            sourceRect,
-            includeSystemAudio && !string.IsNullOrWhiteSpace(systemAudioPath),
-            sourceFrameRate,
+            source,
             cancellationToken => CreateRecordingPreviewAsync(
-                rawVideoPath,
-                sourceRect,
-                sourceFrameRate,
+                source.VideoPath,
+                source.SourceRect,
+                source.SourceFrameRate,
                 cancellationToken));
 
         while (true)
@@ -483,31 +581,45 @@ public sealed partial class RecordingPage : Page
             if (!shouldSave)
             {
                 DeletePreviewIfExists(dialog.PreviewPath);
-                RecordingStatusText.Text = "녹화 저장이 취소되었습니다.";
+                RecordingStatusText.Text = "영상 저장이 취소되었습니다.";
                 return null;
             }
 
             try
             {
                 var selection = dialog.CreateSelection();
-                var outputPath = await PickSavePathAsync(selection, dialog);
+                var outputPath = await PickSavePathAsync(
+                    selection,
+                    dialog,
+                    source.SuggestedFileName,
+                    source.VideoPath);
                 if (outputPath is null)
                 {
                     dialog.RestoreAfterCanceledSavePathPicker();
-                    RecordingStatusText.Text = "녹화 저장 위치 선택이 취소되었습니다.";
+                    RecordingStatusText.Text = "영상 저장 위치 선택이 취소되었습니다.";
                     continue;
                 }
 
                 dialog.CloseAfterSavePathPicker();
                 var ffmpegArguments = BuildFfmpegArguments(
-                    rawVideoPath,
+                    source,
                     outputPath,
-                    sourceRect,
                     selection,
-                    sourceFrameRate,
                     systemAudioPath,
                     systemAudioStartOffset);
-                return new PreparedRecordingSave(outputPath, selection, sourceFrameRate, selection.TrimRange.Duration, ffmpegArguments, dialog.PreviewPath);
+                return new PreparedRecordingSave(
+                    outputPath,
+                    selection,
+                    source.SourceFrameRate,
+                    selection.TrimRange.Duration,
+                    ffmpegArguments,
+                    dialog.PreviewPath);
+            }
+            catch (InvalidOperationException ex) when (ex.Message == CannotOverwriteInputVideoMessage)
+            {
+                dialog.RestoreAfterCanceledSavePathPicker();
+                RecordingStatusText.Text = ex.Message;
+                continue;
             }
             catch
             {
@@ -519,7 +631,7 @@ public sealed partial class RecordingPage : Page
     }
 
     private static async Task<string> CreateRecordingPreviewAsync(
-        string rawVideoPath,
+        string videoPath,
         ScreenRect sourceRect,
         int sourceFrameRate,
         CancellationToken cancellationToken)
@@ -528,7 +640,7 @@ public sealed partial class RecordingPage : Page
             ?? throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없어 미리보기를 생성할 수 없습니다.");
 
         return await previewService.CreatePreviewAsync(
-            rawVideoPath,
+            videoPath,
             sourceRect,
             sourceFrameRate,
             cancellationToken);
@@ -579,84 +691,130 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    private async Task<string?> PickSavePathAsync(RecordingSaveSelection selection, Window ownerWindow)
+    private async Task<string?> PickSavePathAsync(
+        RecordingSaveSelection selection,
+        Window ownerWindow,
+        string suggestedFileName,
+        string inputPath)
     {
         var picker = new FileSavePicker(ownerWindow.AppWindow.Id)
         {
             SuggestedStartLocation = PickerLocationId.VideosLibrary,
-            SuggestedFileName = $"EzShot_{DateTimeOffset.Now:yyyyMMdd_HHmmss}"
+            SuggestedFileName = suggestedFileName
         };
         picker.FileTypeChoices.Add(selection.FileTypeDescription, new List<string> { selection.FileExtension });
 
-        if (ownerWindow is RecordingSaveDialog recordingSaveDialog)
+        var pickedPath = ownerWindow is RecordingSaveDialog recordingSaveDialog
+            ? await PickSavePathWithTopmostSuspendedAsync(picker, recordingSaveDialog)
+            : (await picker.PickSaveFileAsync())?.Path;
+
+        if (pickedPath is null)
         {
-            using (recordingSaveDialog.SuspendTopmostForModalDialog())
-            {
-                var pickedFile = await picker.PickSaveFileAsync();
-                return pickedFile?.Path;
-            }
+            return null;
         }
 
-        var fallbackFile = await picker.PickSaveFileAsync();
-        return fallbackFile?.Path;
+        if (string.Equals(
+            Path.GetFullPath(pickedPath),
+            Path.GetFullPath(inputPath),
+            StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(CannotOverwriteInputVideoMessage);
+        }
+
+        return pickedPath;
+    }
+
+    private static async Task<string?> PickSavePathWithTopmostSuspendedAsync(
+        FileSavePicker picker,
+        RecordingSaveDialog recordingSaveDialog)
+    {
+        using (recordingSaveDialog.SuspendTopmostForModalDialog())
+        {
+            var pickedFile = await picker.PickSaveFileAsync();
+            return pickedFile?.Path;
+        }
     }
 
     private static string BuildFfmpegArguments(
-        string rawVideoPath,
+        VideoEditSource source,
         string outputPath,
-        ScreenRect sourceRect,
         RecordingSaveSelection selection,
-        int sourceFrameRate,
         string? systemAudioPath,
         TimeSpan systemAudioStartOffset)
     {
         if (selection.Format == RecordingSaveFormat.Gif)
         {
-            return FfmpegCommandBuilder.BuildGifArgs(
-                rawVideoPath,
+            return FfmpegCommandBuilder.BuildGifFromEncodedInputArgs(
+                source.VideoPath,
                 outputPath,
-                sourceRect,
+                source.SourceRect,
                 selection.GifQuality,
-                sourceFrameRate,
                 selection.TrimRange);
         }
 
+        if (!source.DeleteVideoAfterWorkflow)
+        {
+            return FfmpegCommandBuilder.BuildMp4FromMediaInputArgs(
+                source.VideoPath,
+                outputPath,
+                source.SourceRect,
+                selection.Mp4Quality,
+                selection.TrimRange,
+                includeInputAudio: source.IncludeAudio);
+        }
+
+        return BuildRecordingMp4Arguments(
+            source.VideoPath,
+            outputPath,
+            source.SourceRect,
+            selection,
+            systemAudioPath,
+            systemAudioStartOffset);
+    }
+
+    private static string BuildRecordingMp4Arguments(
+        string videoPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        RecordingSaveSelection selection,
+        string? systemAudioPath,
+        TimeSpan systemAudioStartOffset)
+    {
         return BuildMp4Arguments(
-            rawVideoPath,
+            videoPath,
             outputPath,
             sourceRect,
             selection,
-            sourceFrameRate,
             systemAudioPath,
             systemAudioStartOffset);
     }
 
     private static string BuildMp4Arguments(
-        string rawVideoPath,
+        string videoPath,
         string outputPath,
         ScreenRect sourceRect,
         RecordingSaveSelection selection,
-        int sourceFrameRate,
         string? systemAudioPath,
         TimeSpan systemAudioStartOffset)
     {
-        if (!selection.Mp4Quality.IncludeSystemAudio || string.IsNullOrWhiteSpace(systemAudioPath))
+        var includeSystemAudio = selection.Mp4Quality.IncludeSystemAudio
+            && !string.IsNullOrWhiteSpace(systemAudioPath);
+
+        if (!includeSystemAudio)
         {
-            return FfmpegCommandBuilder.BuildMp4Args(
-                rawVideoPath,
+            return FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(
+                videoPath,
                 outputPath,
                 sourceRect,
                 selection.Mp4Quality,
-                sourceFrameRate,
                 selection.TrimRange);
         }
 
-        return FfmpegCommandBuilder.BuildMp4Args(
-            rawVideoPath,
+        return FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(
+            videoPath,
             outputPath,
             sourceRect,
             selection.Mp4Quality,
-            sourceFrameRate,
             selection.TrimRange,
             systemAudioPath,
             systemAudioStartOffset);
@@ -729,11 +887,11 @@ public sealed partial class RecordingPage : Page
         mainWindow.AppWindow.Hide();
     }
 
-    private static void TryDeleteRawVideo(string rawVideoPath)
+    private static void TryDeleteTempVideo(string videoPath)
     {
         try
         {
-            AppServices.RecordingStore.DeleteIfExists(rawVideoPath);
+            AppServices.RecordingStore.DeleteIfExists(videoPath);
         }
         catch (Exception)
         {
@@ -827,6 +985,7 @@ public sealed partial class RecordingPage : Page
         FullScreenRecordingButton.IsEnabled = canStart;
         MonitorRecordingButton.IsEnabled = canStart && _isMonitorListAvailable && RecordingMonitorComboBox.SelectedItem is not null;
         RecordingMonitorComboBox.IsEnabled = canStart && _isMonitorListAvailable;
+        OpenExistingVideoEditButton.IsEnabled = canStart;
         OpenSaveFolderButton.IsEnabled = !isBusy && CanOpenRecordingSaveFolder();
     }
 

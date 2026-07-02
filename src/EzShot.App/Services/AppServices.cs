@@ -1,5 +1,6 @@
 using EzShot.Core.Capture;
 using EzShot.Core.History;
+using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 using EzShot.Infrastructure.Recording;
 using EzShot.Infrastructure.Settings;
@@ -42,6 +43,8 @@ public static class AppServices
 
     public static AppSettings CurrentSettings { get; private set; } = new();
 
+    private static Task<FfmpegEncoderCapabilities>? _encoderCapabilitiesTask;
+
     public static async Task LoadSettingsAsync()
     {
         CurrentSettings = await SettingsStore.LoadAsync();
@@ -67,6 +70,37 @@ public static class AppServices
                 new FfmpegProcessRunner(FfmpegPath));
     }
 
+    public static FfmpegMediaMetadataProbe? CreateMediaMetadataProbe()
+    {
+        return FfmpegPath is null ? null : new FfmpegMediaMetadataProbe(FfmpegPath);
+    }
+
+    public static async Task<RealtimeRecordingEncodingOptions> CreateRealtimeEncodingOptionsAsync(
+        ScreenRect sourceRect,
+        int frameRate,
+        CancellationToken cancellationToken)
+    {
+        if (FfmpegPath is null)
+        {
+            throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없어 화면 녹화를 시작할 수 없습니다.");
+        }
+
+        var videoBitrate = RealtimeRecordingBitratePolicy.RecommendVideoBitrateBitsPerSecond(
+            sourceRect,
+            frameRate);
+        var capabilities = await GetEncoderCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        if (!capabilities.SupportsH264MediaFoundation)
+        {
+            throw new InvalidOperationException("현재 FFmpeg에서 h264_mf 인코더를 찾을 수 없어 화면 녹화를 시작할 수 없습니다. 설치 폴더의 tools\\ffmpeg\\ffmpeg.exe를 확인해 주세요.");
+        }
+
+        return new RealtimeRecordingEncodingOptions(
+            frameRate,
+            videoBitrate,
+            capabilities.SupportsHardwareEncoding,
+            KeyFrameInterval: frameRate * 2);
+    }
+
     public static string CreateSystemAudioWavPath()
     {
         Directory.CreateDirectory(RecordingTempDirectory);
@@ -79,6 +113,24 @@ public static class AppServices
     internal static WasapiLoopbackRecorder CreateSystemAudioRecorder()
     {
         return new WasapiLoopbackRecorder();
+    }
+
+    private static Task<FfmpegEncoderCapabilities> GetEncoderCapabilitiesAsync(CancellationToken cancellationToken)
+    {
+        if (FfmpegPath is null)
+        {
+            return Task.FromResult(new FfmpegEncoderCapabilities(false, false));
+        }
+
+        if (_encoderCapabilitiesTask is null
+            || _encoderCapabilitiesTask.IsCanceled
+            || _encoderCapabilitiesTask.IsFaulted)
+        {
+            _encoderCapabilitiesTask = new FfmpegEncoderCapabilityProbe()
+                .DetectAsync(FfmpegPath, cancellationToken);
+        }
+
+        return _encoderCapabilitiesTask;
     }
 
     private static string? ResolveFfmpegPath()

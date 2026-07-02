@@ -5,6 +5,8 @@ namespace EzShot.Core.Recording;
 
 public static class FfmpegCommandBuilder
 {
+    private const string RealtimeH264VideoFilter = "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=nv12";
+
     public static string BuildGdiGrabRawVideoArgs(
         string outputPath,
         ScreenRect sourceRect,
@@ -29,6 +31,49 @@ public static class FfmpegCommandBuilder
             "-f rawvideo",
             Quote(outputPath)
         });
+    }
+
+    public static string BuildGdiGrabEncodedVideoArgs(
+        string outputPath,
+        ScreenRect sourceRect,
+        bool drawMouse,
+        RealtimeRecordingEncodingOptions options)
+    {
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateRealtimeEncodingOptions(options, nameof(options));
+
+        var parts = new List<string>
+        {
+            "-y",
+            "-f gdigrab",
+            $"-framerate {options.FrameRate}",
+            $"-offset_x {sourceRect.X}",
+            $"-offset_y {sourceRect.Y}",
+            $"-video_size {sourceRect.Width}x{sourceRect.Height}",
+            $"-draw_mouse {(drawMouse ? 1 : 0)}",
+            "-i desktop",
+            $"-vf {Quote(RealtimeH264VideoFilter)}",
+            "-c:v h264_mf"
+        };
+
+        if (options.UseHardwareEncoding)
+        {
+            parts.Add("-hw_encoding 1");
+        }
+
+        parts.AddRange(new[]
+        {
+            "-rate_control cbr",
+            $"-b:v {options.VideoBitrateBitsPerSecond}",
+            $"-r {options.FrameRate}",
+            $"-g {options.KeyFrameInterval}",
+            "-an",
+            "-f matroska",
+            Quote(outputPath)
+        });
+
+        return string.Join(' ', parts);
     }
 
     public static string BuildMp4Args(
@@ -136,6 +181,129 @@ public static class FfmpegCommandBuilder
         });
     }
 
+    public static string BuildMp4FromEncodedInputArgs(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        Mp4Quality quality,
+        RecordingTrimRange trimRange,
+        string? systemAudioPath = null,
+        TimeSpan systemAudioStartOffset = default)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateMp4Quality(quality, nameof(quality));
+        ValidateTrimRange(trimRange, nameof(trimRange));
+
+        var videoFilter = BuildMp4VideoFilter(quality, trimRange);
+        var includeSystemAudio = quality.IncludeSystemAudio && !string.IsNullOrWhiteSpace(systemAudioPath);
+
+        if (includeSystemAudio)
+        {
+            var audioFilter = BuildMp4AudioFilter(trimRange, systemAudioStartOffset);
+            var filterGraph = $"[0:v]{videoFilter}[v];[1:a]{audioFilter}[a]";
+
+            return string.Join(' ', new[]
+            {
+                "-y",
+                $"-i {Quote(inputPath)}",
+                $"-i {Quote(systemAudioPath!)}",
+                $"-filter_complex {Quote(filterGraph)}",
+                $"-map {Quote("[v]")}",
+                $"-map {Quote("[a]")}",
+                "-c:v h264_mf",
+                $"-b:v {quality.VideoBitrateBitsPerSecond}",
+                $"-r {quality.Fps}",
+                "-pix_fmt yuv420p",
+                "-c:a aac",
+                $"-b:a {quality.AudioBitrateBitsPerSecond}",
+                "-shortest",
+                Quote(outputPath)
+            });
+        }
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            $"-i {Quote(inputPath)}",
+            "-c:v h264_mf",
+            $"-b:v {quality.VideoBitrateBitsPerSecond}",
+            $"-r {quality.Fps}",
+            $"-vf {Quote(videoFilter)}",
+            "-pix_fmt yuv420p",
+            Quote(outputPath)
+        });
+    }
+
+    public static string BuildMp4FromMediaInputArgs(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        Mp4Quality quality,
+        RecordingTrimRange trimRange,
+        bool includeInputAudio)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateMp4Quality(quality, nameof(quality));
+        ValidateTrimRange(trimRange, nameof(trimRange));
+
+        var videoFilter = BuildMp4VideoFilter(quality, trimRange);
+        var includeAudio = includeInputAudio && quality.IncludeSystemAudio;
+
+        if (includeAudio)
+        {
+            var audioFilter = BuildMp4AudioFilter(trimRange, TimeSpan.Zero);
+            var filterGraph = $"[0:v]{videoFilter}[v];[0:a]{audioFilter}[a]";
+
+            return string.Join(' ', new[]
+            {
+                "-y",
+                $"-i {Quote(inputPath)}",
+                $"-filter_complex {Quote(filterGraph)}",
+                $"-map {Quote("[v]")}",
+                $"-map {Quote("[a]")}",
+                "-c:v h264_mf",
+                $"-b:v {quality.VideoBitrateBitsPerSecond}",
+                $"-r {quality.Fps}",
+                "-pix_fmt yuv420p",
+                "-c:a aac",
+                $"-b:a {quality.AudioBitrateBitsPerSecond}",
+                "-shortest",
+                Quote(outputPath)
+            });
+        }
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            $"-i {Quote(inputPath)}",
+            "-c:v h264_mf",
+            $"-b:v {quality.VideoBitrateBitsPerSecond}",
+            $"-r {quality.Fps}",
+            $"-vf {Quote(videoFilter)}",
+            "-pix_fmt yuv420p",
+            Quote(outputPath)
+        });
+    }
+
+    public static string BuildMp4RemuxFromEncodedInputArgs(string inputPath, string outputPath)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            $"-i {Quote(inputPath)}",
+            "-c:v copy",
+            "-an",
+            Quote(outputPath)
+        });
+    }
+
     public static string BuildGifArgs(
         string inputPath,
         string outputPath,
@@ -217,6 +385,37 @@ public static class FfmpegCommandBuilder
         });
     }
 
+    public static string BuildGifFromEncodedInputArgs(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        GifQuality quality,
+        RecordingTrimRange trimRange)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateGifQuality(quality, nameof(quality));
+        ValidateTrimRange(trimRange, nameof(trimRange));
+
+        var scale = $"scale={quality.Width}:{quality.Height}:flags=lanczos";
+        var paletteGenerator = $"palettegen=max_colors={quality.PaletteColorCount}:reserve_transparent=0";
+        var filter = string.Join(
+            string.Empty,
+            $"{BuildTrimFilterPrefix(trimRange)}fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
+            $"[s0]{paletteGenerator}[p];",
+            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
+
+        return string.Join(' ', new[]
+        {
+            "-y",
+            $"-i {Quote(inputPath)}",
+            $"-filter_complex {Quote(filter)}",
+            "-gifflags +offsetting+transdiff",
+            Quote(outputPath)
+        });
+    }
+
     public static string BuildPreviewMp4Args(
         string inputPath,
         string outputPath,
@@ -239,6 +438,35 @@ public static class FfmpegCommandBuilder
             "-pix_fmt bgra",
             $"-s {sourceRect.Width}x{sourceRect.Height}",
             $"-r {inputFrameRate}",
+            $"-i {Quote(inputPath)}",
+            "-c:v h264_mf",
+            "-b:v 2000000",
+            $"-r {previewFrameRate}",
+            $"-vf {Quote(videoFilter)}",
+            "-pix_fmt yuv420p",
+            "-an",
+            Quote(outputPath)
+        });
+    }
+
+    public static string BuildPreviewMp4FromEncodedInputArgs(
+        string inputPath,
+        string outputPath,
+        ScreenRect sourceRect,
+        int inputFrameRate)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateFrameRate(inputFrameRate, nameof(inputFrameRate));
+
+        var previewFrameRate = Math.Min(inputFrameRate, 15);
+        var (width, height) = FitWithin(sourceRect.Width, sourceRect.Height, 1280, 720);
+        var videoFilter = $"scale={width}:{height}:flags=fast_bilinear,pad=ceil(iw/2)*2:ceil(ih/2)*2";
+
+        return string.Join(' ', new[]
+        {
+            "-y",
             $"-i {Quote(inputPath)}",
             "-c:v h264_mf",
             "-b:v 2000000",
@@ -282,6 +510,28 @@ public static class FfmpegCommandBuilder
         }
 
         ValidateFrameRate(quality.Fps, parameterName);
+    }
+
+    private static void ValidateRealtimeEncodingOptions(
+        RealtimeRecordingEncodingOptions options,
+        string parameterName)
+    {
+        ArgumentNullException.ThrowIfNull(options, parameterName);
+        ValidateFrameRate(options.FrameRate, nameof(options.FrameRate));
+
+        if (options.VideoBitrateBitsPerSecond <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.VideoBitrateBitsPerSecond),
+                "비디오 비트레이트는 0보다 커야 합니다.");
+        }
+
+        if (options.KeyFrameInterval <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.KeyFrameInterval),
+                "키프레임 간격은 0보다 커야 합니다.");
+        }
     }
 
     private static void ValidateGifQuality(GifQuality quality, string parameterName)

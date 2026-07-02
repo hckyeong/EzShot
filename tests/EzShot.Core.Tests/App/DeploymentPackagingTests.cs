@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Xml.Linq;
 
 namespace EzShot.Core.Tests.App;
@@ -91,6 +93,25 @@ public sealed class DeploymentPackagingTests
         var applicationIcon = FindProjectProperty(project, "ApplicationIcon");
 
         Assert.Equal(@"Assets\AppIcon.ico", applicationIcon.Value);
+    }
+
+    [Fact]
+    public void AppIcon_Uses_Transparent_Brand_Color_Small_Frames_For_Windows_File_Preview()
+    {
+        var iconPath = FindRepoFilePath("src", "EzShot.App", "Assets", "AppIcon.ico");
+
+        AssertSmallIconFrameUsesTransparentBrandColor(
+            iconPath,
+            16,
+            maximumSemiTransparentPixels: 8);
+        AssertSmallIconFrameUsesTransparentBrandColor(
+            iconPath,
+            24,
+            maximumSemiTransparentPixels: 16);
+        AssertSmallIconFrameUsesTransparentBrandColor(
+            iconPath,
+            32,
+            maximumSemiTransparentPixels: 48);
     }
 
     [Fact]
@@ -481,6 +502,224 @@ public sealed class DeploymentPackagingTests
         Assert.True(firstIndex < secondIndex, $"'{first}' should appear before '{second}'.");
     }
 
+    private static void AssertSmallIconFrameUsesTransparentBrandColor(
+        string iconPath,
+        int size,
+        int maximumSemiTransparentPixels)
+    {
+        var frame = DecodePng(ExtractIconFramePngBytes(iconPath, size));
+
+        Assert.Equal(size, frame.Width);
+        Assert.Equal(size, frame.Height);
+
+        Assert.True(
+            CountNonTransparentPixels(frame) > size,
+            $"{size}x{size} icon frame should contain visible pixels.");
+        Assert.True(
+            CountTransparentPixels(frame) > size,
+            $"{size}x{size} icon frame should keep a transparent background.");
+        Assert.Equal(0, CountVisibleEdgePixels(frame));
+        Assert.True(
+            CountOpaqueBrandPixels(frame) > size,
+            $"{size}x{size} icon frame should contain the #B7443C brand glyph.");
+        Assert.True(
+            CountSemiTransparentPixels(frame) <= maximumSemiTransparentPixels,
+            $"{size}x{size} icon frame should avoid blurry semi-transparent pixels.");
+    }
+
+    private static byte[] ExtractIconFramePngBytes(string iconPath, int size)
+    {
+        var bytes = File.ReadAllBytes(iconPath);
+        Assert.True(bytes.Length > 6, "Icon file is too small.");
+        Assert.Equal(0, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(0, 2)));
+        Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(2, 2)));
+
+        var frameCount = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(4, 2));
+        for (var index = 0; index < frameCount; index++)
+        {
+            var offset = 6 + index * 16;
+            var width = bytes[offset] == 0 ? 256 : bytes[offset];
+            var height = bytes[offset + 1] == 0 ? 256 : bytes[offset + 1];
+            if (width != size || height != size)
+            {
+                continue;
+            }
+
+            var imageLength = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset + 8, 4)));
+            var imageOffset = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset + 12, 4)));
+            return bytes.AsSpan(imageOffset, imageLength).ToArray();
+        }
+
+        throw new InvalidOperationException($"{size}x{size} icon frame was not found.");
+    }
+
+    private static DecodedPng DecodePng(byte[] pngBytes)
+    {
+        var png = pngBytes.AsSpan();
+        Assert.True(png.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }));
+
+        var cursor = 8;
+        var width = 0;
+        var height = 0;
+        var colorType = 0;
+        using var compressedData = new MemoryStream();
+
+        while (cursor < png.Length)
+        {
+            var chunkLength = checked((int)BinaryPrimitives.ReadUInt32BigEndian(png.Slice(cursor, 4)));
+            var chunkType = System.Text.Encoding.ASCII.GetString(png.Slice(cursor + 4, 4));
+            var chunkData = png.Slice(cursor + 8, chunkLength);
+
+            if (chunkType == "IHDR")
+            {
+                width = checked((int)BinaryPrimitives.ReadUInt32BigEndian(chunkData.Slice(0, 4)));
+                height = checked((int)BinaryPrimitives.ReadUInt32BigEndian(chunkData.Slice(4, 4)));
+                Assert.Equal(8, chunkData[8]);
+                colorType = chunkData[9];
+                Assert.Equal(6, colorType);
+            }
+            else if (chunkType == "IDAT")
+            {
+                compressedData.Write(chunkData);
+            }
+            else if (chunkType == "IEND")
+            {
+                break;
+            }
+
+            cursor += 12 + chunkLength;
+        }
+
+        Assert.True(width > 0);
+        Assert.True(height > 0);
+        Assert.Equal(6, colorType);
+
+        compressedData.Position = 0;
+        using var zlibStream = new ZLibStream(compressedData, CompressionMode.Decompress);
+        using var rawStream = new MemoryStream();
+        zlibStream.CopyTo(rawStream);
+
+        var raw = rawStream.ToArray();
+        var stride = width * 4;
+        var rgba = new byte[stride * height];
+        var rawOffset = 0;
+
+        for (var y = 0; y < height; y++)
+        {
+            var filter = raw[rawOffset++];
+            var rowOffset = y * stride;
+            for (var x = 0; x < stride; x++)
+            {
+                var left = x >= 4 ? rgba[rowOffset + x - 4] : (byte)0;
+                var up = y > 0 ? rgba[rowOffset - stride + x] : (byte)0;
+                var upLeft = x >= 4 && y > 0 ? rgba[rowOffset - stride + x - 4] : (byte)0;
+                var value = raw[rawOffset++];
+                rgba[rowOffset + x] = filter switch
+                {
+                    0 => value,
+                    1 => unchecked((byte)(value + left)),
+                    2 => unchecked((byte)(value + up)),
+                    3 => unchecked((byte)(value + ((left + up) / 2))),
+                    4 => unchecked((byte)(value + PaethPredictor(left, up, upLeft))),
+                    _ => throw new InvalidDataException($"Unsupported PNG filter {filter}.")
+                };
+            }
+        }
+
+        return new DecodedPng(width, height, rgba);
+    }
+
+    private static int CountNonTransparentPixels(DecodedPng image)
+    {
+        return CountPixels(image, (_, _, _, alpha) => alpha > 0);
+    }
+
+    private static int CountOpaqueBrandPixels(DecodedPng image)
+    {
+        return CountPixels(image, (red, green, blue, alpha) =>
+            alpha >= 240 &&
+            red is >= 160 and <= 205 &&
+            green is >= 45 and <= 95 &&
+            blue is >= 35 and <= 85);
+    }
+
+    private static int CountTransparentPixels(DecodedPng image)
+    {
+        return CountPixels(image, (_, _, _, alpha) => alpha == 0);
+    }
+
+    private static int CountSemiTransparentPixels(DecodedPng image)
+    {
+        return CountPixels(image, (_, _, _, alpha) => alpha is > 0 and < 240);
+    }
+
+    private static int CountVisibleEdgePixels(DecodedPng image)
+    {
+        var count = 0;
+        for (var x = 0; x < image.Width; x++)
+        {
+            if (image.AlphaAt(x, 0) > 0)
+            {
+                count++;
+            }
+
+            if (image.AlphaAt(x, image.Height - 1) > 0)
+            {
+                count++;
+            }
+        }
+
+        for (var y = 1; y < image.Height - 1; y++)
+        {
+            if (image.AlphaAt(0, y) > 0)
+            {
+                count++;
+            }
+
+            if (image.AlphaAt(image.Width - 1, y) > 0)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static int CountPixels(
+        DecodedPng image,
+        Func<byte, byte, byte, byte, bool> predicate)
+    {
+        var count = 0;
+        for (var index = 0; index < image.Rgba.Length; index += 4)
+        {
+            if (predicate(
+                image.Rgba[index],
+                image.Rgba[index + 1],
+                image.Rgba[index + 2],
+                image.Rgba[index + 3]))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static byte PaethPredictor(byte left, byte up, byte upLeft)
+    {
+        var prediction = left + up - upLeft;
+        var distanceLeft = Math.Abs(prediction - left);
+        var distanceUp = Math.Abs(prediction - up);
+        var distanceUpLeft = Math.Abs(prediction - upLeft);
+
+        if (distanceLeft <= distanceUp && distanceLeft <= distanceUpLeft)
+        {
+            return left;
+        }
+
+        return distanceUp <= distanceUpLeft ? up : upLeft;
+    }
+
     private static string GetProfilePropertyValue(XDocument profile, string propertyName)
     {
         var property = profile
@@ -569,6 +808,14 @@ public sealed class DeploymentPackagingTests
     }
 
     private sealed record ScriptRunResult(int ExitCode, string Output);
+
+    private sealed record DecodedPng(int Width, int Height, byte[] Rgba)
+    {
+        public byte AlphaAt(int x, int y)
+        {
+            return Rgba[(y * Width + x) * 4 + 3];
+        }
+    }
 
     private sealed class ScriptTestWorkspace : IDisposable
     {

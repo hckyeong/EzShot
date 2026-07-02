@@ -29,6 +29,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             UnitRegionRecordingHotkey = new HotkeyGesture(false, true, true, false, "g"),
             MonitorRecordingHotkey = new HotkeyGesture(true, true, true, false, "h"),
             CaptureHistoryHotkey = new HotkeyGesture(false, false, false, false, "i"),
+            ShowMainWindowHotkey = new HotkeyGesture(true, false, false, true, "j"),
             RecordingFrameRate = 60,
             CopyScreenshotToClipboard = false,
             IncludeSystemAudio = true,
@@ -127,6 +128,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             UnitRegionRecordingHotkey = (object?)null,
             MonitorRecordingHotkey = (object?)null,
             CaptureHistoryHotkey = (object?)null,
+            ShowMainWindowHotkey = (object?)null,
             RecordingFrameRate = 0,
             CopyScreenshotToClipboard = false,
             IncludeSystemAudio = true,
@@ -146,6 +148,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(HotkeyGesture.None, settings.UnitRegionRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.MonitorRecordingHotkey);
         Assert.Equal(HotkeyGesture.None, settings.CaptureHistoryHotkey);
+        Assert.Equal(HotkeyGesture.None, settings.ShowMainWindowHotkey);
         Assert.Equal(30, settings.RecordingFrameRate);
         Assert.False(settings.CopyScreenshotToClipboard);
         Assert.True(settings.IncludeSystemAudio);

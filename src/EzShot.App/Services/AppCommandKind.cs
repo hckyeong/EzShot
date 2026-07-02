@@ -10,5 +10,6 @@ public enum AppCommandKind
     MonitorRecording = 6,
     CaptureHistory = 7,
     UnitRegionCapture = 8,
-    UnitRegionRecording = 9
+    UnitRegionRecording = 9,
+    ShowMainWindow = 10
 }

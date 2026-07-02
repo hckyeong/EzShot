@@ -65,14 +65,25 @@ public sealed partial class CaptureOverlayWindow : Window
     private ScreenRect? _selectedRect;
     private bool _isSelecting;
 
-    public CaptureOverlayWindow(ScreenRect? initialRect = null)
+    public CaptureOverlayWindow(ScreenRect snapshotBounds, byte[] desktopSnapshotPng, ScreenRect? initialRect = null)
     {
+        ArgumentNullException.ThrowIfNull(desktopSnapshotPng);
+        if (snapshotBounds.Width <= 0 || snapshotBounds.Height <= 0)
+        {
+            throw new ArgumentException("스냅샷 영역의 너비와 높이는 0보다 커야 합니다.", nameof(snapshotBounds));
+        }
+
+        if (desktopSnapshotPng.Length == 0)
+        {
+            throw new ArgumentException("스냅샷 이미지는 비어 있을 수 없습니다.", nameof(desktopSnapshotPng));
+        }
+
         InitializeComponent();
 
         _hwnd = WindowNative.GetWindowHandle(this);
         _crossCursor = LoadCursor(nint.Zero, (nint)IdcCross);
-        _snapshotBounds = AppServices.ScreenshotCapture.GetVirtualScreenBounds();
-        _desktopSnapshotPng = AppServices.ScreenshotCapture.CaptureRegionPng(_snapshotBounds);
+        _snapshotBounds = snapshotBounds;
+        _desktopSnapshotPng = desktopSnapshotPng.ToArray();
 
         if (initialRect is { } rect)
         {
@@ -495,6 +506,8 @@ public sealed partial class CaptureOverlayWindow : Window
         AppWindow.Show(true);
         Activate();
         SetForegroundWindow(_hwnd);
+        BringWindowToTop(_hwnd);
+        TrySetWindowTopmost(HwndTopmost, SwpNoMove | SwpNoSize | SwpShowWindow);
     }
 
     private void KeepWindowTopmost()
@@ -599,6 +612,9 @@ public sealed partial class CaptureOverlayWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(nint hwnd);
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(

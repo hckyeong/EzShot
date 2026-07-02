@@ -8,6 +8,7 @@ namespace EzShot.App.Views;
 public sealed partial class SettingsPage : Page
 {
     private readonly StartupRegistrationService _startupRegistration = AppServices.StartupRegistration;
+    private readonly WindowsPrintScreenShortcutService _printScreenShortcut = new();
     private AppSettings _settings;
     private bool _isLoading;
 
@@ -122,6 +123,24 @@ public sealed partial class SettingsPage : Page
         await EditHotkeyAsync(AppCommandKind.CaptureHistory);
     }
 
+    private async void ShowMainWindowHotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        await EditHotkeyAsync(AppCommandKind.ShowMainWindow);
+    }
+
+    private void PrintScreenSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _printScreenShortcut.OpenSettings();
+            SettingsStatusText.Text = "Windows PrintScreen 설정을 열었습니다. 블루투스 및 장치 > 키보드에서 Print screen 키를 사용하여 화면 캡처 열기 옵션을 끈 뒤 단축키를 다시 저장하세요.";
+        }
+        catch (Exception ex)
+        {
+            SettingsStatusText.Text = $"Windows PrintScreen 설정을 열 수 없습니다. {ex.Message}";
+        }
+    }
+
     private async Task EditHotkeyAsync(AppCommandKind commandKind)
     {
         var dialog = new HotkeyEditorDialog(GetHotkey(commandKind))
@@ -153,8 +172,9 @@ public sealed partial class SettingsPage : Page
         SelectFrameRate(_settings.RecordingFrameRate);
         IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
         StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
-        (AppServices.MainWindow as EzShot.App.MainWindow)?.RefreshGlobalHotkeys();
-        SettingsStatusText.Text = "설정이 저장되었습니다.";
+        var registrationFailures = (AppServices.MainWindow as EzShot.App.MainWindow)?.RefreshGlobalHotkeys()
+            ?? Array.Empty<HotkeyRegistrationFailure>();
+        SetHotkeyRegistrationStatus(registrationFailures);
     }
 
     private void RefreshHotkeyButtons()
@@ -168,6 +188,7 @@ public sealed partial class SettingsPage : Page
         UnitRegionRecordingHotkeyButton.Content = _settings.UnitRegionRecordingHotkey.DisplayText;
         MonitorRecordingHotkeyButton.Content = _settings.MonitorRecordingHotkey.DisplayText;
         CaptureHistoryHotkeyButton.Content = _settings.CaptureHistoryHotkey.DisplayText;
+        ShowMainWindowHotkeyButton.Content = _settings.ShowMainWindowHotkey.DisplayText;
     }
 
     private void SelectFrameRate(int frameRate)
@@ -202,6 +223,7 @@ public sealed partial class SettingsPage : Page
             AppCommandKind.UnitRegionRecording => _settings.UnitRegionRecordingHotkey,
             AppCommandKind.MonitorRecording => _settings.MonitorRecordingHotkey,
             AppCommandKind.CaptureHistory => _settings.CaptureHistoryHotkey,
+            AppCommandKind.ShowMainWindow => _settings.ShowMainWindowHotkey,
             _ => HotkeyGesture.None
         };
     }
@@ -222,6 +244,7 @@ public sealed partial class SettingsPage : Page
             AppCommandKind.UnitRegionRecording => settings with { UnitRegionRecordingHotkey = gesture },
             AppCommandKind.MonitorRecording => settings with { MonitorRecordingHotkey = gesture },
             AppCommandKind.CaptureHistory => settings with { CaptureHistoryHotkey = gesture },
+            AppCommandKind.ShowMainWindow => settings with { ShowMainWindowHotkey = gesture },
             _ => settings
         };
     }
@@ -238,12 +261,30 @@ public sealed partial class SettingsPage : Page
                 settings.AreaRecordingHotkey,
                 settings.UnitRegionRecordingHotkey,
                 settings.MonitorRecordingHotkey,
-                settings.CaptureHistoryHotkey
+                settings.CaptureHistoryHotkey,
+                settings.ShowMainWindowHotkey
             }
             .Where(gesture => gesture.IsAssigned)
             .Select(gesture => gesture.DisplayText)
             .ToArray();
 
         return assignedHotkeys.Length != assignedHotkeys.Distinct(StringComparer.Ordinal).Count();
+    }
+
+    private void SetHotkeyRegistrationStatus(IReadOnlyList<HotkeyRegistrationFailure> registrationFailures)
+    {
+        if (registrationFailures.Count == 0)
+        {
+            SettingsStatusText.Text = "설정이 저장되었습니다.";
+            return;
+        }
+
+        var failedHotkeys = string.Join(", ", registrationFailures.Select(failure => failure.Gesture.DisplayText));
+        var hasPrintScreenFailure = registrationFailures.Any(
+            failure => failure.Gesture.Key == HotkeyGesture.PrintScreenKey);
+
+        SettingsStatusText.Text = hasPrintScreenFailure
+            ? $"설정은 저장됐지만 단축키 등록에 실패했습니다: {failedHotkeys}. Windows 화면 캡처나 다른 앱이 사용 중일 수 있습니다. PrintScreen은 Windows PrintScreen 설정을 열어 블루투스 및 장치 > 키보드에서 Print screen 키를 사용하여 화면 캡처 열기 옵션을 끈 뒤 다시 저장하세요."
+            : $"설정은 저장됐지만 단축키 등록에 실패했습니다: {failedHotkeys}. Windows나 다른 앱이 이미 사용 중인 조합일 수 있습니다.";
     }
 }

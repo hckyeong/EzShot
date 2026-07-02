@@ -21,16 +21,19 @@ public sealed class RecordingPreviewServiceTests : IDisposable
         var rect = new ScreenRect(0, 0, 1920, 1080);
 
         var previewPath = await service.CreatePreviewAsync(
-            "capture.raw",
+            "capture.capture.mkv",
             rect,
             sourceFrameRate: 30,
             CancellationToken.None);
 
         Assert.EndsWith(".preview.mp4", previewPath, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("\"capture.raw\"", runner.Arguments);
+        Assert.Contains("\"capture.capture.mkv\"", runner.Arguments);
         Assert.Contains($"\"{previewPath}\"", runner.Arguments);
         Assert.Contains("-c:v h264_mf", runner.Arguments);
         Assert.Contains("-b:v 2000000", runner.Arguments);
+        Assert.DoesNotContain("-f rawvideo", runner.Arguments);
+        Assert.DoesNotContain("-pix_fmt bgra", runner.Arguments);
+        Assert.DoesNotContain("-s 1920x1080", runner.Arguments);
         Assert.DoesNotContain("libx264", runner.Arguments);
         Assert.DoesNotContain("-preset", runner.Arguments);
         Assert.DoesNotContain("-crf", runner.Arguments);
@@ -53,7 +56,7 @@ public sealed class RecordingPreviewServiceTests : IDisposable
         var rect = new ScreenRect(0, 0, 640, 360);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => service.CreatePreviewAsync("capture.raw", rect, 15, CancellationToken.None));
+            () => service.CreatePreviewAsync("capture.capture.mkv", rect, 15, CancellationToken.None));
 
         Assert.False(Directory.EnumerateFiles(_testDirectory, "*.preview.mp4").Any());
     }
@@ -75,7 +78,7 @@ public sealed class RecordingPreviewServiceTests : IDisposable
         var rect = new ScreenRect(0, 0, 640, 360);
 
         await Assert.ThrowsAsync<OperationCanceledException>(
-            () => service.CreatePreviewAsync("capture.raw", rect, 15, CancellationToken.None));
+            () => service.CreatePreviewAsync("capture.capture.mkv", rect, 15, CancellationToken.None));
 
         Assert.False(Directory.EnumerateFiles(_testDirectory, "*.preview.mp4").Any());
     }
