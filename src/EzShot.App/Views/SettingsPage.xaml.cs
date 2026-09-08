@@ -1,4 +1,5 @@
 using EzShot.App.Services;
+using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -23,6 +24,7 @@ public sealed partial class SettingsPage : Page
     {
         _isLoading = true;
         SelectFrameRate(_settings.RecordingFrameRate);
+        SelectRecordingQualityProfile(_settings.RecordingQualityProfile);
         IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
         StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
         RefreshHotkeyButtons();
@@ -41,6 +43,21 @@ public sealed partial class SettingsPage : Page
             && frameRate > 0)
         {
             await SaveSettingsAsync(_settings with { RecordingFrameRate = frameRate });
+        }
+    }
+
+    private async void RecordingQualityProfileComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading)
+        {
+            return;
+        }
+
+        if (RecordingQualityProfileComboBox.SelectedItem is ComboBoxItem item
+            && item.Tag is string tag
+            && TryParseRecordingQualityProfile(tag, out var profile))
+        {
+            await SaveSettingsAsync(_settings with { RecordingQualityProfile = profile });
         }
     }
 
@@ -170,6 +187,7 @@ public sealed partial class SettingsPage : Page
         await AppServices.SaveSettingsAsync(settings);
         RefreshHotkeyButtons();
         SelectFrameRate(_settings.RecordingFrameRate);
+        SelectRecordingQualityProfile(_settings.RecordingQualityProfile);
         IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
         StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
         var registrationFailures = (AppServices.MainWindow as EzShot.App.MainWindow)?.RefreshGlobalHotkeys()
@@ -208,6 +226,48 @@ public sealed partial class SettingsPage : Page
 
         RecordingFrameRateComboBox.SelectedIndex = 2;
         _isLoading = false;
+    }
+
+    private void SelectRecordingQualityProfile(RecordingQualityProfile profile)
+    {
+        _isLoading = true;
+        for (var index = 0; index < RecordingQualityProfileComboBox.Items.Count; index++)
+        {
+            if (RecordingQualityProfileComboBox.Items[index] is ComboBoxItem item
+                && item.Tag is string tag
+                && TryParseRecordingQualityProfile(tag, out var itemProfile)
+                && itemProfile == profile)
+            {
+                RecordingQualityProfileComboBox.SelectedIndex = index;
+                _isLoading = false;
+                return;
+            }
+        }
+
+        RecordingQualityProfileComboBox.SelectedIndex = 0;
+        _isLoading = false;
+    }
+
+    private static bool TryParseRecordingQualityProfile(string tag, out RecordingQualityProfile profile)
+    {
+        switch (tag)
+        {
+            case "Standard":
+                profile = RecordingQualityProfile.Standard;
+                return true;
+            case "Game":
+                profile = RecordingQualityProfile.Game;
+                return true;
+            case "StorageSaver":
+                profile = RecordingQualityProfile.StorageSaver;
+                return true;
+            case "HighQuality":
+                profile = RecordingQualityProfile.HighQuality;
+                return true;
+            default:
+                profile = RecordingQualityProfile.Standard;
+                return false;
+        }
     }
 
     private HotkeyGesture GetHotkey(AppCommandKind commandKind)

@@ -9,26 +9,43 @@ public sealed class UnitRegionDetectionService
     private const int DwmWindowAttributeExtendedFrameBounds = 9;
     private const int MinimumHwndCandidateWidth = 96;
     private const int MinimumHwndCandidateHeight = 48;
+    private const uint GaParent = 1;
     private const uint GaRoot = 2;
     private const int SmXVirtualScreen = 76;
     private const int SmYVirtualScreen = 77;
     private const int SmCxVirtualScreen = 78;
     private const int SmCyVirtualScreen = 79;
 
-    private readonly int _currentProcessId = Environment.ProcessId;
+    private readonly uint _currentProcessId = checked((uint)Environment.ProcessId);
 
+    // 현재 커서 아래의 후보만 반환하는 기존 호출 계약을 유지합니다.
     public UnitRegionCandidate? DetectAtCursor()
     {
-        if (!GetCursorPos(out var point))
-        {
-            return null;
-        }
-
-        var virtualScreenBounds = GetVirtualScreenBounds();
-        return TryDetectWindow(point, virtualScreenBounds);
+        return DetectTargetAtCursor()?.Candidate;
     }
 
-    private UnitRegionCandidate? TryDetectWindow(PointInt32 point, ScreenRect virtualScreenBounds)
+    // 지정한 화면 좌표에서 후보와 실제 대상 창 정보를 함께 탐지합니다.
+    public UnitRegionSelectionResult? DetectTargetAtPoint(PointInt32 point)
+    {
+        return TryDetectWindow(point, GetVirtualScreenBounds());
+    }
+
+    // 현재 커서 좌표를 한 번 읽어 상세 선택 결과를 탐지합니다.
+    internal UnitRegionSelectionResult? DetectTargetAtCursor()
+    {
+        return GetCursorPos(out var point)
+            ? DetectTargetAtPoint(point)
+            : null;
+    }
+
+    // 대상 창의 현재 후보 경계를 기존 DWM 및 Win32 대체 경로로 조회합니다.
+    public static bool TryGetCurrentCandidateBounds(nint hwnd, out ScreenRect bounds)
+    {
+        return TryGetCandidateBounds(hwnd, GetVirtualScreenBounds(), out bounds);
+    }
+
+    // 작은 컨트롤의 부모 패널부터 확인하여 전체 창으로 불필요하게 전환하지 않습니다.
+    private UnitRegionSelectionResult? TryDetectWindow(PointInt32 point, ScreenRect virtualScreenBounds)
     {
         var hwnd = WindowFromPoint(point);
         if (hwnd == nint.Zero)
@@ -36,57 +53,133 @@ public sealed class UnitRegionDetectionService
             return null;
         }
 
-        var directCandidate = TryCreateWindowCandidate(hwnd, UnitRegionSource.Window, virtualScreenBounds);
-        if (directCandidate is not null && IsLargeEnoughHwndCandidate(directCandidate.Bounds))
-        {
-            return directCandidate;
-        }
-
         var rootHwnd = GetAncestor(hwnd, GaRoot);
-        if (rootHwnd == nint.Zero || rootHwnd == hwnd)
+        if (rootHwnd == nint.Zero)
         {
-            return directCandidate;
+            rootHwnd = hwnd;
         }
 
-        return TryCreateWindowCandidate(rootHwnd, UnitRegionSource.Fallback, virtualScreenBounds)
-            ?? directCandidate;
+        return SelectFromWindowHierarchy(hwnd, rootHwnd,
+            window => GetParentWithinRoot(window, rootHwnd),
+            (window, source) => TryCreateSelectionResult(window, rootHwnd, source, point, virtualScreenBounds));
     }
 
-    private UnitRegionCandidate? TryCreateWindowCandidate(
+    // 직접 창부터 가장 가까운 유효한 큰 부모를 선택하며 끊어진 계층은 기존 루트 대체로 처리합니다.
+    internal static UnitRegionSelectionResult? SelectFromWindowHierarchy(nint window, nint root,
+        Func<nint, nint> getParent, Func<nint, UnitRegionSource, UnitRegionSelectionResult?> createCandidate)
+    {
+        if (window == nint.Zero || root == nint.Zero) return null;
+        var visited = new HashSet<nint>();
+        UnitRegionSelectionResult? directTarget = null;
+        for (var current = window; current != nint.Zero && visited.Add(current); current = getParent(current))
+        {
+            var candidate = createCandidate(current, current == window ? UnitRegionSource.Window : UnitRegionSource.Fallback);
+            if (current == window) directTarget = candidate;
+            if (candidate is not null && IsLargeEnoughHwndCandidate(candidate.Candidate.Bounds)) return candidate;
+            if (current == root) return candidate ?? directTarget;
+        }
+        return createCandidate(root, UnitRegionSource.Fallback) ?? directTarget;
+    }
+
+    // 부모 관계가 바뀌어도 최초 루트 바깥이나 소유 창으로 탐색하지 않습니다.
+    private static nint GetParentWithinRoot(nint window, nint root)
+    {
+        var parent = GetAncestor(window, GaParent);
+        return parent != nint.Zero && GetAncestor(parent, GaRoot) == root ? parent : nint.Zero;
+    }
+
+    // 최종 후보 경계를 제공한 창과 루트 창의 식별 정보를 분리해 결과를 만듭니다.
+    private UnitRegionSelectionResult? TryCreateSelectionResult(
         nint hwnd,
+        nint rootHwnd,
         UnitRegionSource source,
+        PointInt32 inputPoint,
         ScreenRect virtualScreenBounds)
     {
-        if (IsCurrentProcessWindow(hwnd)
-            || !IsWindowVisible(hwnd)
-            || !IsWindowEnabled(hwnd)
-            || !TryGetVisibleWindowBounds(hwnd, out var bounds))
+        if (!TryGetWindowProcessId(hwnd, out var windowProcessId)
+            || !TryGetWindowProcessId(rootHwnd, out var rootProcessId)
+            || windowProcessId == _currentProcessId
+            || rootProcessId == _currentProcessId
+            || !TryGetCandidateBounds(hwnd, virtualScreenBounds, out var bounds))
         {
             return null;
         }
 
-        return UnitRegionCandidate.TryCreate(
+        if (!UnitRegionCandidate.TryCreate(
             bounds,
             source,
             GetWindowTitle(hwnd),
             virtualScreenBounds,
             out var candidate)
-            ? candidate
-            : null;
+            || candidate is null
+            || !Contains(candidate.Bounds, inputPoint))
+        {
+            return null;
+        }
+
+        return new UnitRegionSelectionResult(
+            candidate,
+            hwnd,
+            rootHwnd,
+            windowProcessId,
+            rootProcessId,
+            inputPoint);
     }
 
+    // 후보 창의 표시 경계를 가상 화면으로 잘라 선택에 사용할 수 있는지 확인합니다.
+    private static bool TryGetCandidateBounds(
+        nint hwnd,
+        ScreenRect virtualScreenBounds,
+        out ScreenRect bounds)
+    {
+        if (hwnd == nint.Zero
+            || !IsWindowVisible(hwnd)
+            || !IsWindowEnabled(hwnd)
+            || !TryGetVisibleWindowBounds(hwnd, out var visibleBounds))
+        {
+            bounds = default;
+            return false;
+        }
+
+        var clippedBounds = visibleBounds.ClipTo(virtualScreenBounds);
+        if (clippedBounds.Width < 2 || clippedBounds.Height < 2)
+        {
+            bounds = default;
+            return false;
+        }
+
+        bounds = clippedBounds;
+        return true;
+    }
+
+    // 직접 HWND 후보가 작은 컨트롤인지 판정합니다.
     private static bool IsLargeEnoughHwndCandidate(ScreenRect bounds)
     {
         return bounds.Width >= MinimumHwndCandidateWidth
             && bounds.Height >= MinimumHwndCandidateHeight;
     }
 
-    private bool IsCurrentProcessWindow(nint hwnd)
+    // 좌표가 후보 사각형의 오른쪽과 아래쪽 경계를 제외한 내부에 있는지 확인합니다.
+    private static bool Contains(ScreenRect bounds, PointInt32 point)
     {
-        _ = GetWindowThreadProcessId(hwnd, out var processId);
-        return processId == _currentProcessId;
+        var right = (long)bounds.X + bounds.Width;
+        var bottom = (long)bounds.Y + bounds.Height;
+        return point.X >= bounds.X
+            && point.Y >= bounds.Y
+            && point.X < right
+            && point.Y < bottom;
     }
 
+    // HWND의 프로세스 ID를 Win32 반환값까지 확인해 읽습니다.
+    private static bool TryGetWindowProcessId(nint hwnd, out uint processId)
+    {
+        processId = 0;
+        return hwnd != nint.Zero
+            && GetWindowThreadProcessId(hwnd, out processId) != 0
+            && processId != 0;
+    }
+
+    // DWM 표시 경계를 우선하고 실패하면 GetWindowRect 경계를 사용합니다.
     private static bool TryGetVisibleWindowBounds(nint hwnd, out ScreenRect bounds)
     {
         if (DwmGetWindowAttribute(
@@ -113,6 +206,7 @@ public sealed class UnitRegionDetectionService
         return false;
     }
 
+    // 창 제목이 있으면 유니코드 문자열로 읽습니다.
     private static string? GetWindowTitle(nint hwnd)
     {
         var length = GetWindowTextLength(hwnd);
@@ -126,6 +220,7 @@ public sealed class UnitRegionDetectionService
         return copied <= 0 ? null : new string(buffer, 0, copied);
     }
 
+    // 현재 가상 화면의 실제 화면 좌표 경계를 반환합니다.
     private static ScreenRect GetVirtualScreenBounds()
     {
         return new ScreenRect(
@@ -154,7 +249,7 @@ public sealed class UnitRegionDetectionService
     private static extern bool GetWindowRect(nint hwnd, out NativeRect rect);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetWindowThreadProcessId(nint hwnd, out int processId);
+    private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowTextLengthW", SetLastError = true)]
     private static extern int GetWindowTextLength(nint hwnd);
@@ -184,6 +279,7 @@ public sealed class UnitRegionDetectionService
 
         public int Height => Bottom - Top;
 
+        // 네이티브 RECT를 공용 화면 사각형으로 변환합니다.
         public ScreenRect ToScreenRect()
         {
             return new ScreenRect(Left, Top, Width, Height);

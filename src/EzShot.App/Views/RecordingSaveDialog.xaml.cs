@@ -44,6 +44,15 @@ public sealed partial class RecordingSaveDialog : Window
     private bool _isPreviewLoadingStarted;
     private bool _isPreviewLoopPlaybackRequested;
     private bool _isWindowDragging;
+    private bool _isPreviewReady;
+    private bool _isSavePathPickerOpen;
+    private bool _isApplyingPlaybackSpeed;
+    private bool _isPlaybackSpeedUiInitialized;
+    private double _playbackSpeed = 1d;
+    private double _pendingPlaybackSpeed = 1d;
+    private string? _previewSpeedFailure;
+    private MediaPlayer? _previewMediaPlayer;
+    private MediaPlayer? _ownedPreviewMediaPlayer;
     private RecordingTrimRange _trimRange;
     private TaskCompletionSource<bool>? _saveResultCompletion;
 
@@ -70,6 +79,7 @@ public sealed partial class RecordingSaveDialog : Window
     {
     }
 
+    // 원본 영상 정보로 독립 저장창을 초기화한다.
     public RecordingSaveDialog(
         TimeSpan duration,
         ScreenRect sourceRect,
@@ -94,7 +104,7 @@ public sealed partial class RecordingSaveDialog : Window
         _previewPlaybackTimer.Tick += PreviewPlaybackTimer_Tick;
         if (PreviewPlayer.MediaPlayer is not null)
         {
-            PreviewPlayer.MediaPlayer.MediaEnded += PreviewMediaPlayer_MediaEnded;
+            AttachPreviewMediaEvents(PreviewPlayer.MediaPlayer);
         }
         ApplyIntegratedTitleBar();
 
@@ -119,6 +129,7 @@ public sealed partial class RecordingSaveDialog : Window
         PopulateOutputFrameRates();
         InitializeBitrate();
         InitializeTrimControls();
+        _isPlaybackSpeedUiInitialized = true;
         UpdatePreviewPlaybackVisuals();
         UpdateEstimate();
     }
@@ -161,6 +172,7 @@ public sealed partial class RecordingSaveDialog : Window
         Close();
     }
 
+    // 저장 위치 선택 취소 후 입력값을 보존하고 저장 가능 여부를 복원한다.
     public void RestoreAfterCanceledSavePathPicker()
     {
         if (_isClosed)
@@ -168,7 +180,9 @@ public sealed partial class RecordingSaveDialog : Window
             return;
         }
 
-        SaveRecordingButton.IsEnabled = true;
+        _isSavePathPickerOpen = false;
+        PlaybackSpeedTextBox.IsEnabled = true;
+        UpdatePlaybackSpeedInputStatus();
         CancelRecordingSaveButton.IsEnabled = true;
         _saveResultCompletion = null;
         Activate();
@@ -180,9 +194,10 @@ public sealed partial class RecordingSaveDialog : Window
         return new TopmostRestoreScope(this);
     }
 
+    // 마지막으로 미리보기에 적용된 배속을 저장 선택에 포함한다.
     public RecordingSaveSelection CreateSelection()
     {
-        return SelectedFormat == RecordingSaveFormat.Gif
+        var selection = SelectedFormat == RecordingSaveFormat.Gif
             ? RecordingSaveSelection.ForGif(
                 SelectedResolutionScale,
                 SelectedOutputFrameRate,
@@ -205,8 +220,10 @@ public sealed partial class RecordingSaveDialog : Window
                     _sourceFrameRate,
                     SelectedBitrateBitsPerSecond,
                     _includeSystemAudio));
+        return selection with { PlaybackSpeed = _playbackSpeed };
     }
 
+    // 창을 닫을 때 이벤트를 해제하고 직접 생성한 미디어 플레이어만 폐기한다.
     private void RecordingSaveDialog_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
@@ -214,12 +231,15 @@ public sealed partial class RecordingSaveDialog : Window
         _saveResultCompletion?.TrySetResult(false);
         _previewPlaybackTimer.Stop();
         _previewPlaybackTimer.Tick -= PreviewPlaybackTimer_Tick;
-        if (PreviewPlayer.MediaPlayer is not null)
-        {
-            PreviewPlayer.MediaPlayer.MediaEnded -= PreviewMediaPlayer_MediaEnded;
-        }
+        DetachPreviewMediaEvents();
         _previewCancellation.Cancel();
         PreviewPlayer.Source = null;
+        if (_ownedPreviewMediaPlayer is { } ownedPlayer)
+        {
+            PreviewPlayer.SetMediaPlayer(null);
+            ownedPlayer.Dispose();
+            _ownedPreviewMediaPlayer = null;
+        }
         _previewCancellation.Dispose();
         CancelWindowDrag();
     }
@@ -235,8 +255,16 @@ public sealed partial class RecordingSaveDialog : Window
         _ = LoadPreviewAsync();
     }
 
+    // 입력 배속 확정에 성공한 경우에만 저장 위치 선택을 시작한다.
     private void SaveRecordingButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!TryCommitPlaybackSpeed())
+        {
+            return;
+        }
+
+        _isSavePathPickerOpen = true;
+        PlaybackSpeedTextBox.IsEnabled = false;
         SaveRecordingButton.IsEnabled = false;
         CancelRecordingSaveButton.IsEnabled = false;
         _saveResultCompletion?.TrySetResult(true);
@@ -634,6 +662,7 @@ public sealed partial class RecordingSaveDialog : Window
         return TimeSpan.FromSeconds(_duration.TotalSeconds * normalized);
     }
 
+    // 현재 배속의 실제 반영을 확인하고 미리보기 재생 상태를 전환한다.
     private void PreviewPlayPauseButton_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -650,6 +679,11 @@ public sealed partial class RecordingSaveDialog : Window
             }
             else
             {
+                if (!VerifyAppliedPlaybackSpeed())
+                {
+                    return;
+                }
+
                 _isPreviewLoopPlaybackRequested = true;
                 KeepPreviewPositionInsideTrimRange();
                 PreviewPlayer.MediaPlayer.Play();
@@ -706,11 +740,17 @@ public sealed partial class RecordingSaveDialog : Window
         }
     }
 
+    // 원본 트림 시작점으로 이동한 뒤 검증된 배속으로 반복 재생한다.
     private void RestartPreviewTrimLoop()
     {
         try
         {
             if (!_isPreviewLoopPlaybackRequested || _isClosed || PreviewPlayer.MediaPlayer is null)
+            {
+                return;
+            }
+
+            if (!VerifyAppliedPlaybackSpeed())
             {
                 return;
             }
@@ -866,6 +906,7 @@ public sealed partial class RecordingSaveDialog : Window
         return false;
     }
 
+    // 기존 무음 미리보기를 한 번 생성하고 미디어 열린 이벤트에서 배속을 확정한다.
     private async Task LoadPreviewAsync()
     {
         var cancellationToken = _previewCancellation.Token;
@@ -891,10 +932,18 @@ public sealed partial class RecordingSaveDialog : Window
                 return;
             }
 
+            var previewMediaPlayer = PreviewPlayer.MediaPlayer;
+            if (previewMediaPlayer is null)
+            {
+                previewMediaPlayer = new MediaPlayer();
+                _ownedPreviewMediaPlayer = previewMediaPlayer;
+                PreviewPlayer.SetMediaPlayer(previewMediaPlayer);
+            }
+            AttachPreviewMediaEvents(previewMediaPlayer);
             PreviewPlayer.Source = MediaSource.CreateFromStorageFile(file);
             PreviewPlayer.Visibility = Visibility.Visible;
             PreviewControlOverlay.Visibility = Visibility.Visible;
-            PreviewPlayPauseButton.IsEnabled = true;
+            PreviewPlayPauseButton.IsEnabled = _isPreviewReady;
             PreviewStatusText.Visibility = Visibility.Collapsed;
             UpdateTrimVisuals();
             UpdatePreviewPlaybackVisuals();
@@ -905,12 +954,351 @@ public sealed partial class RecordingSaveDialog : Window
         }
         catch (Exception ex)
         {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            _isPreviewReady = false;
+            _previewSpeedFailure = "미리보기를 열 수 없어 배속을 확인할 수 없습니다.";
+            UpdatePlaybackSpeedInputStatus();
             PreviewPlayer.Visibility = Visibility.Collapsed;
             PreviewControlOverlay.Visibility = Visibility.Collapsed;
             PreviewPlayPauseButton.IsEnabled = false;
             PreviewStatusText.Visibility = Visibility.Visible;
-            PreviewStatusText.Text = $"미리보기를 생성할 수 없습니다. 저장은 계속 진행할 수 있습니다.{Environment.NewLine}{ex.Message}";
+            PreviewStatusText.Text = $"미리보기를 생성할 수 없습니다. 1배속 저장은 계속 진행할 수 있습니다.{Environment.NewLine}{ex.Message}";
         }
+    }
+
+    // 배속 입력 중에는 문자열만 검증하고 재생 속도는 변경하지 않는다.
+    private void PlaybackSpeedTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_isPlaybackSpeedUiInitialized || _isClosed)
+        {
+            return;
+        }
+
+        _previewSpeedFailure = null;
+        UpdatePlaybackSpeedInputStatus();
+    }
+
+    // 입력란의 엔터는 배속을 확정하고 재생 단축키로 전파하지 않는다.
+    private void PlaybackSpeedTextBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            TryCommitPlaybackSpeed();
+            e.Handled = true;
+        }
+        else if (e.Key == Windows.System.VirtualKey.Space)
+        {
+            e.Handled = true;
+        }
+    }
+
+    // 포커스가 떠날 때 저장 버튼과 동일한 경로로 배속을 확정한다.
+    private void PlaybackSpeedTextBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isPlaybackSpeedUiInitialized && !_isClosed && !_isSavePathPickerOpen)
+        {
+            TryCommitPlaybackSpeed();
+        }
+    }
+
+    // 입력 문자열과 출력 길이를 함께 검사하되 잘못된 입력은 그대로 보존한다.
+    private bool TryReadPlaybackSpeed(out double speed, out string? error)
+    {
+        try
+        {
+            speed = RecordingPlaybackSpeedPolicy.Parse(PlaybackSpeedTextBox.Text);
+            RecordingPlaybackSpeedPolicy.CalculateOutputDuration(_trimRange.Duration, speed, SelectedOutputFrameRate);
+            error = null;
+            return true;
+        }
+        catch (ArgumentException ex)
+        {
+            speed = _playbackSpeed;
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    // 검증 결과와 미리보기 준비 상태를 표시하고 저장 중 버튼 상태를 유지한다.
+    private void UpdatePlaybackSpeedInputStatus()
+    {
+        if (!_isPlaybackSpeedUiInitialized || _isClosed)
+        {
+            return;
+        }
+
+        var valid = TryReadPlaybackSpeed(out var speed, out var error);
+        if (_isPreviewReady || speed != 1d)
+        {
+            error ??= _previewSpeedFailure;
+        }
+        if (valid && error is null && !_isPreviewReady && speed != 1d)
+        {
+            error = "미리보기가 준비되면 입력한 배속을 확인합니다.";
+        }
+
+        PlaybackSpeedErrorText.Text = error ?? string.Empty;
+        PlaybackSpeedErrorText.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+        SaveRecordingButton.IsEnabled = !_isSavePathPickerOpen && valid && error is null;
+    }
+
+    // 입력 배속이 실제 미디어에 적용된 경우에만 마지막 확정값과 용량을 갱신한다.
+    private bool TryCommitPlaybackSpeed()
+    {
+        if (_isClosed || _isSavePathPickerOpen || !_isPlaybackSpeedUiInitialized)
+        {
+            return false;
+        }
+
+        if (!TryReadPlaybackSpeed(out var speed, out _))
+        {
+            UpdatePlaybackSpeedInputStatus();
+            return false;
+        }
+
+        _pendingPlaybackSpeed = speed;
+        if (!_isPreviewReady)
+        {
+            if (speed == 1d)
+            {
+                _playbackSpeed = 1d;
+                UpdateEstimate();
+                return true;
+            }
+
+            UpdatePlaybackSpeedInputStatus();
+            return false;
+        }
+
+        return CommitPreviewPlaybackSpeed(speed);
+    }
+
+    // 출력 길이 오류는 현재 조건으로 재검증하고 실제 미디어 오류만 보존하며 요청 배속을 적용한다.
+    private bool CommitPreviewPlaybackSpeed(double speed)
+    {
+        try
+        {
+            RecordingPlaybackSpeedPolicy.CalculateOutputDuration(_trimRange.Duration, speed, SelectedOutputFrameRate);
+        }
+        catch (ArgumentException)
+        {
+            UpdatePlaybackSpeedInputStatus();
+            return false;
+        }
+
+        if (!TryApplyPreviewPlaybackSpeed(speed, out var error))
+        {
+            _previewSpeedFailure = error;
+            UpdatePlaybackSpeedInputStatus();
+            return false;
+        }
+
+        _playbackSpeed = speed;
+        _previewSpeedFailure = null;
+        _previewPlaybackTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(100d / speed, 10d, 100d));
+        UpdateEstimate();
+        return true;
+    }
+
+    // 배속 지원 및 실제 값을 확인하고 실패하면 직전 유효 배속을 복구한다.
+    private bool TryApplyPreviewPlaybackSpeed(double speed, out string? error)
+    {
+        error = null;
+        var player = _previewMediaPlayer;
+        if (!_isPreviewReady || player is null)
+        {
+            error = "미리보기가 준비되지 않아 배속을 적용할 수 없습니다.";
+            return false;
+        }
+
+        _isApplyingPlaybackSpeed = true;
+        try
+        {
+            var session = player.PlaybackSession;
+            if (!session.IsSupportedPlaybackRateRange(speed, speed))
+            {
+                error = "이 미리보기에서 지원하지 않는 배속입니다. 다른 값을 입력하세요.";
+                RestorePreviewPlaybackSpeed(player);
+                return false;
+            }
+
+            if (session.PlaybackRate != speed)
+            {
+                session.PlaybackRate = speed;
+            }
+            if (session.PlaybackRate != speed)
+            {
+                error = "입력한 배속이 미리보기에 정확히 적용되지 않았습니다. 다른 값을 입력하세요.";
+                RestorePreviewPlaybackSpeed(player);
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or COMException)
+        {
+            error = "미리보기에 배속을 적용할 수 없습니다. 다른 값을 입력하세요.";
+            RestorePreviewPlaybackSpeed(player);
+            return false;
+        }
+        finally
+        {
+            _isApplyingPlaybackSpeed = false;
+        }
+    }
+
+    // 직전 확정 배속으로 복원할 수 없으면 미리보기를 정지해 잘못된 재생을 방지한다.
+    private void RestorePreviewPlaybackSpeed(MediaPlayer player)
+    {
+        try
+        {
+            var session = player.PlaybackSession;
+            if (session.IsSupportedPlaybackRateRange(_playbackSpeed, _playbackSpeed))
+            {
+                if (session.PlaybackRate != _playbackSpeed)
+                {
+                    session.PlaybackRate = _playbackSpeed;
+                }
+                if (session.PlaybackRate == _playbackSpeed)
+                {
+                    return;
+                }
+            }
+
+            if (session.PlaybackState == MediaPlaybackState.Playing)
+            {
+                player.Pause();
+            }
+            _isPreviewLoopPlaybackRequested = false;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or COMException)
+        {
+            _isPreviewReady = false;
+            _isPreviewLoopPlaybackRequested = false;
+        }
+    }
+
+    // 재생 및 미디어 상태 변경 시 확정 배속의 지원 여부와 실제 값을 검사한다.
+    private bool VerifyAppliedPlaybackSpeed()
+    {
+        if (_isClosed || !_isPreviewReady || _isApplyingPlaybackSpeed)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (_previewMediaPlayer is { } player
+                && player.PlaybackSession.IsSupportedPlaybackRateRange(_playbackSpeed, _playbackSpeed)
+                && player.PlaybackSession.PlaybackRate == _playbackSpeed)
+            {
+                return true;
+            }
+
+            if (_previewMediaPlayer is { } currentPlayer)
+            {
+                RestorePreviewPlaybackSpeed(currentPlayer);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or COMException)
+        {
+            _isPreviewReady = false;
+        }
+
+        _previewSpeedFailure = "미리보기 배속이 변경되었거나 더 이상 지원되지 않습니다. 배속을 다시 입력해 확인하세요.";
+        UpdatePlaybackSpeedInputStatus();
+        return false;
+    }
+
+    // 실제 플레이어 인스턴스에 열린 상태와 배속 변경 이벤트를 한 번 연결한다.
+    private void AttachPreviewMediaEvents(MediaPlayer player)
+    {
+        if (ReferenceEquals(_previewMediaPlayer, player))
+        {
+            return;
+        }
+
+        DetachPreviewMediaEvents();
+        _previewMediaPlayer = player;
+        player.MediaOpened += PreviewMediaPlayer_MediaOpened;
+        player.MediaFailed += PreviewMediaPlayer_MediaFailed;
+        player.MediaEnded += PreviewMediaPlayer_MediaEnded;
+        player.PlaybackSession.PlaybackRateChanged += PreviewPlaybackSession_RateChanged;
+        player.PlaybackSession.SupportedPlaybackRatesChanged += PreviewPlaybackSession_RateChanged;
+        player.PlaybackSession.PlaybackStateChanged += PreviewPlaybackSession_RateChanged;
+    }
+
+    // 닫힌 창으로 미디어 콜백이 남지 않도록 모든 등록 이벤트를 해제한다.
+    private void DetachPreviewMediaEvents()
+    {
+        if (_previewMediaPlayer is not { } player)
+        {
+            return;
+        }
+
+        player.MediaOpened -= PreviewMediaPlayer_MediaOpened;
+        player.MediaFailed -= PreviewMediaPlayer_MediaFailed;
+        player.MediaEnded -= PreviewMediaPlayer_MediaEnded;
+        player.PlaybackSession.PlaybackRateChanged -= PreviewPlaybackSession_RateChanged;
+        player.PlaybackSession.SupportedPlaybackRatesChanged -= PreviewPlaybackSession_RateChanged;
+        player.PlaybackSession.PlaybackStateChanged -= PreviewPlaybackSession_RateChanged;
+        _previewMediaPlayer = null;
+    }
+
+    // 미디어가 열린 뒤 보존된 배속 입력을 화면 스레드에서 적용한다.
+    private void PreviewMediaPlayer_MediaOpened(MediaPlayer sender, object args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed || !ReferenceEquals(sender, _previewMediaPlayer))
+            {
+                return;
+            }
+
+            _isPreviewReady = true;
+            PreviewPlayPauseButton.IsEnabled = true;
+            CommitPreviewPlaybackSpeed(_pendingPlaybackSpeed);
+        });
+    }
+
+    // 미디어 재생 실패 시 배속 확인 실패를 알리고 저장을 차단한다.
+    private void PreviewMediaPlayer_MediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed || !ReferenceEquals(sender, _previewMediaPlayer))
+            {
+                return;
+            }
+
+            _isPreviewReady = false;
+            _previewSpeedFailure = "미리보기 재생에 실패하여 배속을 확인할 수 없습니다.";
+            PreviewPlayPauseButton.IsEnabled = false;
+            PreviewPlayer.Visibility = Visibility.Collapsed;
+            PreviewControlOverlay.Visibility = Visibility.Collapsed;
+            PreviewStatusText.Visibility = Visibility.Visible;
+            PreviewStatusText.Text = "미리보기를 재생할 수 없습니다. 1배속 저장은 계속 진행할 수 있습니다.";
+            UpdatePlaybackSpeedInputStatus();
+        });
+    }
+
+    // 미디어 스레드의 지원 배속 및 상태 변경을 화면 스레드에서 확인한다.
+    private void PreviewPlaybackSession_RateChanged(MediaPlaybackSession sender, object args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed || _previewMediaPlayer is null)
+            {
+                return;
+            }
+
+            VerifyAppliedPlaybackSpeed();
+            UpdatePreviewPlaybackVisuals();
+        });
     }
 
     private void SaveOption_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -933,14 +1321,30 @@ public sealed partial class RecordingSaveDialog : Window
         UpdateEstimate();
     }
 
+    // 선택 구간과 확정 배속으로 출력 길이 및 용량을 계산한다.
     private void UpdateEstimate()
     {
         var selection = CreateSelection();
+        TimeSpan outputDuration;
+        try
+        {
+            outputDuration = selection.OutputDuration;
+            DurationText.Text = $"선택 구간: {FormatDuration(_trimRange.Duration)} · 배속: {RecordingPlaybackSpeedPolicy.Format(_playbackSpeed)}배{Environment.NewLine}출력 길이: {FormatDuration(outputDuration)}";
+        }
+        catch (ArgumentException)
+        {
+            DurationText.Text = $"선택 구간: {FormatDuration(_trimRange.Duration)} · 배속: {RecordingPlaybackSpeedPolicy.Format(_playbackSpeed)}배{Environment.NewLine}출력 길이: 배속 또는 구간을 조정하세요.";
+            EstimatedSizeText.Text = "예상 용량: 유효한 출력 길이가 필요합니다.";
+            UpdatePlaybackSpeedInputStatus();
+            return;
+        }
+
+        UpdatePlaybackSpeedInputStatus();
         if (selection.Format == RecordingSaveFormat.Mp4)
         {
             BitratePanel.Visibility = Visibility.Visible;
             GifPaletteColorCountPanel.Visibility = Visibility.Collapsed;
-            var bytes = RecordingSizeEstimator.EstimateMp4Bytes(selection.Mp4Quality, _trimRange.Duration);
+            var bytes = RecordingSizeEstimator.EstimateMp4Bytes(selection.Mp4Quality, outputDuration);
             QualitySummaryText.Text = FormatMp4Summary(selection.Mp4Quality);
             BitrateValueText.Text = $"선택 비트레이트: {FormatMbps(selection.Mp4Quality.VideoBitrateBitsPerSecond)}";
             RecommendedBitrateText.Text = $"추천 비트레이트: {FormatMbps(GetRecommendedBitrateBitsPerSecond())}";
@@ -953,7 +1357,7 @@ public sealed partial class RecordingSaveDialog : Window
 
         BitratePanel.Visibility = Visibility.Collapsed;
         GifPaletteColorCountPanel.Visibility = Visibility.Visible;
-        var range = RecordingSizeEstimator.EstimateGifBytesRange(selection.GifQuality, _trimRange.Duration);
+        var range = RecordingSizeEstimator.EstimateGifBytesRange(selection.GifQuality, outputDuration);
         QualitySummaryText.Text = FormatGifSummary(selection.GifQuality);
         EstimatedSizeText.Text = $"예상 용량: {FormatBytes(range.MinBytes)} - {FormatBytes(range.MaxBytes)}";
         AudioPolicyText.Text = "GIF 저장은 오디오를 포함하지 않습니다.";
@@ -1160,6 +1564,11 @@ public sealed record RecordingSaveSelection(
     Mp4Quality Mp4Quality,
     GifQuality GifQuality)
 {
+    public double PlaybackSpeed { get; init; } = 1d;
+
+    public TimeSpan OutputDuration => RecordingPlaybackSpeedPolicy.CalculateOutputDuration(
+        TrimRange.Duration, PlaybackSpeed, OutputFrameRate);
+
     public string FileExtension => Format == RecordingSaveFormat.Gif ? ".gif" : ".mp4";
 
     public string FileTypeDescription => Format == RecordingSaveFormat.Gif

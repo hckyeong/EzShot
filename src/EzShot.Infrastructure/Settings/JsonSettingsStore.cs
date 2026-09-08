@@ -1,4 +1,5 @@
 using System.Text.Json;
+using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 
 namespace EzShot.Infrastructure.Settings;
@@ -68,7 +69,10 @@ public sealed class JsonSettingsStore
             MonitorRecordingHotkey = settings.MonitorRecordingHotkey ?? HotkeyGesture.None,
             CaptureHistoryHotkey = settings.CaptureHistoryHotkey ?? HotkeyGesture.None,
             ShowMainWindowHotkey = settings.ShowMainWindowHotkey ?? HotkeyGesture.None,
-            RecordingFrameRate = settings.RecordingFrameRate > 0 ? settings.RecordingFrameRate : 30
+            RecordingFrameRate = settings.RecordingFrameRate > 0 ? settings.RecordingFrameRate : 30,
+            RecordingQualityProfile = Enum.IsDefined(settings.RecordingQualityProfile)
+                ? settings.RecordingQualityProfile
+                : RecordingQualityProfile.Standard
         };
     }
 }

@@ -39,12 +39,13 @@ public sealed class CaptureHistoryDialogLayoutTests
             < normalizedCode.IndexOf("await OpenHistoryDialogAsync();", StringComparison.Ordinal));
     }
 
+    // PNG 기록 반환 여부와 관계없이 기존 창 복원 순서를 유지하는지 확인합니다.
     [Fact]
     public void CapturePage_Restores_Main_Window_After_Capture_By_Trigger_Policy()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
         var visibilityStateCode = File.ReadAllText(FindAppFilePath("Services", "MainWindowVisibilityState.cs"));
-        var addHistoryStart = code.IndexOf("private async Task AddHistoryAsync", StringComparison.Ordinal);
+        var addHistoryStart = code.IndexOf("private async Task<ScreenshotHistoryItem> AddHistoryAsync", StringComparison.Ordinal);
         var nextMethodStart = code.IndexOf("    private void SetButtonsEnabled", addHistoryStart, StringComparison.Ordinal);
 
         Assert.True(addHistoryStart >= 0);
@@ -67,7 +68,7 @@ public sealed class CaptureHistoryDialogLayoutTests
         var runCaptureMethod = code[runCaptureStart..captureAndStoreStart];
         var shouldOpenIndex = runCaptureMethod.IndexOf("shouldOpenHistory = true;", StringComparison.Ordinal);
         var clearBusyIndex = runCaptureMethod.IndexOf("_isCaptureBusy = false;", StringComparison.Ordinal);
-        var restoreMainWindowIndex = runCaptureMethod.IndexOf("mainWindowState.RestoreIfNeeded();", StringComparison.Ordinal);
+        var restoreMainWindowIndex = runCaptureMethod.IndexOf("mainWindowState?.RestoreIfNeeded();", StringComparison.Ordinal);
         var openHistoryIndex = runCaptureMethod.IndexOf("_ = OpenHistoryDialogAsync();", StringComparison.Ordinal);
 
         Assert.True(shouldOpenIndex >= 0);
@@ -79,8 +80,8 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.True(restoreMainWindowIndex < openHistoryIndex);
         Assert.DoesNotContain("await OpenHistoryDialogAsync();", runCaptureMethod);
         Assert.Contains("restoreMainWindowAfterCapture", runCaptureMethod);
-        Assert.Contains("var mainWindowState = MainWindowVisibilityState.Capture(AppServices.MainWindow, restoreWhenHidden: restoreMainWindowAfterCapture);", runCaptureMethod);
-        Assert.Contains("mainWindowState.RestoreIfNeeded();", runCaptureMethod);
+        Assert.Contains("mainWindowState = MainWindowVisibilityState.Capture(AppServices.MainWindow, restoreWhenHidden: restoreMainWindowAfterCapture);", NormalizeWhitespace(runCaptureMethod));
+        Assert.Contains("mainWindowState?.RestoreIfNeeded();", runCaptureMethod);
         Assert.Contains("CaptureHistoryDialog.HideForCaptureOrRecording();", runCaptureMethod);
         Assert.Contains("CaptureHistoryDialog.RestoreAfterCaptureOrRecording();", runCaptureMethod);
 
@@ -96,6 +97,7 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("if (!_shouldRestore)", visibilityStateCode);
     }
 
+    // 진단 옵션을 추가해도 버튼과 단축키의 기존 창 복원 정책을 유지하는지 확인합니다.
     [Fact]
     public void CapturePage_Button_Commands_Force_Main_Window_Restore_While_Hotkey_Commands_Do_Not()
     {
@@ -110,7 +112,28 @@ public sealed class CaptureHistoryDialogLayoutTests
         Assert.Contains("public Task ExecuteDirectCaptureAsync()", code);
         Assert.Contains("return ExecuteDirectCaptureAsync(restoreMainWindowAfterCapture: false);", code);
         Assert.Contains("private Task ExecuteDirectCaptureAsync(bool restoreMainWindowAfterCapture)", code);
-        Assert.Contains("private async Task RunCaptureAsync(Func<Task> captureAction, bool hideMainWindowBeforeAction = false, bool restoreMainWindowAfterCapture = false)", code);
+        Assert.Contains("private async Task RunCaptureAsync(Func<Task> captureAction, bool hideMainWindowBeforeAction = false, bool restoreMainWindowAfterCapture = false, ScrollCaptureDiagnosticSession? scrollDiagnostics = null)", NormalizeWhitespace(code));
+    }
+
+    // 결과 표시 완료는 선택한 PNG의 로딩을 기다리며 편집 전환 취소나 닫힌 창을 성공으로 처리하지 않습니다.
+    [Fact]
+    public void ScrollResultConfirmation_WaitsForRequestedImageLoad_AndPreservesRestoreOnCancellation()
+    {
+        var dialogCode = File.ReadAllText(FindAppFilePath("Views", "CaptureHistoryDialog.xaml.cs"));
+        var editorCode = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml.cs"));
+        var pageCode = File.ReadAllText(FindAppFilePath("Views", "CapturePage.xaml.cs"));
+        var confirm = ExtractMethod(editorCode, "public static async Task<bool> OpenAndConfirmImageAsync");
+        var finish = ExtractMethod(pageCode, "private async Task FinishScrollCaptureWindowsAsync");
+
+        Assert.Contains("ImageEditorWindow.OpenAndConfirmImageAsync(item)", dialogCode);
+        Assert.Contains("await window._sourceImageLoadTask;", confirm);
+        Assert.Contains("window._sourceItem?.Id != sourceItem.Id", confirm);
+        Assert.Contains("ReferenceEquals(_current, window)", confirm);
+        Assert.Contains("loadVersion == window._imageLoadVersion", confirm);
+        Assert.Contains("_sourceImageLoadTask = LoadSourceImageAsync(item, loadVersion);", editorCode);
+        Assert.Contains("diagnostics.Cancel();", finish);
+        Assert.DoesNotContain("return;", finish);
+        Assert.Contains("TryRestoreScrollCaptureWindow(RestoreImageEditorAfterCapture, diagnostics);", finish);
     }
 
     [Fact]

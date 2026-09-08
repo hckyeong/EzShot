@@ -102,6 +102,22 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    public void CaptureOverlayWindow_Completes_Selection_Only_After_The_Window_Closes()
+    {
+        var code = File.ReadAllText(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml.cs"));
+        var completeMethod = ExtractMethod(code, "private void CompleteSelection");
+        var failMethod = ExtractMethod(code, "private void FailSelection");
+        var closedMethod = ExtractMethod(code, "private void CaptureOverlayWindow_Closed");
+
+        Assert.Contains("_pendingSelectionResult =", completeMethod);
+        Assert.Contains("_pendingSelectionException = exception;", failMethod);
+        Assert.DoesNotContain("_completion.TrySet", completeMethod);
+        Assert.DoesNotContain("_completion.TrySet", failMethod);
+        Assert.Contains("_completion.TrySetException(_pendingSelectionException)", closedMethod);
+        Assert.Contains("_completion.TrySetResult(_pendingSelectionResult)", closedMethod);
+    }
+
+    [Fact]
     public void CaptureOverlayWindow_Keeps_Selected_Region_Uncovered()
     {
         var xaml = XDocument.Load(FindCaptureOverlayXamlPath("CaptureOverlayWindow.xaml"));

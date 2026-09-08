@@ -5,7 +5,160 @@ namespace EzShot.Core.Recording;
 
 public static class FfmpegCommandBuilder
 {
-    private const string RealtimeH264VideoFilter = "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=nv12";
+    // 기존 인코딩 입력의 트림 후 영상과 별도 시스템 오디오에 배속을 적용합니다.
+    public static string BuildMp4FromEncodedInputArgs(
+        string inputPath, string outputPath, ScreenRect sourceRect, Mp4Quality quality,
+        RecordingTrimRange trimRange, double playbackSpeed, string? systemAudioPath = null,
+        TimeSpan systemAudioStartOffset = default)
+    {
+        RecordingPlaybackSpeedPolicy.CalculateOutputDuration(trimRange.Duration, playbackSpeed, quality.Fps);
+        if (playbackSpeed == 1)
+        {
+            return BuildMp4FromEncodedInputArgs(inputPath, outputPath, sourceRect, quality,
+                trimRange, systemAudioPath, systemAudioStartOffset);
+        }
+
+        return BuildSpeedMp4Args(inputPath, outputPath, sourceRect, quality, trimRange,
+            playbackSpeed, false, systemAudioPath, systemAudioStartOffset);
+    }
+
+    // 미디어 입력의 영상과 선택된 내장 오디오에 동일한 배속을 적용합니다.
+    public static string BuildMp4FromMediaInputArgs(
+        string inputPath, string outputPath, ScreenRect sourceRect, Mp4Quality quality,
+        RecordingTrimRange trimRange, bool includeInputAudio, double playbackSpeed)
+    {
+        RecordingPlaybackSpeedPolicy.CalculateOutputDuration(trimRange.Duration, playbackSpeed, quality.Fps);
+        if (playbackSpeed == 1)
+        {
+            return BuildMp4FromMediaInputArgs(inputPath, outputPath, sourceRect, quality,
+                trimRange, includeInputAudio);
+        }
+
+        return BuildSpeedMp4Args(inputPath, outputPath, sourceRect, quality, trimRange,
+            playbackSpeed, includeInputAudio, null, TimeSpan.Zero);
+    }
+
+    // GIF의 원본 시간 트림과 배속을 팔레트 및 출력 프레임률 처리 전에 적용합니다.
+    public static string BuildGifFromEncodedInputArgs(
+        string inputPath, string outputPath, ScreenRect sourceRect, GifQuality quality,
+        RecordingTrimRange trimRange, double playbackSpeed)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateGifQuality(quality, nameof(quality));
+        ValidateTrimRange(trimRange, nameof(trimRange));
+        RecordingPlaybackSpeedPolicy.CalculateOutputDuration(trimRange.Duration, playbackSpeed, quality.Fps);
+        if (playbackSpeed == 1)
+        {
+            return BuildGifFromEncodedInputArgs(inputPath, outputPath, sourceRect, quality, trimRange);
+        }
+
+        var filter = $"{BuildSpeedVideoPrefix(trimRange, playbackSpeed)}fps={quality.Fps}," +
+            $"scale={quality.Width}:{quality.Height}:flags=lanczos,format=rgb24,split[s0][s1];" +
+            $"[s0]palettegen=max_colors={quality.PaletteColorCount}:reserve_transparent=0[p];" +
+            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle";
+        return $"-y -i {Quote(inputPath)} -filter_complex {Quote(filter)} -gifflags +offsetting+transdiff {Quote(outputPath)}";
+    }
+
+    // 배속 타임스탬프를 출력 프레임률에 맞춘 MP4 필터와 필요한 오디오 매핑을 구성합니다.
+    private static string BuildSpeedMp4Args(
+        string inputPath, string outputPath, ScreenRect sourceRect, Mp4Quality quality,
+        RecordingTrimRange trimRange, double playbackSpeed, bool includeInputAudio,
+        string? systemAudioPath, TimeSpan systemAudioStartOffset)
+    {
+        ValidatePath(inputPath, nameof(inputPath));
+        ValidatePath(outputPath, nameof(outputPath));
+        ValidateSourceRect(sourceRect, nameof(sourceRect));
+        ValidateMp4Quality(quality, nameof(quality));
+        ValidateTrimRange(trimRange, nameof(trimRange));
+        var outputDuration = RecordingPlaybackSpeedPolicy.CalculateOutputDuration(trimRange.Duration, playbackSpeed, quality.Fps);
+        var videoFilter = BuildSpeedVideoPrefix(trimRange, playbackSpeed) +
+            $"fps={quality.Fps}," + BuildMp4VideoFilter(quality);
+        var separateAudio = quality.IncludeSystemAudio && !string.IsNullOrWhiteSpace(systemAudioPath);
+        var includeAudio = quality.IncludeSystemAudio && (includeInputAudio || separateAudio);
+        var args = new List<string> { "-y", $"-i {Quote(inputPath)}" };
+        if (separateAudio)
+        {
+            args.Add($"-i {Quote(systemAudioPath!)}");
+        }
+
+        if (includeAudio)
+        {
+            var audioInput = separateAudio ? "1:a" : "0:a";
+            var graph = $"[0:v]{videoFilter}[v];" + BuildSpeedAudioGraph(audioInput, trimRange,
+                separateAudio ? systemAudioStartOffset : TimeSpan.Zero, playbackSpeed, outputDuration);
+            args.Add($"-filter_complex {Quote(graph)}");
+            args.Add($"-map {Quote("[v]")} -map {Quote("[a]")}");
+        }
+        else
+        {
+            args.Add($"-vf {Quote(videoFilter)} -an");
+        }
+
+        args.Add($"-c:v h264_mf -b:v {quality.VideoBitrateBitsPerSecond} -r {quality.Fps} -pix_fmt yuv420p");
+        if (includeAudio)
+        {
+            args.Add($"-c:a aac -b:a {quality.AudioBitrateBitsPerSecond}");
+        }
+
+        args.Add($"-t {FormatPreciseSeconds(outputDuration)}");
+        args.Add(Quote(outputPath));
+        return string.Join(' ', args);
+    }
+
+    // 전체 선택도 원본 시간에서 잘라낸 다음 타임스탬프를 배속으로 변환합니다.
+    private static string BuildSpeedVideoPrefix(RecordingTrimRange trimRange, double playbackSpeed)
+    {
+        return $"trim=start={FormatPreciseSeconds(trimRange.Start)}:duration={FormatPreciseSeconds(trimRange.Duration)}," +
+            $"setpts=(PTS-STARTPTS)/{RecordingPlaybackSpeedPolicy.Format(playbackSpeed)},";
+    }
+
+    // 원본 오디오 형식을 보존하며 지연과 빈 구간을 무음으로 채운 뒤 배속을 적용합니다.
+    private static string BuildSpeedAudioGraph(string audioInput, RecordingTrimRange trimRange,
+        TimeSpan offset, double playbackSpeed, TimeSpan outputDuration)
+    {
+        var sourceStart = trimRange.Start.TotalSeconds - offset.TotalSeconds;
+        var delay = Math.Max(0, -sourceStart);
+        var duration = trimRange.Duration.TotalSeconds;
+        var inputDuration = Math.Max(0, duration - delay);
+        var audio = $"[{audioInput}]atrim=start={Math.Max(0, sourceStart).ToString("R", CultureInfo.InvariantCulture)}:" +
+            $"duration={inputDuration.ToString("R", CultureInfo.InvariantCulture)},asetpts=PTS-STARTPTS";
+        if (delay > 0)
+        {
+            audio += $",adelay={(delay * 1000).ToString("R", CultureInfo.InvariantCulture)}:all=1";
+        }
+
+        return audio + $",apad,atrim=duration={FormatPreciseSeconds(trimRange.Duration)}," +
+            $"{BuildTempoFilter(playbackSpeed)}," +
+            $"apad,atrim=duration={FormatPreciseSeconds(outputDuration)},asetpts=PTS-STARTPTS[a]";
+    }
+
+    // 모든 양의 유한 배속을 음성 샘플을 건너뛰지 않는 필터 인수로 분해합니다.
+    private static string BuildTempoFilter(double playbackSpeed)
+    {
+        var filters = new List<string>();
+        while (playbackSpeed > 2)
+        {
+            filters.Add("atempo=2");
+            playbackSpeed /= 2;
+        }
+
+        while (playbackSpeed < 0.5)
+        {
+            filters.Add("atempo=0.5");
+            playbackSpeed *= 2;
+        }
+
+        filters.Add($"atempo={RecordingPlaybackSpeedPolicy.Format(playbackSpeed)}");
+        return string.Join(',', filters);
+    }
+
+    // 필터 시간에 고정 자릿수 반올림을 적용하지 않습니다.
+    private static string FormatPreciseSeconds(TimeSpan duration)
+    {
+        return duration.TotalSeconds.ToString("R", CultureInfo.InvariantCulture);
+    }
 
     public static string BuildGdiGrabRawVideoArgs(
         string outputPath,
@@ -39,41 +192,11 @@ public static class FfmpegCommandBuilder
         bool drawMouse,
         RealtimeRecordingEncodingOptions options)
     {
-        ValidatePath(outputPath, nameof(outputPath));
-        ValidateSourceRect(sourceRect, nameof(sourceRect));
-        ValidateRealtimeEncodingOptions(options, nameof(options));
-
-        var parts = new List<string>
-        {
-            "-y",
-            "-f gdigrab",
-            $"-framerate {options.FrameRate}",
-            $"-offset_x {sourceRect.X}",
-            $"-offset_y {sourceRect.Y}",
-            $"-video_size {sourceRect.Width}x{sourceRect.Height}",
-            $"-draw_mouse {(drawMouse ? 1 : 0)}",
-            "-i desktop",
-            $"-vf {Quote(RealtimeH264VideoFilter)}",
-            "-c:v h264_mf"
-        };
-
-        if (options.UseHardwareEncoding)
-        {
-            parts.Add("-hw_encoding 1");
-        }
-
-        parts.AddRange(new[]
-        {
-            "-rate_control cbr",
-            $"-b:v {options.VideoBitrateBitsPerSecond}",
-            $"-r {options.FrameRate}",
-            $"-g {options.KeyFrameInterval}",
-            "-an",
-            "-f matroska",
-            Quote(outputPath)
-        });
-
-        return string.Join(' ', parts);
+        return RealtimeRecordingFfmpegArgsBuilder.Build(
+            outputPath,
+            sourceRect,
+            drawMouse,
+            options);
     }
 
     public static string BuildMp4Args(
@@ -510,28 +633,6 @@ public static class FfmpegCommandBuilder
         }
 
         ValidateFrameRate(quality.Fps, parameterName);
-    }
-
-    private static void ValidateRealtimeEncodingOptions(
-        RealtimeRecordingEncodingOptions options,
-        string parameterName)
-    {
-        ArgumentNullException.ThrowIfNull(options, parameterName);
-        ValidateFrameRate(options.FrameRate, nameof(options.FrameRate));
-
-        if (options.VideoBitrateBitsPerSecond <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(options.VideoBitrateBitsPerSecond),
-                "비디오 비트레이트는 0보다 커야 합니다.");
-        }
-
-        if (options.KeyFrameInterval <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(options.KeyFrameInterval),
-                "키프레임 간격은 0보다 커야 합니다.");
-        }
     }
 
     private static void ValidateGifQuality(GifQuality quality, string parameterName)

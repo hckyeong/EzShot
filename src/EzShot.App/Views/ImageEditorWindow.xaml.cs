@@ -82,6 +82,7 @@ public sealed partial class ImageEditorWindow : Window
     private ImageEditPoint? _inlineTextPoint;
     private double _imageZoom = 1d;
     private int _imageLoadVersion;
+    private Task _sourceImageLoadTask = Task.CompletedTask;
     private int _renderPreviewVersion;
     private int _editPreviewRevision;
     private int _renderedEditPreviewRevision = -1;
@@ -144,6 +145,18 @@ public sealed partial class ImageEditorWindow : Window
         return latest is null
             ? OpenOrActivateEmptyAsync()
             : OpenOrActivateAsync(latest);
+    }
+
+    // 기존 편집 전환 동의를 유지하면서 지정한 결과 이미지의 비동기 로딩 완료를 확인합니다.
+    public static async Task<bool> OpenAndConfirmImageAsync(ScreenshotHistoryItem sourceItem)
+    {
+        await OpenOrActivateAsync(sourceItem);
+        var window = _current;
+        if (window is null || window._sourceItem?.Id != sourceItem.Id) return false;
+        var loadVersion = window._imageLoadVersion;
+        await window._sourceImageLoadTask;
+        return ReferenceEquals(_current, window) && window._sourceItem?.Id == sourceItem.Id
+            && loadVersion == window._imageLoadVersion;
     }
 
     private static Task OpenOrActivateEmptyAsync()
@@ -714,10 +727,11 @@ public sealed partial class ImageEditorWindow : Window
         return item.PngBytes;
     }
 
+    // 기존 이미지 로딩을 시작하고 스크롤 결과 표시 확인용 작업을 보관합니다.
     private void QueueLoadSourceImage(ScreenshotHistoryItem item)
     {
         var loadVersion = ++_imageLoadVersion;
-        _ = LoadSourceImageAsync(item, loadVersion);
+        _sourceImageLoadTask = LoadSourceImageAsync(item, loadVersion);
     }
 
     private async Task LoadSourceImageAsync(ScreenshotHistoryItem item, int loadVersion)

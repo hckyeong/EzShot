@@ -61,6 +61,8 @@ public sealed partial class CaptureOverlayWindow : Window
     private readonly byte[] _desktopSnapshotPng;
     private readonly nint _hwnd;
     private readonly ScreenRect _snapshotBounds;
+    private CaptureSelectionResult? _pendingSelectionResult;
+    private Exception? _pendingSelectionException;
     private RectInt32 _overlayBounds;
     private ScreenRect? _selectedRect;
     private bool _isSelecting;
@@ -276,7 +278,14 @@ public sealed partial class CaptureOverlayWindow : Window
 
         _selectionSession.Cancel();
         RemoveWindowSubclass(_hwnd, _subclassProc, OverlaySubclassId);
-        _completion.TrySetResult(null);
+
+        if (_pendingSelectionException is not null)
+        {
+            _completion.TrySetException(_pendingSelectionException);
+            return;
+        }
+
+        _completion.TrySetResult(_pendingSelectionResult);
     }
 
     private void OverlayPage_PointerEntered(object sender, PointerRoutedEventArgs e)
@@ -318,7 +327,7 @@ public sealed partial class CaptureOverlayWindow : Window
     private void FailSelection(Exception exception)
     {
         _topmostReinforcementTimer.Stop();
-        _completion.TrySetException(exception);
+        _pendingSelectionException = exception;
         Close();
     }
 
@@ -326,15 +335,15 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         if (rect is not { } selectedRect)
         {
-            _completion.TrySetResult(null);
+            _pendingSelectionResult = null;
             Close();
             return;
         }
 
         var clippedRect = selectedRect.ClipTo(_snapshotBounds);
-        _completion.TrySetResult(clippedRect.IsTooSmall(MinimumSelectionPixels)
+        _pendingSelectionResult = clippedRect.IsTooSmall(MinimumSelectionPixels)
             ? null
-            : new CaptureSelectionResult(clippedRect, _snapshotBounds, _desktopSnapshotPng));
+            : new CaptureSelectionResult(clippedRect, _snapshotBounds, _desktopSnapshotPng);
         Close();
     }
 

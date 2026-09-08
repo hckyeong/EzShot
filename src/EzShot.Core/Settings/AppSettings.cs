@@ -1,3 +1,5 @@
+using EzShot.Core.Recording;
+
 namespace EzShot.Core.Settings;
 
 public sealed record AppSettings
@@ -23,6 +25,8 @@ public sealed record AppSettings
     public HotkeyGesture ShowMainWindowHotkey { get; init; } = HotkeyGesture.None;
 
     public int RecordingFrameRate { get; init; } = 30;
+
+    public RecordingQualityProfile RecordingQualityProfile { get; init; } = RecordingQualityProfile.Standard;
 
     public bool CopyScreenshotToClipboard { get; init; } = true;
 

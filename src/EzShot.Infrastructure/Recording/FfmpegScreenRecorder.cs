@@ -10,8 +10,9 @@ public sealed class FfmpegScreenRecorder
     public const int DefaultFrameRate = 30;
 
     private readonly string _ffmpegPath;
+    private readonly FfmpegRecordingDiagnosticsStore? _diagnosticsStore;
 
-    public FfmpegScreenRecorder(string ffmpegPath)
+    public FfmpegScreenRecorder(string ffmpegPath, FfmpegRecordingDiagnosticsStore? diagnosticsStore = null)
     {
         if (string.IsNullOrWhiteSpace(ffmpegPath))
         {
@@ -19,6 +20,7 @@ public sealed class FfmpegScreenRecorder
         }
 
         _ffmpegPath = ffmpegPath;
+        _diagnosticsStore = diagnosticsStore;
     }
 
     public FfmpegRecordingSession StartRawVideoRecording(
@@ -54,7 +56,14 @@ public sealed class FfmpegScreenRecorder
             var process = Process.Start(startInfo)
                 ?? throw new InvalidOperationException("FFmpeg 녹화 프로세스를 시작하지 못했습니다.");
 
-            return new FfmpegRecordingSession(process, rawVideoPath, sourceRect, frameRate, DateTimeOffset.UtcNow);
+            return new FfmpegRecordingSession(
+                process,
+                rawVideoPath,
+                sourceRect,
+                frameRate,
+                DateTimeOffset.UtcNow,
+                encodingOptions: null,
+                diagnosticsStore: null);
         }
         catch (Win32Exception ex)
         {
@@ -100,7 +109,9 @@ public sealed class FfmpegScreenRecorder
                 encodedVideoPath,
                 sourceRect,
                 options.FrameRate,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                options,
+                _diagnosticsStore);
         }
         catch (Win32Exception ex)
         {
@@ -118,6 +129,8 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
     private readonly ScreenRect _sourceRect;
     private readonly int _frameRate;
     private readonly DateTimeOffset _startedAtUtc;
+    private readonly RealtimeRecordingEncodingOptions? _encodingOptions;
+    private readonly FfmpegRecordingDiagnosticsStore? _diagnosticsStore;
     private readonly Stopwatch _stopwatch;
     private readonly Task<string> _standardOutputTask;
     private readonly Task<string> _standardErrorTask;
@@ -130,13 +143,17 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
         string videoPath,
         ScreenRect sourceRect,
         int frameRate,
-        DateTimeOffset startedAtUtc)
+        DateTimeOffset startedAtUtc,
+        RealtimeRecordingEncodingOptions? encodingOptions = null,
+        FfmpegRecordingDiagnosticsStore? diagnosticsStore = null)
     {
         _process = process;
         _videoPath = videoPath;
         _sourceRect = sourceRect;
         _frameRate = frameRate;
         _startedAtUtc = startedAtUtc;
+        _encodingOptions = encodingOptions;
+        _diagnosticsStore = diagnosticsStore;
         _stopwatch = Stopwatch.StartNew();
         _standardOutputTask = process.StandardOutput.ReadToEndAsync();
         _standardErrorTask = process.StandardError.ReadToEndAsync();
@@ -166,6 +183,7 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
 
         if (_process.ExitCode != 0)
         {
+            await WriteFailureDiagnosticsAsync(_process.ExitCode, standardError).ConfigureAwait(false);
             throw new InvalidOperationException(BuildFailureMessage(_process.ExitCode, standardError));
         }
 
@@ -258,6 +276,34 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
         }
     }
 
+    private async Task WriteFailureDiagnosticsAsync(int exitCode, string standardError)
+    {
+        if (_diagnosticsStore is null || _encodingOptions is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _diagnosticsStore.AddAsync(new FfmpegRecordingDiagnostics(
+                DateTimeOffset.UtcNow,
+                _encodingOptions.Profile,
+                _encodingOptions.EncoderKind,
+                _encodingOptions.RateControlMode,
+                _encodingOptions.FrameRate,
+                _encodingOptions.VideoBitrateBitsPerSecond,
+                _encodingOptions.MaxVideoBitrateBitsPerSecond,
+                _sourceRect.Width,
+                _sourceRect.Height,
+                exitCode,
+                standardError)).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 진단 기록 실패가 원래 FFmpeg 실패 원인을 가리면 안 됩니다.
+        }
+    }
+
     private static string BuildFailureMessage(int exitCode, string standardError)
     {
         var message = $"FFmpeg 녹화가 종료 코드 {exitCode}(으)로 실패했습니다.";
@@ -285,7 +331,7 @@ public sealed class FfmpegRecordingSession : IAsyncDisposable
         }
         catch (Win32Exception) when (process.HasExited)
         {
-            // 종료 경합으로 Kill 호출이 실패한 경우입니다.
+            // 종료 경합으로 Kill 호출이 실패했지만 이미 종료된 경우입니다.
         }
     }
 

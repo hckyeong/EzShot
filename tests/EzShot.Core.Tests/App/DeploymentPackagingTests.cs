@@ -204,13 +204,27 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
-    public void Installer_Script_Uses_AppMutex_And_CloseApplications_For_Running_EzShot()
+    // 설치 시작의 수동 종료 차단 없이 동의 후 자동 종료하며 거부와 제거 보호를 유지하는지 확인합니다.
+    public void Installer_Script_Confirms_CloseApplications_Without_Blocking_Setup_At_Startup()
     {
         var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
 
         Assert.Contains("CloseApplications=force", installer);
         Assert.Contains("CloseApplicationsFilter={#MyAppExeName}", installer);
-        Assert.Contains(@"AppMutex=Local\EzShot.SingleInstance", installer);
+        Assert.DoesNotContain("AppMutex=", installer);
+        Assert.Contains("ApplicationsFound=EzShot이 실행 중입니다. 종료하시겠습니까?", installer);
+        Assert.Contains("CloseApplications=예, EzShot을 종료하고 설치합니다", installer);
+        Assert.Contains("DontCloseApplications=아니요, 종료하지 않습니다", installer);
+        Assert.Contains("저장하지 않은 캡처 기록과 진행 중인 작업", installer);
+        Assert.Contains("function NextButtonClick(CurPageID: Integer): Boolean;", installer);
+        Assert.Contains("CurPageID = wpPreparing", installer);
+        Assert.Contains("WizardForm.PreparingNoRadio.Checked", installer);
+        Assert.Contains("SetupMessage(msgDontCloseApplications)", installer);
+        var consentHandler = installer[installer.IndexOf("function NextButtonClick", StringComparison.Ordinal)..
+            installer.IndexOf("function InitializeUninstall", StringComparison.Ordinal)];
+        AssertAppearsBefore(consentHandler, "WizardForm.PreparingNoRadio.Checked", "Result := False;");
+        Assert.Contains(@"CheckForMutexes('Local\EzShot.SingleInstance')", installer);
+        Assert.Contains("SetupMessage(msgUninstallAppRunningError)", installer);
         Assert.Contains("RestartApplications=no", installer);
         Assert.DoesNotContain("StopEzShotProcessForSetup", installer);
         Assert.DoesNotContain("RunTaskKill", installer);

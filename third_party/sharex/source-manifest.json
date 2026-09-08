@@ -1,0 +1,30 @@
+[
+  {
+    "Project": "ShareX",
+    "Commit": "df5097520dffbfa1997d6556e38a6a6fb25a9fa5",
+    "File": "LICENSE.txt",
+    "Source": "https://github.com/ShareX/ShareX/blob/df5097520dffbfa1997d6556e38a6a6fb25a9fa5/LICENSE.txt",
+    "Sha256": "C53A65C2FD561C87EAABF1072EF5DCAB8653042BC15308465F52413585EB6271"
+  },
+  {
+    "Project": "ShareX",
+    "Commit": "df5097520dffbfa1997d6556e38a6a6fb25a9fa5",
+    "File": "ShareX.HelpersLib/Helpers/ImageHelpers.cs",
+    "Source": "https://github.com/ShareX/ShareX/blob/df5097520dffbfa1997d6556e38a6a6fb25a9fa5/ShareX.HelpersLib/Helpers/ImageHelpers.cs",
+    "Sha256": "ED3BD4717DF73A321DF546AC294CD859ED421FCB392D046C24313C465317EB9B"
+  },
+  {
+    "Project": "ShareX",
+    "Commit": "df5097520dffbfa1997d6556e38a6a6fb25a9fa5",
+    "File": "ShareX.ScreenCaptureLib/ScrollingCaptureManager.cs",
+    "Source": "https://github.com/ShareX/ShareX/blob/df5097520dffbfa1997d6556e38a6a6fb25a9fa5/ShareX.ScreenCaptureLib/ScrollingCaptureManager.cs",
+    "Sha256": "510A7F0048C0AA5C0E23BC7AF229B65EC915649735F35F3E54F6F3B0AE3871E7"
+  },
+  {
+    "Project": "ShareX",
+    "Commit": "df5097520dffbfa1997d6556e38a6a6fb25a9fa5",
+    "File": "ShareX.ScreenCaptureLib/ScrollingCaptureOptions.cs",
+    "Source": "https://github.com/ShareX/ShareX/blob/df5097520dffbfa1997d6556e38a6a6fb25a9fa5/ShareX.ScreenCaptureLib/ScrollingCaptureOptions.cs",
+    "Sha256": "FE58F731CD51ABEFC153B505E083150E54F62464EF60562888F760E77260B462"
+  }
+]

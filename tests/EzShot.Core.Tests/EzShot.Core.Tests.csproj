@@ -22,6 +22,16 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\EzShot.Core\EzShot.Core.csproj" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureForegroundException.cs" Link="App\ScrollCaptureForegroundException.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureOperationException.cs" Link="App\ScrollCaptureOperationException.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureProgress.cs" Link="App\ScrollCaptureProgress.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureSessionOptions.cs" Link="App\ScrollCaptureSessionOptions.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureDiagnosticSession.cs" Link="App\ScrollCaptureDiagnosticSession.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureDiagnosticSnapshot.cs" Link="App\ScrollCaptureDiagnosticSnapshot.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureDiagnosticFormatter.cs" Link="App\ScrollCaptureDiagnosticFormatter.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureSessionRunner.cs" Link="App\ScrollCaptureSessionRunner.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureFrameAnalyzer.cs" Link="App\ScrollCaptureFrameAnalyzer.cs" />
+    <Compile Include="..\..\src\EzShot.App\Services\BrowserScrollCaptureResult.cs" Link="App\BrowserScrollCaptureResult.cs" />
   </ItemGroup>
 
 </Project>

@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="EzShot.Core.Tests" />
+    <InternalsVisibleTo Include="EzShot.ScrollTarget.Tests" />
+  </ItemGroup>
 </Project>

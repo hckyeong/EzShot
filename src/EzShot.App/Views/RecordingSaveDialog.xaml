@@ -38,7 +38,8 @@
                 <ColumnDefinition Width="0.9*" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Spacing="8">
+            <Viewbox Grid.Column="0" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Top">
+            <StackPanel Width="640" Spacing="8">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -179,16 +180,38 @@
                         TextWrapping="Wrap" />
                 </Grid>
             </StackPanel>
+            </Viewbox>
 
-            <StackPanel Grid.Column="1" Spacing="16">
+            <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="16">
                 <TextBlock
                     x:Name="DurationText"
                     FontWeight="SemiBold"
                     TextWrapping="Wrap" />
 
+                <StackPanel Spacing="6">
+                    <TextBox
+                        x:Name="PlaybackSpeedTextBox"
+                        Header="재생 배속"
+                        Text="1.0"
+                        TextChanged="PlaybackSpeedTextBox_TextChanged"
+                        KeyDown="PlaybackSpeedTextBox_KeyDown"
+                        LostFocus="PlaybackSpeedTextBox_LostFocus" />
+                    <TextBlock
+                        Text="소수 배속을 직접 입력하세요. 미리보기와 저장에 함께 적용됩니다."
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="PlaybackSpeedErrorText"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                        AutomationProperties.LiveSetting="Polite"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+                </StackPanel>
+
                 <ComboBox
                     x:Name="FormatComboBox"
-                    MinWidth="280"
+                    HorizontalAlignment="Stretch"
                     Header="파일 형식"
                     SelectedIndex="0">
                     <ComboBoxItem Content="MP4 동영상 (*.mp4)" />
@@ -197,7 +220,7 @@
 
                 <ComboBox
                     x:Name="ResolutionScaleComboBox"
-                    MinWidth="280"
+                    HorizontalAlignment="Stretch"
                     Header="해상도 배율"
                     SelectedIndex="0">
                     <ComboBoxItem Content="x1.0" />
@@ -207,7 +230,7 @@
 
                 <ComboBox
                     x:Name="OutputFrameRateComboBox"
-                    MinWidth="280"
+                    HorizontalAlignment="Stretch"
                     Header="저장 FPS" />
 
                 <StackPanel
@@ -216,7 +239,7 @@
                     Visibility="Collapsed">
                     <ComboBox
                         x:Name="GifPaletteColorCountComboBox"
-                        MinWidth="280"
+                        HorizontalAlignment="Stretch"
                         Header="팔레트 색 수"
                         SelectedIndex="0">
                         <ComboBoxItem
@@ -265,6 +288,7 @@
                         TextWrapping="Wrap" />
                 </StackPanel>
             </StackPanel>
+            </ScrollViewer>
         </Grid>
 
         <Grid

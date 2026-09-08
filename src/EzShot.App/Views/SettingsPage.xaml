@@ -36,6 +36,16 @@
                         <ComboBoxItem Content="30" />
                         <ComboBoxItem Content="60" />
                     </ComboBox>
+                    <ComboBox
+                        x:Name="RecordingQualityProfileComboBox"
+                        MinWidth="220"
+                        Header="녹화 인코딩 프로필"
+                        SelectionChanged="RecordingQualityProfileComboBox_SelectionChanged">
+                        <ComboBoxItem Content="표준" Tag="Standard" />
+                        <ComboBoxItem Content="게임" Tag="Game" />
+                        <ComboBoxItem Content="저용량" Tag="StorageSaver" />
+                        <ComboBoxItem Content="고화질" Tag="HighQuality" />
+                    </ComboBox>
                     <ToggleSwitch
                         x:Name="IncludeSystemAudioToggleSwitch"
                         Header="시스템 소리 녹음"

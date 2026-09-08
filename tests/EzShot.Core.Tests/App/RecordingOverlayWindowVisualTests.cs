@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using EzShot.Core.Recording;
 
 namespace EzShot.Core.Tests.App;
 
@@ -567,6 +568,7 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 저장 위치 선택을 취소하면 입력을 복원하고 배속 검증 결과로 저장 가능 여부를 다시 결정한다.
     public void RecordingSavePicker_Cancel_Keeps_Save_Window_Open_For_Another_Attempt()
     {
         var pageCode = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
@@ -584,7 +586,11 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.DoesNotContain("DeletePreviewIfExists(dialog.PreviewPath)", outputPathCancelBlock);
         Assert.True(outputPathCancelIndex < closeAfterPickerIndex);
 
-        Assert.Contains("SaveRecordingButton.IsEnabled = true;", restoreMethod);
+        Assert.Contains("_isSavePathPickerOpen = false;", restoreMethod);
+        Assert.Contains("PlaybackSpeedTextBox.IsEnabled = true;", restoreMethod);
+        Assert.Contains("UpdatePlaybackSpeedInputStatus();", restoreMethod);
+        AssertAppearsBefore(restoreMethod, "_isSavePathPickerOpen = false;", "UpdatePlaybackSpeedInputStatus();");
+        Assert.DoesNotContain("SaveRecordingButton.IsEnabled = true;", restoreMethod);
         Assert.Contains("CancelRecordingSaveButton.IsEnabled = true;", restoreMethod);
         Assert.Contains("_saveResultCompletion = null;", restoreMethod);
     }
@@ -670,16 +676,44 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void AppServices_Rejects_Ffmpeg_Without_H264_MediaFoundation_Encoder()
+    public void AppServices_Creates_Realtime_Options_From_Profile_Policy()
     {
         var code = File.ReadAllText(FindAppFilePath("Services", "AppServices.cs"));
         var optionsMethod = ExtractMethod(
             code,
             "public static async Task<RealtimeRecordingEncodingOptions> CreateRealtimeEncodingOptionsAsync");
 
-        Assert.Contains("SupportsH264MediaFoundation", optionsMethod);
+        Assert.Contains("CurrentSettings.RecordingQualityProfile", optionsMethod);
+        Assert.Contains("RealtimeRecordingProfilePolicy.CreateOptions", optionsMethod);
+        Assert.Contains("capabilities.SupportedEncoders", optionsMethod);
+        Assert.Contains("useMediaFoundationHardwareEncoding: capabilities.SupportsHardwareEncoding", optionsMethod);
+        Assert.Contains("사용 가능한 H.264 인코더", optionsMethod);
         Assert.Contains("throw new InvalidOperationException", optionsMethod);
-        Assert.Contains("h264_mf", optionsMethod);
+        Assert.DoesNotContain("RealtimeRecordingBitratePolicy.RecommendVideoBitrateBitsPerSecond", optionsMethod);
+    }
+
+    [Fact]
+    public void SettingsPage_Contains_Recording_Encoding_Profile_Selector()
+    {
+        var xaml = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml"));
+        var code = File.ReadAllText(FindAppFilePath("Views", "SettingsPage.xaml.cs"));
+
+        Assert.Contains("RecordingQualityProfileComboBox", xaml);
+        Assert.Contains("녹화 인코딩 프로필", xaml);
+        Assert.Contains("표준", xaml);
+        Assert.Contains("게임", xaml);
+        Assert.Contains("저용량", xaml);
+        Assert.Contains("고화질", xaml);
+        Assert.Contains("Tag=\"Standard\"", xaml);
+        Assert.Contains("Tag=\"Game\"", xaml);
+        Assert.Contains("Tag=\"StorageSaver\"", xaml);
+        Assert.Contains("Tag=\"HighQuality\"", xaml);
+        Assert.Contains("RecordingQualityProfileComboBox_SelectionChanged", xaml);
+        Assert.Contains("SelectRecordingQualityProfile", code);
+        Assert.Contains("RecordingQualityProfileComboBox_SelectionChanged", code);
+        Assert.Contains("TryParseRecordingQualityProfile", code);
+        Assert.Contains("return false;", code);
+        Assert.Contains("RecordingQualityProfile.Game", code);
     }
 
     [Fact]
@@ -780,6 +814,7 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 원본 트림은 유지하면서 저장 진행 시간에는 배속 적용 길이를 사용한다.
     public void RecordingPage_Uses_Selected_Trim_Range_For_Final_Save_And_Progress()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
@@ -789,7 +824,7 @@ public sealed class RecordingOverlayWindowVisualTests
         var createSelectionMethod = ExtractMethod(dialogCode, "public RecordingSaveSelection CreateSelection");
 
         Assert.Contains("SelectedTrimRange", createSelectionMethod);
-        Assert.Contains("selection.TrimRange.Duration", prepareMethod);
+        Assert.Contains("selection.OutputDuration", prepareMethod);
         Assert.Contains("new PreparedRecordingSave(", prepareMethod);
         Assert.Contains("source.SourceFrameRate", prepareMethod);
         Assert.Contains("selection.TrimRange", buildMethod);
@@ -799,6 +834,86 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(", code);
         Assert.DoesNotContain("BuildMp4RemuxFromEncodedInputArgs(", code);
         Assert.Contains("selection.TrimRange", code);
+    }
+
+    // 직접 입력 배속에 확정 이벤트와 오류 안내가 연결되어 있는지 확인한다.
+    [Fact]
+    public void RecordingSaveDialog_Uses_Direct_Playback_Speed_Input_With_Explicit_Validation()
+    {
+        var document = XDocument.Load(FindAppFilePath("Views", "RecordingSaveDialog.xaml"));
+        var input = FindXamlElementByName(document, "PlaybackSpeedTextBox");
+        var error = FindXamlElementByName(document, "PlaybackSpeedErrorText");
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+
+        Assert.Equal("TextBox", input.Name.LocalName);
+        Assert.Equal("1.0", (string?)input.Attribute("Text"));
+        Assert.Equal("PlaybackSpeedTextBox_KeyDown", (string?)input.Attribute("KeyDown"));
+        Assert.Equal("PlaybackSpeedTextBox_LostFocus", (string?)input.Attribute("LostFocus"));
+        Assert.Equal("Wrap", (string?)error.Attribute("TextWrapping"));
+        Assert.Contains("TryCommitPlaybackSpeed()", ExtractMethod(code, "private void SaveRecordingButton_Click"));
+        Assert.DoesNotContain("TryCommitPlaybackSpeed()", ExtractMethod(code, "private void PlaybackSpeedTextBox_TextChanged"));
+        Assert.DoesNotContain("PlaybackSpeedTextBox.Text =", code);
+        Assert.Contains("or TextBox", ExtractMethod(code, "private static bool IsInteractiveElement"));
+        Assert.Contains("_isSavePathPickerOpen", ExtractMethod(code, "private void UpdatePlaybackSpeedInputStatus"));
+        Assert.Contains("PlaybackSpeed = _playbackSpeed", ExtractMethod(code, "public RecordingSaveSelection CreateSelection"));
+    }
+
+    // 미디어 배속 확인과 출력 길이 기반 용량 계산 연결의 회귀를 확인한다.
+    [Fact]
+    public void RecordingSaveDialog_Verifies_Session_Speed_And_Estimates_Output_Duration()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var apply = ExtractMethod(code, "private bool TryApplyPreviewPlaybackSpeed");
+        var estimate = ExtractMethod(code, "private void UpdateEstimate");
+        var detach = ExtractMethod(code, "private void DetachPreviewMediaEvents");
+
+        Assert.Contains("IsSupportedPlaybackRateRange(speed, speed)", apply);
+        Assert.Contains("session.PlaybackRate != speed", apply);
+        Assert.Contains("RestorePreviewPlaybackSpeed(player)", apply);
+        Assert.DoesNotContain("MediaPlayer.PlaybackRate", code);
+        Assert.Contains("PlaybackRateChanged -=", detach);
+        Assert.Contains("SupportedPlaybackRatesChanged -=", detach);
+        Assert.Contains("MediaOpened -=", detach);
+        Assert.Contains("outputDuration = selection.OutputDuration", estimate);
+        Assert.Contains("EstimateMp4Bytes(selection.Mp4Quality, outputDuration)", estimate);
+        Assert.Contains("EstimateGifBytesRange(selection.GifQuality, outputDuration)", estimate);
+    }
+
+    // 로딩 중 요청 배속의 길이 오류가 남지 않고 트림이나 프레임률 변경 때 입력을 다시 검증한다.
+    [Fact]
+    public void RecordingSaveDialog_Revalidates_Output_Duration_Without_Persisting_A_Media_Error()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
+        var commit = ExtractMethod(code, "private bool CommitPreviewPlaybackSpeed");
+        var durationValidation = commit[..commit.IndexOf("if (!TryApplyPreviewPlaybackSpeed", StringComparison.Ordinal)];
+        var status = ExtractMethod(code, "private void UpdatePlaybackSpeedInputStatus");
+        var read = ExtractMethod(code, "private bool TryReadPlaybackSpeed");
+        var estimate = ExtractMethod(code, "private void UpdateEstimate");
+        var trimChange = ExtractMethod(code, "private void UpdateTrimRangeFromThumbs");
+        var optionChange = ExtractMethod(code, "private void SaveOption_SelectionChanged");
+        var opened = ExtractMethod(code, "private void PreviewMediaPlayer_MediaOpened");
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            RecordingPlaybackSpeedPolicy.CalculateOutputDuration(TimeSpan.FromMilliseconds(100), 2d, 30));
+        Assert.Equal(TimeSpan.FromMilliseconds(500),
+            RecordingPlaybackSpeedPolicy.CalculateOutputDuration(TimeSpan.FromSeconds(1), 2d, 30));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            RecordingPlaybackSpeedPolicy.CalculateOutputDuration(TimeSpan.FromSeconds(1), 2d, 1));
+        Assert.Equal(TimeSpan.FromMilliseconds(500),
+            RecordingPlaybackSpeedPolicy.CalculateOutputDuration(TimeSpan.FromSeconds(1), 2d, 2));
+        Assert.Contains("CommitPreviewPlaybackSpeed(_pendingPlaybackSpeed)", opened);
+        Assert.Contains("CalculateOutputDuration", durationValidation);
+        Assert.Contains("UpdatePlaybackSpeedInputStatus();", durationValidation);
+        Assert.DoesNotContain("_previewSpeedFailure =", durationValidation);
+        Assert.DoesNotContain("_playbackSpeed =", durationValidation);
+        Assert.DoesNotContain("_pendingPlaybackSpeed =", durationValidation);
+        Assert.Contains("TryReadPlaybackSpeed", status);
+        Assert.Contains("CalculateOutputDuration(_trimRange.Duration, speed, SelectedOutputFrameRate)", read);
+        Assert.Contains("UpdatePlaybackSpeedInputStatus();", estimate);
+        Assert.Contains("UpdateEstimate();", trimChange);
+        Assert.Contains("UpdateEstimate();", optionChange);
+        Assert.DoesNotContain("TryCommitPlaybackSpeed", trimChange);
+        Assert.DoesNotContain("TryCommitPlaybackSpeed", optionChange);
     }
 
     private static string FindAppFilePath(string directoryName, string fileName)
