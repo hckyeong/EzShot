@@ -52,6 +52,13 @@
                         Click="FixedRectangleCaptureButton_Click"
                         Content="영역 캡처" />
                     <Button
+                        x:Name="ScrollCaptureButton"
+                        Width="180"
+                        Height="32"
+                        HorizontalAlignment="Left"
+                        Click="ScrollCaptureButton_Click"
+                        Content="스크롤 캡처" />
+                    <Button
                         x:Name="FullScreenCaptureButton"
                         Width="180"
                         Height="32"
@@ -94,6 +101,42 @@
                     x:Name="CaptureStatusText"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap" />
+                <!-- 스크롤 상세 진단 UI 복원: 이 블록과 CapturePage.xaml.cs의 복원 안내 주석을 함께 해제합니다.
+                <ToggleSwitch
+                    x:Name="ScrollDiagnosticToggleSwitch"
+                    Header="스크롤 캡처 상세 메시지"
+                    IsOn="False"
+                    OffContent="숨김"
+                    OnContent="표시" />
+                <InfoBar
+                    x:Name="ScrollDiagnosticInfoBar"
+                    Visibility="Collapsed"
+                    IsOpen="False"
+                    IsClosable="False"
+                    Title="마지막 스크롤 캡처">
+                    <InfoBar.Content>
+                        <StackPanel Spacing="8">
+                            <Button
+                                x:Name="CopyScrollDiagnosticButton"
+                                Click="CopyScrollDiagnosticButton_Click"
+                                Content="진단 내용 복사" />
+                            <TextBlock
+                                x:Name="ScrollDiagnosticCopyStatusText"
+                                TextWrapping="Wrap" />
+                            <ScrollViewer
+                                MaxHeight="240"
+                                HorizontalScrollMode="Disabled"
+                                HorizontalScrollBarVisibility="Disabled"
+                                VerticalScrollBarVisibility="Auto">
+                                <TextBlock
+                                    x:Name="ScrollDiagnosticDetailsText"
+                                    IsTextSelectionEnabled="True"
+                                    TextWrapping="Wrap" />
+                            </ScrollViewer>
+                        </StackPanel>
+                    </InfoBar.Content>
+                </InfoBar>
+                -->
             </StackPanel>
         </Grid>
     </ScrollViewer>

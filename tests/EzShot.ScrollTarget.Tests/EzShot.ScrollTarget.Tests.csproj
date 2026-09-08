@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/EzShot.Core/EzShot.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../EzShot.Core.Tests/Capture/ScrollCaptureMotionSamples.cs" Link="Samples/ScrollCaptureMotionSamples.cs" />
+    <Compile Include="../../src/EzShot.App/Services/UnitRegionSelectionResult.cs" Link="Services/UnitRegionSelectionResult.cs" />
+    <Compile Include="../../src/EzShot.App/Services/UnitRegionDetectionService.cs" Link="Services/UnitRegionDetectionService.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureTarget.cs" Link="Services/ScrollCaptureTarget.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureTargetResolver.cs" Link="Services/ScrollCaptureTargetResolver.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureResolverWorker.cs" Link="Services/ScrollCaptureResolverWorker.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureUiaClient.cs" Link="Services/ScrollCaptureUiaClient.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureNativeTarget.cs" Link="Services/ScrollCaptureNativeTarget.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScreenshotCaptureService.cs" Link="Services/ScreenshotCaptureService.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureOperationException.cs" Link="Services/ScrollCaptureOperationException.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureForegroundException.cs" Link="Services/ScrollCaptureForegroundException.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureDiagnosticSession.cs" Link="Services/ScrollCaptureDiagnosticSession.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureDiagnosticSnapshot.cs" Link="Services/ScrollCaptureDiagnosticSnapshot.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureProgress.cs" Link="Services/ScrollCaptureProgress.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureSessionOptions.cs" Link="Services/ScrollCaptureSessionOptions.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureSessionRunner.cs" Link="Services/ScrollCaptureSessionRunner.cs" />
+    <Compile Include="../../src/EzShot.App/Services/ScrollCaptureFrameAnalyzer.cs" Link="Services/ScrollCaptureFrameAnalyzer.cs" />
+    <Compile Include="../../src/EzShot.App/Services/BrowserScrollCaptureResult.cs" Link="Services/BrowserScrollCaptureResult.cs" />
+  </ItemGroup>
+</Project>

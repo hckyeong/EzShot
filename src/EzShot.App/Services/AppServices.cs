@@ -21,11 +21,19 @@ public static class AppServices
             "EzShot",
             "settings.json"));
 
+    private static readonly FfmpegRecordingDiagnosticsStore RecordingDiagnosticsStore = new(
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "EzShot",
+            "recording-diagnostics.json"));
+
     public static SessionHistoryStore History { get; } = new();
 
     public static ClipboardService Clipboard { get; } = new();
 
     public static ScreenshotCaptureService ScreenshotCapture { get; } = new();
+
+    public static BrowserScrollCaptureService BrowserScrollCapture { get; } = new(ScreenshotCapture);
 
     public static DisplayMonitorService DisplayMonitors { get; } = new();
 
@@ -58,7 +66,7 @@ public static class AppServices
 
     public static FfmpegScreenRecorder? CreateScreenRecorder()
     {
-        return FfmpegPath is null ? null : new FfmpegScreenRecorder(FfmpegPath);
+        return FfmpegPath is null ? null : new FfmpegScreenRecorder(FfmpegPath, RecordingDiagnosticsStore);
     }
 
     public static RecordingPreviewService? CreateRecordingPreviewService()
@@ -85,20 +93,18 @@ public static class AppServices
             throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없어 화면 녹화를 시작할 수 없습니다.");
         }
 
-        var videoBitrate = RealtimeRecordingBitratePolicy.RecommendVideoBitrateBitsPerSecond(
-            sourceRect,
-            frameRate);
         var capabilities = await GetEncoderCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
-        if (!capabilities.SupportsH264MediaFoundation)
+        if (capabilities.SupportedEncoders.Count == 0)
         {
-            throw new InvalidOperationException("현재 FFmpeg에서 h264_mf 인코더를 찾을 수 없어 화면 녹화를 시작할 수 없습니다. 설치 폴더의 tools\\ffmpeg\\ffmpeg.exe를 확인해 주세요.");
+            throw new InvalidOperationException("현재 FFmpeg에서 사용 가능한 H.264 인코더를 찾을 수 없어 화면 녹화를 시작할 수 없습니다. 설치 폴더의 tools\\ffmpeg\\ffmpeg.exe를 확인해 주세요.");
         }
 
-        return new RealtimeRecordingEncodingOptions(
+        return RealtimeRecordingProfilePolicy.CreateOptions(
+            sourceRect,
             frameRate,
-            videoBitrate,
-            capabilities.SupportsHardwareEncoding,
-            KeyFrameInterval: frameRate * 2);
+            CurrentSettings.RecordingQualityProfile,
+            capabilities.SupportedEncoders,
+            useMediaFoundationHardwareEncoding: capabilities.SupportsHardwareEncoding);
     }
 
     public static string CreateSystemAudioWavPath()
@@ -119,7 +125,10 @@ public static class AppServices
     {
         if (FfmpegPath is null)
         {
-            return Task.FromResult(new FfmpegEncoderCapabilities(false, false));
+            return Task.FromResult(new FfmpegEncoderCapabilities(
+                SupportsH264MediaFoundation: false,
+                SupportsHardwareEncoding: false,
+                SupportedEncoders: new HashSet<RealtimeRecordingEncoderKind>()));
         }
 
         if (_encoderCapabilitiesTask is null

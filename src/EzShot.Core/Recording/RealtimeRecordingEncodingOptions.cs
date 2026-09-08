@@ -4,4 +4,9 @@ public sealed record RealtimeRecordingEncodingOptions(
     int FrameRate,
     int VideoBitrateBitsPerSecond,
     bool UseHardwareEncoding,
-    int KeyFrameInterval);
+    int KeyFrameInterval,
+    RecordingQualityProfile Profile,
+    RealtimeRecordingEncoderKind EncoderKind,
+    RealtimeRecordingRateControlMode RateControlMode,
+    int MaxVideoBitrateBitsPerSecond,
+    int Quality);

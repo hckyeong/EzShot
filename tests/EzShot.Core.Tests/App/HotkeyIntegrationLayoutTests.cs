@@ -262,6 +262,7 @@ public sealed class HotkeyIntegrationLayoutTests
         Assert.Contains("ShowFromExternalActivation();", executeMethod);
     }
 
+    // 캡처 중 재진입을 막고 결과창 표시 뒤에는 기존 단축키 재실행을 허용하는지 확인합니다.
     [Fact]
     public void CapturePage_Allows_Capture_Hotkeys_After_Auto_Opening_History_Dialog()
     {
@@ -269,7 +270,8 @@ public sealed class HotkeyIntegrationLayoutTests
         var runCaptureMethod = ExtractMethod(code, "private async Task RunCaptureAsync");
 
         Assert.Contains("private bool _isCaptureBusy;", code);
-        Assert.Contains("if (_isCaptureBusy)", runCaptureMethod);
+        Assert.Contains("if (_isCaptureBusy || (_activeScrollDiagnostics is not null", runCaptureMethod);
+        Assert.Contains("!ReferenceEquals(_activeScrollDiagnostics, scrollDiagnostics)", runCaptureMethod);
         Assert.Contains("_isCaptureBusy = true;", runCaptureMethod);
         Assert.Contains("_ = OpenHistoryDialogAsync();", runCaptureMethod);
         Assert.DoesNotContain("await OpenHistoryDialogAsync();", runCaptureMethod);

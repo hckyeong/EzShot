@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string] $Configuration = 'Release',
     [string] $RuntimeIdentifier = 'win-x64',
     [string] $PublishProfile = 'win-x64-portable',
@@ -97,4 +97,10 @@ if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
 }
 
 $installerSizeMb = [Math]::Round((Get-Item -LiteralPath $installerPath).Length / 1MB, 1)
+
+# 설치 파일과 동일한 작업 트리의 대응 소스 및 빌드 해시를 함께 제공합니다.
+& powershell -NoProfile -File 'scripts\Build-SourceArchive.ps1'
+if ($LASTEXITCODE -ne 0) {
+    throw "대응 소스 묶음 생성에 실패했습니다. 종료 코드: $LASTEXITCODE"
+}
 Write-Host "Self-contained installer created: $installerPath ($installerSizeMb MB)"

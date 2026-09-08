@@ -34,6 +34,13 @@
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 
+  <!-- 결합 배포물에 GPL 전문과 원본 출처·변경 고지를 함께 제공합니다. -->
+  <ItemGroup>
+    <Content Include="..\..\LICENSE.txt;..\..\NOTICE.md;..\..\SOURCE-BUILD.md" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\third_party\sharex\README.md;..\..\third_party\sharex\source-manifest.json" Link="licenses\sharex\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\third_party\sharex\original\LICENSE.txt" Link="licenses\sharex\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(DisableMsixProjectCapabilityAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
     <ProjectCapability Include="Msix" />
   </ItemGroup>

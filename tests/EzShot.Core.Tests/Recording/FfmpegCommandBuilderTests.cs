@@ -13,7 +13,12 @@ public sealed class FfmpegCommandBuilderTests
             FrameRate: 30,
             VideoBitrateBitsPerSecond: 12_000_000,
             UseHardwareEncoding: true,
-            KeyFrameInterval: 60);
+            KeyFrameInterval: 60,
+            RecordingQualityProfile.Standard,
+            RealtimeRecordingEncoderKind.MediaFoundationH264,
+            RealtimeRecordingRateControlMode.PeakConstrainedVbr,
+            MaxVideoBitrateBitsPerSecond: 50_000_000,
+            Quality: 75);
 
         var args = FfmpegCommandBuilder.BuildGdiGrabEncodedVideoArgs(
             "temp.capture.mkv",
@@ -31,8 +36,9 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("-vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2,format=nv12\"", args);
         Assert.Contains("-c:v h264_mf", args);
         Assert.Contains("-hw_encoding 1", args);
-        Assert.Contains("-rate_control cbr", args);
+        Assert.Contains("-rate_control pc_vbr", args);
         Assert.Contains("-b:v 12000000", args);
+        Assert.Contains("-maxrate 50000000", args);
         Assert.Contains("-g 60", args);
         Assert.Contains("-f matroska", args);
         Assert.Contains("\"temp.capture.mkv\"", args);
@@ -51,7 +57,12 @@ public sealed class FfmpegCommandBuilderTests
             FrameRate: 30,
             VideoBitrateBitsPerSecond: 12_000_000,
             UseHardwareEncoding: false,
-            KeyFrameInterval: 60);
+            KeyFrameInterval: 60,
+            RecordingQualityProfile.Standard,
+            RealtimeRecordingEncoderKind.MediaFoundationH264,
+            RealtimeRecordingRateControlMode.ConstantBitrate,
+            MaxVideoBitrateBitsPerSecond: 12_000_000,
+            Quality: 75);
 
         var args = FfmpegCommandBuilder.BuildGdiGrabEncodedVideoArgs(
             "temp.capture.mkv",
@@ -71,7 +82,12 @@ public sealed class FfmpegCommandBuilderTests
             FrameRate: 60,
             VideoBitrateBitsPerSecond: 50_000_000,
             UseHardwareEncoding: false,
-            KeyFrameInterval: 120);
+            KeyFrameInterval: 120,
+            RecordingQualityProfile.Standard,
+            RealtimeRecordingEncoderKind.MediaFoundationH264,
+            RealtimeRecordingRateControlMode.ConstantBitrate,
+            MaxVideoBitrateBitsPerSecond: 50_000_000,
+            Quality: 75);
 
         var args = FfmpegCommandBuilder.BuildGdiGrabEncodedVideoArgs(
             "odd.capture.mkv",

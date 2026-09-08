@@ -509,6 +509,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 확정한 배속의 출력 길이로 진행률을 보고하고 변환 실패에 적용 배속을 함께 안내합니다.
     private async Task SaveVideoEditSourceAsync(
         VideoEditSource source,
         string? systemAudioPath,
@@ -534,7 +535,16 @@ public sealed partial class RecordingPage : Page
             var runner = new FfmpegProcessRunner(AppServices.FfmpegPath!);
             progressWindow = ShowSaveProgressWindow();
             var progress = new Progress<FfmpegProgress>(progress => progressWindow.UpdateProgress(progress));
-            await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);
+            try
+            {
+                await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                var speed = RecordingPlaybackSpeedPolicy.Format(preparedSave.Selection.PlaybackSpeed);
+                throw new InvalidOperationException(
+                    $"배속 {speed}배 영상·오디오 변환에 실패했습니다. {exception.Message}", exception);
+            }
 
             if (source.DeleteVideoAfterWorkflow)
             {
@@ -562,6 +572,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 편집 배속과 트림을 확정하고 원본을 보호하는 저장 경로와 결과 길이를 준비합니다.
     private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync(
         VideoEditSource source,
         string? systemAudioPath,
@@ -611,7 +622,7 @@ public sealed partial class RecordingPage : Page
                     outputPath,
                     selection,
                     source.SourceFrameRate,
-                    selection.TrimRange.Duration,
+                    selection.OutputDuration,
                     ffmpegArguments,
                     dialog.PreviewPath);
             }
@@ -735,6 +746,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 같은 배속을 GIF와 외부 MP4 또는 녹화 영상의 최종 저장 명령에 전달합니다.
     private static string BuildFfmpegArguments(
         VideoEditSource source,
         string outputPath,
@@ -749,7 +761,8 @@ public sealed partial class RecordingPage : Page
                 outputPath,
                 source.SourceRect,
                 selection.GifQuality,
-                selection.TrimRange);
+                selection.TrimRange,
+                playbackSpeed: selection.PlaybackSpeed);
         }
 
         if (!source.DeleteVideoAfterWorkflow)
@@ -760,7 +773,8 @@ public sealed partial class RecordingPage : Page
                 source.SourceRect,
                 selection.Mp4Quality,
                 selection.TrimRange,
-                includeInputAudio: source.IncludeAudio);
+                includeInputAudio: source.IncludeAudio,
+                playbackSpeed: selection.PlaybackSpeed);
         }
 
         return BuildRecordingMp4Arguments(
@@ -789,6 +803,7 @@ public sealed partial class RecordingPage : Page
             systemAudioStartOffset);
     }
 
+    // 시스템 오디오 유무와 관계없이 확정 배속을 녹화 영상 인코딩에 적용합니다.
     private static string BuildMp4Arguments(
         string videoPath,
         string outputPath,
@@ -807,7 +822,8 @@ public sealed partial class RecordingPage : Page
                 outputPath,
                 sourceRect,
                 selection.Mp4Quality,
-                selection.TrimRange);
+                selection.TrimRange,
+                playbackSpeed: selection.PlaybackSpeed);
         }
 
         return FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(
@@ -816,8 +832,9 @@ public sealed partial class RecordingPage : Page
             sourceRect,
             selection.Mp4Quality,
             selection.TrimRange,
-            systemAudioPath,
-            systemAudioStartOffset);
+            playbackSpeed: selection.PlaybackSpeed,
+            systemAudioPath: systemAudioPath,
+            systemAudioStartOffset: systemAudioStartOffset);
     }
 
     private static RecordingSaveProgressWindow ShowSaveProgressWindow()

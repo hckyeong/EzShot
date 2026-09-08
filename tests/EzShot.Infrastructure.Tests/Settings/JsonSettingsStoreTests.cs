@@ -1,4 +1,5 @@
 using System.Text.Json;
+using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 using EzShot.Infrastructure.Settings;
 
@@ -40,6 +41,40 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var loaded = await store.LoadAsync();
 
         Assert.Equal(settings, loaded);
+    }
+
+    [Fact]
+    public async Task SaveAsync_And_LoadAsync_Preserves_RecordingQualityProfile()
+    {
+        var settingsPath = Path.Combine(_testDirectory, "settings.json");
+        var store = new JsonSettingsStore(settingsPath);
+        var settings = new AppSettings
+        {
+            RecordingFrameRate = 60,
+            RecordingQualityProfile = RecordingQualityProfile.Game
+        };
+
+        await store.SaveAsync(settings);
+        var loaded = await store.LoadAsync();
+
+        Assert.Equal(RecordingQualityProfile.Game, loaded.RecordingQualityProfile);
+    }
+
+    [Fact]
+    public async Task LoadAsync_Normalizes_Default_RecordingQualityProfile()
+    {
+        var settingsPath = Path.Combine(_testDirectory, "settings.json");
+        Directory.CreateDirectory(_testDirectory);
+        await File.WriteAllTextAsync(settingsPath, """
+        {
+          "RecordingFrameRate": 30
+        }
+        """);
+        var store = new JsonSettingsStore(settingsPath);
+
+        var settings = await store.LoadAsync();
+
+        Assert.Equal(RecordingQualityProfile.Standard, settings.RecordingQualityProfile);
     }
 
     [Fact]
