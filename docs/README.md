@@ -2,13 +2,13 @@
 
 이 문서는 `docs/` 아래의 기존 Markdown 문서를 빠르게 찾기 위한 인덱스입니다. 원본 문서는 보존하고, 현재 기준으로 어떤 문서를 먼저 봐야 하는지만 정리합니다.
 
-영상 목록·타임라인 최신 계획: [2026-09-23 구현 계획서](superpowers/plans/2026-09-23-video-library-timeline-cut-editor.md)에 EzShot 이미지 목록을 참고한 영상 목록, 드래그 삽입·이동·분할·트림, 프리미어와의 기본 동작 차이, 원본 보관·미리보기·FFmpeg 출력·검증 순서를 정리했습니다. 계획 작성 단계이며 제품 구현·빌드는 수행하지 않았습니다.
+영상 목록·타임라인 최신 변경: `codex/video-timeline-editor` 브랜치에서 구현 전 상태를 `a23533d`로 보관하고, 디스크 영상 목록·드래그 삽입·이동·분할·트림·자동 저장·미리보기·MP4/GIF 내보내기를 연결했습니다. 저장 폴더 변경과 원본 삭제 보호도 포함합니다. 개발 실행 경로는 `artifacts/dev/EzShot-video-timeline/EzShot.App.exe`이며 설치 파일은 갱신하지 않았습니다. [구현 결과·검증 범위](superpowers/reports/2026-09-23-video-timeline-implementation.md)와 [계획서](superpowers/plans/2026-09-23-video-library-timeline-cut-editor.md)를 참조합니다.
 
 영상 목록·저장 구조 후속 검토: [2026-09-23 검토서](superpowers/reports/2026-09-23-video-library-storage-review.md)에 현재 디스크 임시 녹화 구조, 원본 보관소·목록·타임라인의 분리, 재생 위치 중심 메모리 제한과 오디오·삭제 정책 변경 지점을 기록했습니다. 구체적인 UI·동작과 구현 순서는 위 최신 계획서를 따릅니다.
 
 영상 컷 편집 도입 검토: [2026-09-23 검토서](superpowers/reports/2026-09-23-video-cut-editing-review.md)에 현재 단일 트림 구조, FFmpeg·LosslessCut·MLT·libopenshot 비교, 라이선스·미리보기 제약과 권장 범위를 기록했습니다. 검토 단계이며 제품 코드는 변경하지 않았습니다.
 
-최신 개발 변경: 도구 색상, 배경·그라데이션 색상 선택창과 효과 색상 입력기에 이미지 스포이드를 추가했습니다. 개발 실행 파일은 `artifacts/dev/EzShot-eyedropper/EzShot.App.exe`이며 이번 변경은 설치 파일에 아직 포함되지 않았습니다. [스포이드 동작·검증 기록](superpowers/reports/2026-09-14-editor-eyedropper.md)을 참조합니다. 아래의 설치·배포 경로는 이전 설치 빌드 기준입니다.
+이전 개발 변경: 도구 색상, 배경·그라데이션 색상 선택창과 효과 색상 입력기에 이미지 스포이드를 추가했습니다. 당시 개발 실행 파일은 `artifacts/dev/EzShot-eyedropper/EzShot.App.exe`이며 스포이드 변경은 위 영상 개발 빌드에도 포함됩니다. 설치 파일에는 아직 포함되지 않았습니다. [스포이드 동작·검증 기록](superpowers/reports/2026-09-14-editor-eyedropper.md)을 참조합니다. 아래의 설치·배포 경로는 이전 설치 빌드 기준입니다.
 
 최신 편집 변경: 이미지 전환 시 확인창 없이 현재 편집을 자동 확정하고, 캡처 원본과 확정 결과를 따로 보관합니다. 다시 열면 확정 이미지에서 계속 편집하며 초기화는 캡처 원본으로 돌아갑니다. 이 기능은 최신 설치 파일에도 포함됐습니다. [동작·검증 기록](superpowers/reports/2026-09-14-editor-history-auto-commit.md)을 참조합니다.
 

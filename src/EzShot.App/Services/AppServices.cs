@@ -4,6 +4,7 @@ using EzShot.Core.Recording;
 using EzShot.Core.Settings;
 using EzShot.Infrastructure.Recording;
 using EzShot.Infrastructure.Settings;
+using EzShot.Infrastructure.VideoLibrary;
 using Microsoft.UI.Xaml;
 
 namespace EzShot.App.Services;
@@ -40,6 +41,11 @@ public static class AppServices
     public static StartupRegistrationService StartupRegistration { get; } = new();
 
     public static TempRecordingStore RecordingStore { get; } = new(RecordingTempDirectory);
+
+    public static string VideoWorkspaceDirectory { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EzShot", "VideoEditor");
+
+    public static VideoLibraryStore VideoLibrary { get; } = new(Path.Combine(VideoWorkspaceDirectory, "MediaLibrary"));
 
     public static string? FfmpegPath { get; } = ResolveFfmpegPath();
 

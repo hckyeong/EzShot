@@ -3,6 +3,7 @@ using EzShot.App.Services;
 using EzShot.Core.Capture;
 using EzShot.Core.Display;
 using EzShot.Core.Recording;
+using EzShot.Core.VideoLibrary;
 using EzShot.Infrastructure.Recording;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -78,6 +79,7 @@ public sealed partial class RecordingPage : Page
         await EditExistingMp4Async();
     }
 
+    // 외부 MP4를 라이브러리에 등록하고 현재 영상 편집본을 유지한 채 엽니다.
     private async Task EditExistingMp4Async()
     {
         if (_isBusy || _recordingSession is not null)
@@ -104,19 +106,10 @@ public sealed partial class RecordingPage : Page
             }
 
             SetStatus("영상 파일 정보를 확인하는 중입니다.");
-            var metadata = await probe.ReadAsync(inputPath, CancellationToken.None);
-            var source = VideoEditSource.FromExternalFile(
-                inputPath,
-                metadata.Duration,
-                metadata.Width,
-                metadata.Height,
-                metadata.FrameRate,
-                metadata.HasAudio);
-
-            await SaveVideoEditSourceAsync(
-                source,
-                systemAudioPath: null,
-                systemAudioStartOffset: TimeSpan.Zero);
+            var asset = await VideoEditorWindow.ReadExternalAssetAsync(inputPath);
+            await AppServices.VideoLibrary.AddExternalAsync(asset);
+            await VideoEditorWindow.ShowAsync(asset.Id);
+            SetStatus("영상 목록에 추가했습니다. 타임라인으로 끌어 놓아 편집하세요.");
         }
         catch (Exception ex)
         {
@@ -126,6 +119,13 @@ public sealed partial class RecordingPage : Page
         {
             SetControls(isRecording: false, isBusy: false);
         }
+    }
+
+    // 녹화하지 않아도 기존 영상 목록과 저장한 타임라인을 엽니다.
+    private async void OpenVideoEditorButton_Click(object sender, RoutedEventArgs e)
+    {
+        try { await VideoEditorWindow.ShowAsync(); }
+        catch (Exception ex) { SetStatus($"영상 편집창을 열 수 없습니다. {ex.Message}"); }
     }
 
     private async Task<string?> PickExistingMp4PathAsync()
@@ -390,8 +390,10 @@ public sealed partial class RecordingPage : Page
         _shouldRestoreCaptureHistoryAfterRecording = false;
     }
 
+    // 녹화 결과에 이미지·영상 편집창이 포함되지 않도록 함께 숨깁니다.
     private void HideImageEditorForRecording()
     {
+        VideoEditorWindow.HideForRecording();
         var wasHidden = ImageEditorWindow.HideForCaptureOrRecording();
         if (wasHidden)
         {
@@ -399,8 +401,10 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 녹화 전 보이던 편집창을 각자의 표시 상태에 따라 복원합니다.
     private void RestoreImageEditorAfterRecording()
     {
+        VideoEditorWindow.RestoreAfterRecording();
         if (!_shouldRestoreImageEditorAfterRecording)
         {
             return;
@@ -446,7 +450,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    // 녹음이 정상 종료된 뒤 빈 WAV를 저장 입력에서 제외하고 원래 임시 파일은 정리합니다.
+    // 정상 녹화와 유효 오디오를 보관소에 등록한 후에만 임시 파일을 정리합니다.
     private async Task StopRecordingAsync()
     {
         if (_isBusy || _recordingSession is null)
@@ -483,22 +487,29 @@ public sealed partial class RecordingPage : Page
             }
 
             var recordedAudioPath = systemAudioSession?.GetRecordedAudioPath();
-            var source = VideoEditSource.FromRecording(
-                segment.VideoPath,
-                segment.Duration,
-                segment.SourceRect,
-                segment.FrameRate,
-                includeAudio: recordedAudioPath is not null);
-
-            await SaveVideoEditSourceAsync(source, recordedAudioPath, systemAudioStartOffset);
+            var metadata = await (AppServices.CreateMediaMetadataProbe()
+                ?? throw new InvalidOperationException("FFmpeg를 찾을 수 없습니다."))
+                .ReadRecordingAsync(segment.VideoPath, CancellationToken.None);
+            var asset = await AppServices.VideoLibrary.ImportRecordingAsync(new VideoAsset
+            {
+                Id = Guid.NewGuid(), VideoPath = segment.VideoPath, Duration = metadata.Duration,
+                Width = metadata.Width, Height = metadata.Height,
+                FrameRateNumerator = segment.FrameRate, FrameRateDenominator = 1,
+                Name = $"캡처 {DateTime.Now:MM-dd HH:mm:ss}", CreatedAt = DateTimeOffset.Now,
+                Ownership = VideoAssetOwnership.Managed,
+                AudioKind = recordedAudioPath is null ? VideoAudioKind.None : VideoAudioKind.Sidecar,
+                AudioPath = recordedAudioPath,
+                AudioOffset = recordedAudioPath is null ? TimeSpan.Zero : systemAudioStartOffset
+            });
+            AppServices.RecordingStore.DeleteIfExists(segment.VideoPath);
             DeleteSystemAudioIfExists(systemAudioPath);
+            await VideoEditorWindow.ShowAsync(asset.Id);
+            SetStatus("영상 목록에 보관했습니다. 타임라인으로 끌어 놓아 편집하세요.");
         }
         catch (Exception ex)
         {
             await StopSystemAudioRecordingBestEffortAsync(systemAudioSession);
-            TryDeleteTempVideo(session.VideoPath);
-            DeleteSystemAudioIfExists(systemAudioPath);
-            SetStatus($"녹화 저장에 실패했습니다. {ex.Message}");
+            SetStatus($"녹화 등록을 완료하지 못했습니다. 원본은 삭제하지 않았습니다. {ex.Message}");
         }
         finally
         {
@@ -994,6 +1005,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 녹화와 파일 작업 중에는 충돌할 수 있는 새 입력을 비활성화합니다.
     private void SetControls(bool isRecording, bool isBusy)
     {
         _isBusy = isBusy;
@@ -1005,6 +1017,7 @@ public sealed partial class RecordingPage : Page
         MonitorRecordingButton.IsEnabled = canStart && _isMonitorListAvailable && RecordingMonitorComboBox.SelectedItem is not null;
         RecordingMonitorComboBox.IsEnabled = canStart && _isMonitorListAvailable;
         OpenExistingVideoEditButton.IsEnabled = canStart;
+        OpenVideoEditorButton.IsEnabled = canStart;
         OpenSaveFolderButton.IsEnabled = !isBusy && CanOpenRecordingSaveFolder();
     }
 

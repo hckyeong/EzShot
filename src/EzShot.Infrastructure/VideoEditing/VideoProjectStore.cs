@@ -1,0 +1,82 @@
+using System.Text.Json;
+using EzShot.Core.VideoEditing;
+
+namespace EzShot.Infrastructure.VideoEditing;
+
+public sealed class VideoProjectStore
+{
+    private readonly string path;
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    // 주입된 프로젝트 경로에서만 저장과 복구를 수행한다.
+    public VideoProjectStore(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        this.path = Path.GetFullPath(path);
+    }
+
+    // 정상 프로젝트를 읽고 손상된 현재 파일은 직전 정상 백업으로 복구한다.
+    public async Task<VideoTimelineProject?> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!File.Exists(path))
+                return File.Exists(path + ".bak") ? await ReadAsync(path + ".bak", cancellationToken).ConfigureAwait(false) : null;
+            try { return await ReadAsync(path, cancellationToken).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException)
+            {
+                if (!File.Exists(path + ".bak")) throw;
+                return await ReadAsync(path + ".bak", cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally { gate.Release(); }
+    }
+
+    // 임시 파일을 완전히 기록한 뒤 원자적으로 교체하여 이전 저장을 보존한다.
+    public async Task SaveAsync(VideoTimelineProject project, CancellationToken cancellationToken = default)
+    {
+        VideoTimelineEditor.Validate(project);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await JsonSerializer.SerializeAsync(stream, project, Options, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                stream.Flush(true);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (File.Exists(path))
+            {
+                // 손상된 현재 파일이 정상 백업을 덮지 않도록 교체 전에 검증한다.
+                var validCurrent = true;
+                try { await ReadAsync(path, cancellationToken).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException) { validCurrent = false; }
+                cancellationToken.ThrowIfCancellationRequested();
+                File.Replace(temporary, path, validCurrent ? path + ".bak" : null);
+            }
+            else File.Move(temporary, path);
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            finally { gate.Release(); }
+        }
+    }
+
+    // 저장된 스냅샷의 형식과 편집 불변 조건을 함께 확인한다.
+    private static async Task<VideoTimelineProject> ReadAsync(string filePath, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            4096, FileOptions.Asynchronous);
+        var project = await JsonSerializer.DeserializeAsync<VideoTimelineProject>(stream, Options, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidDataException("영상 프로젝트가 비어 있습니다.");
+        VideoTimelineEditor.Validate(project);
+        return project;
+    }
+}

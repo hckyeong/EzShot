@@ -55,6 +55,27 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'sample.mp4':
             () => probe.ReadAsync(missingPath, CancellationToken.None));
     }
 
+    [Fact]
+    // 녹화 보관에는 벽시계 대신 실제 MKV 스트림의 길이를 사용합니다.
+    public async Task ReadRecordingAsync_Uses_Recorded_Stream_Duration()
+    {
+        var input = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(input, []);
+        try
+        {
+            var runner = new FakeMetadataProbeRunner("Duration: 00:00:03.47, start: 0.000000\n  Stream #0:0: Video: h264, yuv420p, 640x360, 30 fps, 30 tbr");
+            var result = await new FfmpegMediaMetadataProbe("ffmpeg.exe", runner).ReadRecordingAsync(input, CancellationToken.None);
+            Assert.Equal(TimeSpan.FromSeconds(3.47), result.Duration);
+            Assert.False(result.HasAudio);
+            Assert.Contains(input, runner.Arguments);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                new FfmpegMediaMetadataProbe("ffmpeg.exe", runner).ReadRecordingAsync(input, cancellation.Token));
+        }
+        finally { File.Delete(input); }
+    }
+
     private sealed class FakeMetadataProbeRunner : IFfmpegMediaMetadataProbeRunner
     {
         private readonly string _output;

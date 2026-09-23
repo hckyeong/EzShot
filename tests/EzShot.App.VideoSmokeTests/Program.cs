@@ -1,0 +1,651 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using EzShot.App.Views;
+using EzShot.Core.VideoEditing;
+using EzShot.Core.VideoLibrary;
+using EzShot.Infrastructure.VideoEditing;
+using EzShot.Infrastructure.VideoLibrary;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
+using Windows.Media.Playback;
+using Windows.Storage;
+using Windows.Storage.Streams;
+
+internal static class Program
+{
+    internal static readonly List<object> Results = [];
+    internal static string Report = "", Workspace = "", Samples = "", Stage = "초기화";
+    internal static bool Failed;
+    internal static bool LifetimeOnly;
+
+    // 별도 작업 폴더에서 실제 제품의 숨김 WinUI 검사를 시작합니다.
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args.Length is < 3 or > 4) return 2;
+        LifetimeOnly = args.Contains("--lifetime-only");
+        Report = Path.GetFullPath(args[0]); Workspace = Path.GetFullPath(args[1]); Samples = Path.GetFullPath(args[2]);
+        try
+        {
+            Save(false);
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+            Application.Start(parameters =>
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+                _ = new VideoSmokeApplication();
+            });
+        }
+        catch (Exception error) { Failure(error); }
+        return Failed ? 1 : Environment.ExitCode;
+    }
+
+    // 검사 진행과 한계를 임시 파일을 거쳐 원자적으로 기록합니다.
+    internal static void Save(bool completed)
+    {
+        var json = JsonSerializer.Serialize(new { completed, passed = completed && !Failed,
+            limitations = new[] { "전경 표시·물리 마우스 드래그·키보드 입력 미검수", "재생은 무음이며 실제 청감 미검수", "GPU 메모리·개별 프레임 PTS 미측정" }, results = Results }, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(Report + ".tmp", json);
+        File.Move(Report + ".tmp", Report, true);
+    }
+
+    // 실패한 단계와 예외를 보존하고 비정상 종료 상태로 표시합니다.
+    internal static void Failure(Exception error)
+    {
+        Failed = true; Environment.ExitCode = 1;
+        Results.Add(new { stage = Stage, pass = false, error = (error.InnerException ?? error).ToString() });
+        Save(false);
+    }
+}
+
+internal sealed partial class VideoSmokeApplication : EzShot.App.App
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    private static int _opened, _seeks, _ended;
+    private static readonly List<string> MediaErrors = [];
+    private static readonly List<WeakReference<Window>> WindowReferences = [];
+
+    // 제품 자원을 그대로 사용하며 미처리 예외를 검사 실패로 기록합니다.
+    public VideoSmokeApplication() => UnhandledException += (_, args) => Program.Failure(args.Exception);
+
+    // 별도 보관소에서 편집 흐름과 반복 창 수명을 검사합니다.
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        var lifetime = new Window();
+        lifetime.AppWindow.Hide();
+        try
+        {
+            if (!Program.LifetimeOnly)
+            {
+                var assets = await SeedAsync();
+                await EditingAsync(assets);
+                await BusyWorkspaceAsync(assets);
+            }
+            for (var index = 0; index < 20; index++)
+            {
+                await LifetimeAsync(index);
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                await DispatcherTurnAsync();
+                Record("닫기 후 자원", new { iteration = index + 1, resource = ProcessResources() });
+            }
+            // 종료 완료와 별개로 10초의 유휴 구간 뒤 지연 회수량을 측정합니다.
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            await DispatcherTurnAsync();
+            Record("마지막 닫기 10초 후 자원", new { resource = ProcessResources() });
+            Check(WindowReferences.All(reference => !reference.TryGetTarget(out _)), "닫힌 편집창이 마지막 닫기 10초 후에도 회수되지 않았습니다.");
+            Record("이벤트 합계", new { opened = _opened, seekCompleted = _seeks, ended = _ended, errors = MediaErrors.ToArray() });
+            Check(MediaErrors.Count == 0, "미디어 오류 이벤트가 발생했습니다.");
+        }
+        catch (Exception error) { Program.Failure(error); }
+        finally { Program.Save(true); lifetime.Close(); Exit(); }
+    }
+
+    // 기존 합성 표본을 시험 전용 라이브러리로 복사 등록합니다.
+    private static async Task<VideoAsset[]> SeedAsync()
+    {
+        Program.Stage = "검사 보관소 생성";
+        var library = new VideoLibraryStore(Path.Combine(Program.Workspace, "MediaLibrary"));
+        await library.LoadAsync();
+        var sources = new[]
+        {
+            new VideoAsset { Name = "지연 별도 오디오", VideoPath = Path.Combine(Program.Samples,"capture.mkv"), Duration = TimeSpan.FromSeconds(5), Width = 640, Height = 360, FrameRateNumerator = 30, AudioKind = VideoAudioKind.Sidecar, AudioPath = Path.Combine(Program.Samples,"capture.system.wav"), AudioOffset = TimeSpan.FromSeconds(.75) },
+            new VideoAsset { Name = "내장 오디오", VideoPath = Path.Combine(Program.Samples,"embedded.mp4"), Duration = TimeSpan.FromSeconds(5), Width = 854, Height = 480, FrameRateNumerator = 24, AudioKind = VideoAudioKind.Embedded },
+            new VideoAsset { Name = "무음", VideoPath = Path.Combine(Program.Samples,"silent.mp4"), Duration = TimeSpan.FromSeconds(5), Width = 320, Height = 240, FrameRateNumerator = 60, AudioKind = VideoAudioKind.None }
+        };
+        var assets = new List<VideoAsset>();
+        foreach (var asset in sources) assets.Add(await library.ImportRecordingAsync(asset));
+        Record("세 원본 등록", new { assets = assets.Select(a => a.Id).ToArray() });
+        return assets.ToArray();
+    }
+
+    // 활성화 없이 편집창을 구성하고 실제 플레이어 이벤트를 수집합니다.
+    private static async Task<VideoEditorWindow> OpenAsync()
+    {
+        var window = new VideoEditorWindow(Program.Workspace);
+        WindowReferences.Add(new WeakReference<Window>(window));
+        window.AppWindow.Hide();
+        var player = Get<MediaPlayer>(window, "_player");
+        player.IsMuted = true;
+        // 네이티브 플레이어 이벤트를 계수하되 UI 상태를 변경하지 않습니다.
+        player.MediaOpened += (_, _) => Interlocked.Increment(ref _opened);
+        player.PlaybackSession.SeekCompleted += (_, _) => Interlocked.Increment(ref _seeks);
+        player.MediaEnded += (_, _) => Interlocked.Increment(ref _ended);
+        player.MediaFailed += (_, error) => { lock (MediaErrors) MediaErrors.Add(error.ErrorMessage); };
+        await window.InitializeAsync().WaitAsync(Timeout);
+        var root = (FrameworkElement)window.Content;
+        root.Measure(new Windows.Foundation.Size(1200, 800));
+        root.Arrange(new Windows.Foundation.Rect(0, 0, 1200, 800));
+        root.UpdateLayout();
+        Check(Get<bool>(window, "_ready"), "작업 보관소 로드에 실패했습니다: " + Get<TextBlock>(window, "StatusText").Text);
+        Check(!window.AppWindow.IsVisible, "검사 창이 표시됐습니다.");
+        Check(!player.IsVideoFrameServerEnabled, "실제 MediaPlayerElement 표시 경로가 아닙니다.");
+        CheckFocus();
+        return window;
+    }
+
+    // 삽입·분할·순서·트림·삭제·이력과 원본 미리보기의 연결을 검증합니다.
+    private static async Task EditingAsync(VideoAsset[] assets)
+    {
+        Program.Stage = "편집창 초기 로드";
+        var window = await OpenAsync();
+        try
+        {
+            Check(Get<ListView>(window, "VideoList").Items.Count == 3, "영상 목록 개수가 다릅니다.");
+            var sourceOpened = _opened;
+            await InvokeTask(window, "ShowSourceAsync", assets[0].Id);
+            await UntilAsync(() => _opened > sourceOpened && Get<bool>(window, "_previewReady"), window);
+            Check(Editor(window).Project.Clips.Count == 0, "원본 미리보기가 편집본을 변경했습니다.");
+            Record("원본 미리보기", new { duration = Player(window).PlaybackSession.NaturalDuration.TotalSeconds });
+            foreach (var asset in assets) await RequestAsync(window, "insert", asset.Id, Editor(window).Duration, Editor(window).Project.Clips.Count + 1);
+            Check(Editor(window).Project.Clips.Select(c => c.AssetId).SequenceEqual(assets.Select(a => a.Id)), "삽입 순서가 다릅니다.");
+            await RequestAsync(window, "insert", assets[0].Id, Editor(window).Duration, 4);
+            var earlierClone = Editor(window).Project.Clips[^1].Id;
+            Check(Get<Guid?>(window, "_selectedClip") == earlierClone, "동일 원본의 새 삽입 클립이 선택되지 않았습니다.");
+            await RequestAsync(window, "insert", assets[0].Id, Editor(window).Duration, 5);
+            var newestClone = Editor(window).Project.Clips[^1].Id;
+            Check(Get<Guid?>(window, "_selectedClip") == newestClone, "반복 삽입 후 최신 클립이 선택되지 않았습니다.");
+            await ButtonEditAsync(window, "DeleteClip_Click", 4);
+            Check(Editor(window).Project.Clips.Any(c => c.Id == earlierClone) && Editor(window).Project.Clips.All(c => c.Id != newestClone), "직후 삭제가 최신 삽입 클립 대신 이전 클립을 삭제했습니다.");
+            await ButtonEditAsync(window, "Undo_Click", 5);
+            await ButtonEditAsync(window, "Undo_Click", 4);
+            await ButtonEditAsync(window, "Undo_Click", 3);
+            await RequestAsync(window, "insert", assets[0].Id, TimeSpan.FromSeconds(2), 5);
+            Check(Editor(window).Project.Clips.Count(c => c.AssetId == assets[0].Id) == 3, "중간 삽입이 기존 클립을 분할하지 않았습니다.");
+            await ButtonEditAsync(window, "Undo_Click", 3);
+            await RequestAsync(window, "split", Guid.Empty, TimeSpan.FromSeconds(2), 4);
+            var clips = Editor(window).Project.Clips;
+            Check(clips[0].SourceOut == TimeSpan.FromSeconds(2) && clips[1].SourceIn == TimeSpan.FromSeconds(2), "분할 원본 경계가 다릅니다.");
+            await RequestAsync(window, "trim-start", clips[0].Id, TimeSpan.FromSeconds(.5), 4);
+            await RequestAsync(window, "trim-end", clips[0].Id, TimeSpan.FromSeconds(1.5), 4);
+            await RequestAsync(window, "move", Editor(window).Project.Clips[^1].Id, TimeSpan.Zero, 4);
+            var timeline = Get<VideoTimelineControl>(window, "Timeline");
+            Invoke(window, "Timeline_Requested", timeline, new VideoTimelineRequest("select", Editor(window).Project.Clips[0].Id, TimeSpan.Zero));
+            Check(Get<Guid?>(window, "_selectedClip") == Editor(window).Project.Clips[0].Id, "선택 클립이 일치하지 않습니다.");
+            await ButtonEditAsync(window, "DeleteClip_Click", 3);
+            await ButtonEditAsync(window, "Undo_Click", 4);
+            await ButtonEditAsync(window, "Redo_Click", 3);
+            await ButtonEditAsync(window, "Undo_Click", 4);
+            Check(Get<VideoTimelineProject>(timeline, "_project").Clips.SequenceEqual(Editor(window).Project.Clips), "타임라인 표시와 편집본이 다릅니다.");
+            Get<TextBox>(window, "SpeedInput").Text = "1.37";
+            await InvokeTask(window, "ApplySpeedAsync");
+            await UntilAsync(() => Get<bool>(window, "_previewReady") && Math.Abs(Player(window).PlaybackSession.PlaybackRate - 1.37) < .00001, window);
+            foreach (var seconds in new[] { .25, 2.1, 4.1 }) await SeekAsync(window, TimeSpan.FromSeconds(seconds));
+            var ended = _ended;
+            await SeekAsync(window, Editor(window).Duration - TimeSpan.FromSeconds(.35));
+            Invoke(window, "Play_Click", window, new RoutedEventArgs());
+            await UntilAsync(() => _ended > ended, window);
+            var saved = await new VideoProjectStore(Path.Combine(Program.Workspace, "current-project.json")).LoadAsync();
+            Check(saved is not null && saved.Clips.SequenceEqual(Editor(window).Project.Clips), "자동 저장된 클립이 다릅니다.");
+            Check(assets.All(a => File.Exists(a.VideoPath)), "편집 도중 원본이 삭제됐습니다.");
+            await TrimPreviewAsync(window, assets);
+            await ProtectUnusedOriginalAsync(window, assets[1]);
+            await SaveFailureAsync(window);
+            await CaptureLayoutAsync(window);
+            Record("편집 흐름 완료", new { clips = saved!.Clips.Count, speed = saved.Settings.PlaybackSpeed, opened = _opened, seeks = _seeks });
+        }
+        finally { await CloseAsync(window); }
+    }
+
+    // 시작·끝 경계 요청과 취소가 편집 상태를 보존하고 확정만 한 번 저장하는지 확인합니다.
+    private static async Task TrimPreviewAsync(VideoEditorWindow window, VideoAsset[] assets)
+    {
+        Program.Stage = "트림 경계 미리보기";
+        TrimBoundaryPositions();
+        var timeline = Get<VideoTimelineControl>(window, "Timeline");
+        var project = Editor(window).Project;
+        var clip = project.Clips.First(item => item.SourceOut - item.SourceIn > TimeSpan.FromSeconds(1));
+        var revision = Get<long>(window, "_revision");
+        var sourceAsset = Get<Guid?>(window, "_sourceAsset");
+        var selected = Get<Guid?>(window, "_selectedClip");
+        var playerSource = Player(window).Source;
+        var position = Player(window).PlaybackSession.Position;
+        var previewVersion = Get<int>(window, "_previewVersion");
+        var start = new VideoTimelineRequest("trim-start", clip.Id, clip.SourceIn + TimeSpan.FromSeconds(.2));
+        await TrimFrameAsync(window, start);
+        var startImage = Get<Image>(window, "TrimPreviewImage").Source;
+        var end = new VideoTimelineRequest("trim-end", clip.Id, clip.SourceOut - TimeSpan.FromSeconds(.2));
+        await TrimFrameAsync(window, end);
+        Check(!ReferenceEquals(startImage, Get<Image>(window, "TrimPreviewImage").Source), "끝 경계 프레임이 갱신되지 않았습니다.");
+        var previousImage = Get<Image>(window, "TrimPreviewImage").Source;
+        var latest = start;
+        for (var index = 1; index <= 12; index++)
+        {
+            latest = start with { Time = clip.SourceIn + TimeSpan.FromSeconds(.2 + index * .02) };
+            SendTrimPreview(window, latest);
+        }
+        await UntilAsync(() => Get<VideoTimelineRequest?>(window, "_trimPreviewWanted") == latest &&
+            !ReferenceEquals(previousImage, Get<Image>(window, "TrimPreviewImage").Source), window);
+        Check(Editor(window).Project.Clips.SequenceEqual(project.Clips) && Get<long>(window, "_revision") == revision,
+            "임시 트림이 확정 전에 편집본 또는 저장 이력을 변경했습니다.");
+        Check(Get<int>(window, "_previewVersion") == previewVersion && ReferenceEquals(Player(window).Source, playerSource),
+            "트림 프레임 요청이 편집본 미리보기를 다시 구성했습니다.");
+        Record("시작·끝 경계 및 최신 요청 합치기", new { latest = latest.Time.TotalSeconds, requests = 14, revision });
+        for (var round = 0; round < 3; round++)
+        {
+            previousImage = Get<Image>(window, "TrimPreviewImage").Source;
+            VideoAsset expected = assets[0];
+            for (var index = 0; index < 3; index++)
+            {
+                expected = assets[(round + index) % 3];
+                var colorClip = project.Clips.First(item => item.AssetId == expected.Id);
+                SendTrimPreview(window, new VideoTimelineRequest("trim-start", colorClip.Id, colorClip.SourceIn));
+            }
+            await UntilAsync(() => Get<Image>(window, "TrimPreviewImage").Source is { } image &&
+                !ReferenceEquals(previousImage, image), window);
+            await CheckTrimPixelsAsync(window, Array.IndexOf(assets, expected));
+        }
+
+        // 포인터 취소 경로의 임시 동작 상태만 구성하고 실제 CancelInteraction을 호출합니다.
+        timeline.GetType().GetField("_operation", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(timeline, "trim-start");
+        timeline.CancelInteraction();
+        await UntilAsync(() => !Get<bool>(window, "_trimPreviewLoading"), window);
+        Check(Get<FrameworkElement>(window, "TrimPreviewOverlay").Visibility == Visibility.Collapsed &&
+            Get<Image>(window, "TrimPreviewImage").Source is null, "취소한 트림 이미지가 남았습니다.");
+        Check(Editor(window).Project.Clips.SequenceEqual(project.Clips) && Editor(window).Project.Playhead == project.Playhead &&
+            Get<long>(window, "_revision") == revision && Get<Guid?>(window, "_sourceAsset") == sourceAsset &&
+            Get<Guid?>(window, "_selectedClip") == selected && Player(window).PlaybackSession.Position == position,
+            "트림 취소가 편집본·재생 헤드·원본 또는 클립 선택을 변경했습니다.");
+        Record("트림 포인터 취소 상태 보존", new { revision, sourceAsset, selected });
+
+        await TrimFrameAsync(window, start);
+        SendTrimPreview(window, null);
+        await RequestAsync(window, start.Action, start.Id, start.Time, project.Clips.Count);
+        Check(Get<long>(window, "_revision") == revision + 1, "트림 확정이 한 번을 넘겨 기록됐습니다.");
+        Check(Get<FrameworkElement>(window, "TrimPreviewOverlay").Visibility == Visibility.Collapsed,
+            "트림 확정 뒤 임시 영상이 남았습니다.");
+        await ButtonEditAsync(window, "Undo_Click", project.Clips.Count);
+        Check(Editor(window).Project.Clips.SequenceEqual(project.Clips), "한 번의 실행 취소로 트림 전 구간이 복원되지 않았습니다.");
+        Record("트림 한 번 확정·실행 취소", new { clips = project.Clips.Count });
+
+        SendTrimPreview(window, end);
+        await InvokeTask(window, "ShowSourceAsync", clip.AssetId);
+        await UntilAsync(() => Get<bool>(window, "_previewReady") && !Get<bool>(window, "_trimPreviewLoading"), window);
+        Check(Get<VideoTimelineRequest?>(window, "_trimPreviewWanted") is null &&
+            Get<Image>(window, "TrimPreviewImage").Source is null &&
+            Get<FrameworkElement>(window, "TrimPreviewOverlay").Visibility == Visibility.Collapsed,
+            "소스 교체 뒤 이전 트림 요청이 남았습니다.");
+        await InvokeTask(window, "RebuildProgramAsync");
+        await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
+        Record("원본 소스 교체 시 트림 취소", new { source = clip.AssetId });
+        await TrimInteractionTransitionsAsync(window, clip);
+
+    }
+
+    // 원본 화면에서 시작한 타임라인 동작은 유지하고 명시적인 탭 전환만 취소하는지 확인합니다.
+    private static async Task TrimInteractionTransitionsAsync(VideoEditorWindow window, VideoTimelineClip clip)
+    {
+        Program.Stage = "원본·편집본 전환 중 포인터 상태";
+        var timeline = Get<VideoTimelineControl>(window, "Timeline");
+        var operation = timeline.GetType().GetField("_operation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        await InvokeTask(window, "ShowSourceAsync", clip.AssetId);
+        await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
+        operation.SetValue(timeline, "seek");
+        Invoke(window, "Timeline_Requested", timeline, new VideoTimelineRequest("seek", Guid.Empty, TimeSpan.FromSeconds(.35)));
+        await UntilAsync(() => !Get<bool>(window, "_showingSource") && Get<bool>(window, "_previewReady"), window);
+        Check(Get<string?>(timeline, "_operation") == "seek", "원본에서 시작한 재생 헤드 드래그가 취소됐습니다.");
+        timeline.CancelInteraction();
+
+        await InvokeTask(window, "ShowSourceAsync", clip.AssetId);
+        await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
+        operation.SetValue(timeline, "trim-start");
+        Invoke(window, "Timeline_Requested", timeline, new VideoTimelineRequest("select", clip.Id, TimeSpan.Zero));
+        await UntilAsync(() => !Get<bool>(window, "_showingSource") && Get<bool>(window, "_previewReady"), window);
+        Check(Get<string?>(timeline, "_operation") == "trim-start" && Get<Guid?>(window, "_selectedClip") == clip.Id,
+            "원본에서 클립을 선택할 때 트림 동작 또는 선택이 보존되지 않았습니다.");
+        await TrimFrameAsync(window, new VideoTimelineRequest("trim-start", clip.Id, clip.SourceIn));
+        Invoke(window, "Program_Click", window, new RoutedEventArgs());
+        Check(!timeline.IsInteracting && Get<VideoTimelineRequest?>(window, "_trimPreviewWanted") is null,
+            "명시적인 편집본 탭 전환이 트림 동작을 취소하지 않았습니다.");
+        await UntilAsync(() => !Get<bool>(window, "_trimPreviewLoading") && Get<bool>(window, "_previewReady"), window);
+        Check(Get<Image>(window, "TrimPreviewImage").Source is null, "명시적 탭 전환 뒤 트림 이미지가 남았습니다.");
+        Record("자동 편집본 전환의 동작 보존·명시 전환 취소", new { seekPreserved = true, trimPreserved = true });
+    }
+
+    // 끝 제외 경계의 직전 프레임을 정수·비정수 시각과 여러 원본 FPS에서 확인합니다.
+    private static void TrimBoundaryPositions()
+    {
+        var method = typeof(VideoEditorWindow).GetMethod("TrimPreviewPosition", BindingFlags.Static | BindingFlags.NonPublic)!;
+        foreach (var sample in new[]
+        {
+            (fps: 25, denominator: 1, ticks: 800000L, start: 800000L, end: 400000L),
+            (fps: 25, denominator: 1, ticks: 810000L, start: 800000L, end: 800000L),
+            (fps: 30, denominator: 1, ticks: 1000000L, start: 1000000L, end: 666667L),
+            (fps: 24, denominator: 1, ticks: 1250000L, start: 1250000L, end: 833333L),
+            (fps: 60, denominator: 1, ticks: 1000000L, start: 1000000L, end: 833333L),
+            (fps: 30000, denominator: 1001, ticks: 1001000L, start: 1001000L, end: 667333L)
+        })
+        {
+            var asset = new VideoAsset { FrameRateNumerator = sample.fps, FrameRateDenominator = sample.denominator };
+            foreach (var action in new[] { "trim-start", "trim-end" })
+            {
+                var result = (TimeSpan)method.Invoke(null, [new VideoTimelineRequest(action, Guid.Empty, TimeSpan.FromTicks(sample.ticks)), asset, TimeSpan.FromSeconds(5)])!;
+                Check(Math.Abs(result.Ticks - (action == "trim-start" ? sample.start : sample.end)) <= 1,
+                    $"{sample.fps}/{sample.denominator} FPS {action} 경계가 예상 프레임과 다릅니다.");
+            }
+        }
+        Record("트림 끝 제외 경계 프레임 계산", new { cases = 12 });
+    }
+
+    // 숨김 이미지 자체의 실제 픽셀을 읽어 최신 원본의 색과 제한된 이미지 크기를 검증합니다.
+    private static async Task CheckTrimPixelsAsync(VideoEditorWindow window, int colorIndex)
+    {
+        var image = Get<Image>(window, "TrimPreviewImage");
+        ((FrameworkElement)window.Content).UpdateLayout();
+        var source = image.Source as BitmapImage;
+        Check(source is not null && source.PixelWidth > 0 && source.PixelHeight > 0 &&
+            Math.Max(source.PixelWidth, source.PixelHeight) <= 640, "트림 이미지 크기가 유효하지 않거나 640픽셀 제한을 넘습니다.");
+        var rendered = new RenderTargetBitmap();
+        await rendered.RenderAsync(image);
+        Check(rendered.PixelWidth > 0 && rendered.PixelHeight > 0, "트림 이미지 픽셀을 읽지 못했습니다.");
+        var buffer = await rendered.GetPixelsAsync();
+        var bytes = new byte[buffer.Length];
+        using (var reader = DataReader.FromBuffer(buffer)) reader.ReadBytes(bytes);
+        var offset = ((rendered.PixelHeight / 2) * rendered.PixelWidth + rendered.PixelWidth / 2) * 4;
+        var channels = new[] { bytes[offset + 2], bytes[offset + 1], bytes[offset] };
+        Check(channels[colorIndex] > 80 && channels.Where((value, index) => index != colorIndex).All(value => value < 35),
+            $"최신 트림 원본의 색이 다릅니다: RGB {channels[0]}/{channels[1]}/{channels[2]}");
+        Record("최신 트림 원본 실제 픽셀", new { colorIndex, rgb = channels, source!.PixelWidth, source.PixelHeight });
+    }
+
+    // 실제 컨트롤의 구독 경로에 임시 트림 요청 또는 취소를 전달합니다.
+    private static void SendTrimPreview(VideoEditorWindow window, VideoTimelineRequest? request)
+    {
+        var timeline = Get<VideoTimelineControl>(window, "Timeline");
+        var handler = Get<EventHandler<VideoTimelineRequest?>>(timeline, "TrimPreviewRequested");
+        Check(handler is not null, "트림 미리보기 이벤트가 제품에 연결되지 않았습니다.");
+        handler!(timeline, request);
+    }
+
+    // 기존 이미지와 다른 실제 경계 이미지가 표시될 때까지 기다립니다.
+    private static async Task TrimFrameAsync(VideoEditorWindow window, VideoTimelineRequest request)
+    {
+        var previous = Get<Image>(window, "TrimPreviewImage").Source;
+        SendTrimPreview(window, request);
+        await UntilAsync(() => Get<FrameworkElement>(window, "TrimPreviewOverlay").Visibility == Visibility.Visible &&
+            Get<Image>(window, "TrimPreviewImage").Source is { } image && !ReferenceEquals(previous, image), window);
+    }
+
+    // 타임라인에서 제외된 목록 원본도 출력 대상 덮어쓰기로부터 보호되는지 확인합니다.
+    private static async Task ProtectUnusedOriginalAsync(VideoEditorWindow window, VideoAsset asset)
+    {
+        Program.Stage = "미사용 목록 원본 출력 보호";
+        var clip = Editor(window).Project.Clips.Single(item => item.AssetId == asset.Id);
+        Invoke(window, "Timeline_Requested", Get<VideoTimelineControl>(window, "Timeline"), new VideoTimelineRequest("select", clip.Id, TimeSpan.Zero));
+        await ButtonEditAsync(window, "DeleteClip_Click", 3);
+        Check(Editor(window).Project.Clips.All(item => item.AssetId != asset.Id), "출력 보호 표본이 아직 타임라인에서 사용 중입니다.");
+        var original = await File.ReadAllBytesAsync(asset.VideoPath);
+        await InvokeTask(window, "ExportSnapshotAsync", asset.VideoPath, new VideoTimelineExportOptions());
+        Check((await File.ReadAllBytesAsync(asset.VideoPath)).SequenceEqual(original), "미사용 목록 원본을 내보내기가 덮어썼습니다.");
+        Check(Get<TextBlock>(window, "StatusText").Text.StartsWith("작업을 완료하지 못했습니다", StringComparison.Ordinal), "원본 경로 내보내기가 오류로 보고되지 않았습니다.");
+        Record("미사용 목록 원본 출력 보호", new { bytesPreserved = original.Length });
+        await ButtonEditAsync(window, "Undo_Click", 4);
+    }
+
+    // 보관 중 실제 저장 대기를 유지하여 경합 입력 차단과 이전 이벤트 무효화를 확인합니다.
+    private static async Task BusyWorkspaceAsync(VideoAsset[] assets)
+    {
+        Program.Stage = "보관 중 입력 경합";
+        var window = await OpenAsync();
+        var original = Editor(window).Project;
+        try
+        {
+            await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
+            var version = Get<int>(window, "_previewVersion");
+            var source = Player(window).Source;
+            Check((bool)Invoke(window, "IsCurrentPlaybackEvent", version, source)!, "현재 미리보기 이벤트가 무효로 처리됐습니다.");
+            Invoke(window, "Player_MediaOpened", Player(window), new object());
+            Invoke(window, "BeginPreview", "검사 중 소스 교체");
+            await DispatcherTurnAsync();
+            Check(!Get<bool>(window, "_previewReady"), "이전 미리보기 완료 이벤트가 새 준비 상태를 덮었습니다.");
+            Check(!(bool)Invoke(window, "IsCurrentPlaybackEvent", version, source)!, "과거 미리보기 소스가 현재 상태로 인정됐습니다.");
+            await InvokeTask(window, "RebuildProgramAsync");
+            await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
+            Record("과거 미리보기 이벤트 무효", new { staleVersion = version, currentVersion = Get<int>(window, "_previewVersion") });
+
+            var list = Get<ListView>(window, "VideoList");
+            var opened = _opened;
+            list.SelectedIndex = 0;
+            await InvokeTask(window, "ShowSourceAsync", ((VideoAsset)list.SelectedItem.GetType().GetProperty("Asset")!.GetValue(list.SelectedItem)!).Id);
+            await UntilAsync(() => _opened > opened && Get<bool>(window, "_previewReady"), window);
+            var gate = Get<SemaphoreSlim>(window, "_saveGate");
+            await gate.WaitAsync();
+            try
+            {
+                Invoke(window, "NewProject_Click", window, new RoutedEventArgs());
+                Check(Get<bool>(window, "_workspaceBusy"), "프로젝트 보관 중 바쁨 상태가 설정되지 않았습니다.");
+                var revision = Get<long>(window, "_revision");
+                Invoke(window, "NewProject_Click", window, new RoutedEventArgs());
+                Invoke(window, "DeleteAsset_Click", window, new RoutedEventArgs());
+                Invoke(window, "ProjectSettings_Click", window, new RoutedEventArgs());
+                Invoke(window, "Undo_Click", window, new RoutedEventArgs());
+                Invoke(window, "Timeline_Requested", Get<VideoTimelineControl>(window, "Timeline"), new VideoTimelineRequest("insert", assets[0].Id, TimeSpan.Zero));
+                window.Close();
+                Check(Get<long>(window, "_revision") == revision && Editor(window).Project.Clips.SequenceEqual(original.Clips), "보관 대기 중 편집 입력이 적용됐습니다.");
+                Check(!Get<bool>(window, "_dialogOpen") && !Get<bool>(window, "_closed"), "보관 대기 중 대화상자가 열리거나 창이 닫혔습니다.");
+                Check(Get<VideoLibraryStore>(window, "_library").Assets.Count == 3, "보관 대기 중 원본이 삭제됐습니다.");
+            }
+            finally { gate.Release(); }
+            await UntilAsync(() => !Get<bool>(window, "_workspaceBusy") && Editor(window).Project.Clips.Count == 0, window);
+            var archive = await new VideoProjectStore(Path.Combine(Program.Workspace, "Projects", $"{original.ProjectId:N}.json")).LoadAsync();
+            Check(archive is not null && archive.Clips.SequenceEqual(original.Clips), "보관한 프로젝트가 경합 입력으로 변경됐습니다.");
+            Record("보관 중 신규·삭제·설정·편집·닫기 차단", new { archivedClips = archive!.Clips.Count });
+        }
+        finally { await CloseAsync(window); }
+        // 후속 반복 수명 검사의 동일한 입력 조건을 복원합니다.
+        await new VideoProjectStore(Path.Combine(Program.Workspace, "current-project.json")).SaveAsync(original);
+    }
+
+    // 창을 표시하지 않고 XAML 루트의 정적 배치를 PNG로 저장합니다.
+    private static async Task CaptureLayoutAsync(VideoEditorWindow window)
+    {
+        Program.Stage = "숨김 XAML 배치 캡처";
+        var root = Get<FrameworkElement>(window, "EditorRoot");
+        try
+        {
+            root.UpdateLayout();
+            var bitmap = new RenderTargetBitmap();
+            await bitmap.RenderAsync(root).AsTask().WaitAsync(Timeout);
+            if (bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0)
+            {
+                Record("숨김 XAML 캡처 제한", new { reason = "숨김 루트가 렌더링 픽셀을 제공하지 않았습니다.", root.ActualWidth, root.ActualHeight });
+                return;
+            }
+            var pixels = await bitmap.GetPixelsAsync();
+            var bytes = new byte[pixels.Length];
+            using (var reader = DataReader.FromBuffer(pixels)) reader.ReadBytes(bytes);
+            var path = Path.Combine(Path.GetDirectoryName(Program.Report)!, "video-editor-layout.png");
+            await File.WriteAllBytesAsync(path, []);
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, bytes);
+            await encoder.FlushAsync();
+            CheckFocus();
+            Record("숨김 XAML 배치 캡처", new { path, bitmap.PixelWidth, bitmap.PixelHeight, root.ActualWidth, root.ActualHeight, limitation = "DirectComposition 영상 표면은 검수 범위에서 제외합니다." });
+        }
+        catch (Exception error)
+        {
+            Record("숨김 XAML 캡처 제한", new { reason = error.Message, root.ActualWidth, root.ActualHeight });
+        }
+        finally { CheckFocus(); }
+    }
+
+    // 파일 공유 잠금으로 자동 저장 실패를 유도하고 원본 저장본과 재시도를 확인합니다.
+    private static async Task SaveFailureAsync(VideoEditorWindow window)
+    {
+        Program.Stage = "자동 저장 실패와 재시도";
+        var path = Path.Combine(Program.Workspace, "current-project.json");
+        var original = await File.ReadAllBytesAsync(path);
+        var revision = Get<long>(window, "_revision");
+        using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Invoke(window, "Undo_Click", window, new RoutedEventArgs());
+            await UntilAsync(() => Get<long>(window, "_revision") > revision && Get<TextBlock>(window, "StatusText").Text.StartsWith("작업을 완료하지 못했습니다", StringComparison.Ordinal), window);
+            Check(Get<long>(window, "_savedRevision") < Get<long>(window, "_revision"), "저장 실패가 저장 완료로 처리됐습니다.");
+            Check((await File.ReadAllBytesAsync(path)).SequenceEqual(original), "저장 실패 후 기존 프로젝트가 변경됐습니다.");
+            window.Close();
+            await UntilAsync(() => !Get<bool>(window, "_closing"), window);
+            Check(!Get<bool>(window, "_closed"), "자동 저장 실패에도 편집창이 닫혔습니다.");
+            Check((await File.ReadAllBytesAsync(path)).SequenceEqual(original), "닫기 저장 실패 후 기존 프로젝트가 변경됐습니다.");
+        }
+        var opened = _opened;
+        Invoke(window, "Redo_Click", window, new RoutedEventArgs());
+        await UntilAsync(() => Get<long>(window, "_savedRevision") == Get<long>(window, "_revision") && _opened > opened && Get<bool>(window, "_previewReady"), window);
+        Record("자동 저장 실패 복구", new { preserved = true, closePrevented = true, retried = true });
+    }
+
+    // 실제 타임라인 요청 처리기의 비동기 저장·미리보기 완료 상태를 기다립니다.
+    private static async Task RequestAsync(VideoEditorWindow window, string action, Guid id, TimeSpan time, int count)
+    {
+        Program.Stage = "타임라인 " + action;
+        var revision = Get<long>(window, "_revision");
+        var opened = _opened;
+        Invoke(window, "Timeline_Requested", Get<VideoTimelineControl>(window, "Timeline"), new VideoTimelineRequest(action, id, time));
+        await UntilAsync(() => Get<long>(window, "_revision") > revision && Get<long>(window, "_savedRevision") == Get<long>(window, "_revision") && _opened > opened && Get<bool>(window, "_previewReady"), window);
+        Check(Editor(window).Project.Clips.Count == count, "편집 후 클립 개수가 다릅니다.");
+        Record(Program.Stage, new { count, revision = Get<long>(window, "_revision") });
+    }
+
+    // 버튼의 실제 이벤트 처리기에서 편집과 미리보기 갱신을 확인합니다.
+    private static async Task ButtonEditAsync(VideoEditorWindow window, string handler, int count)
+    {
+        Program.Stage = handler;
+        var opened = _opened;
+        Invoke(window, handler, window, new RoutedEventArgs());
+        await UntilAsync(() => Editor(window).Project.Clips.Count == count && _opened > opened && Get<bool>(window, "_previewReady"), window);
+        Record(handler, new { count });
+    }
+
+    // 제품 탐색 경로에서 실제 완료 이벤트와 시간 매핑을 확인합니다.
+    private static async Task SeekAsync(VideoEditorWindow window, TimeSpan position)
+    {
+        Program.Stage = "편집본 탐색";
+        var seeks = _seeks;
+        var watch = Stopwatch.StartNew();
+        await InvokeTask(window, "SeekProgramAsync", position);
+        await UntilAsync(() => _seeks > seeks, window);
+        var expected = position.TotalSeconds * Editor(window).Project.Settings.PlaybackSpeed;
+        var actual = Player(window).PlaybackSession.Position.TotalSeconds;
+        Check(Math.Abs(actual - expected) <= .05, "재생기의 탐색 위치 매핑이 다릅니다.");
+        Record("탐색 완료", new { requested = position.TotalSeconds, expected, actual, milliseconds = watch.Elapsed.TotalMilliseconds });
+    }
+
+    // 저장된 동일 프로젝트를 반복해서 열고 닫으며 자원 회수를 측정합니다.
+    private static async Task LifetimeAsync(int index)
+    {
+        Program.Stage = $"반복 수명 {index + 1}";
+        var window = await OpenAsync();
+        await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
+        Check(Editor(window).Project.Clips.Count == 4, "재개한 프로젝트의 클립 개수가 다릅니다.");
+        await SeekAsync(window, TimeSpan.FromSeconds(.35 + index % 3));
+        var clip = Editor(window).Project.Clips[0];
+        await TrimFrameAsync(window, new VideoTimelineRequest("trim-start", clip.Id, clip.SourceIn));
+        SendTrimPreview(window, new VideoTimelineRequest("trim-end", clip.Id, clip.SourceOut));
+        Check(Get<bool>(window, "_trimPreviewLoading"), "닫기 전 트림 작업자가 실행 중이 아닙니다.");
+        Record("닫기 전 자원", new { iteration = index + 1, resource = ProcessResources() });
+        await CloseAsync(window);
+        await UntilAsync(() => !Get<bool>(window, "_trimPreviewLoading"), window);
+        Check(Get<VideoTimelineRequest?>(window, "_trimPreviewWanted") is null &&
+            Get<Image>(window, "TrimPreviewImage").Source is null, "종료한 창에 트림 작업 또는 이미지가 남았습니다.");
+    }
+
+    // 네이티브 닫기 이벤트와 제품 자원 해제 상태를 확인합니다.
+    private static async Task CloseAsync(VideoEditorWindow window)
+    {
+        if (Get<bool>(window, "_closed")) return;
+        Program.Stage = "자동 저장 후 창 닫기";
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expected = Editor(window).Project;
+        // 실제 창 닫힘을 대기 작업으로 전달합니다.
+        void OnClosed(object sender, WindowEventArgs args) => closed.TrySetResult();
+        window.Closed += OnClosed;
+        try
+        {
+            window.Close();
+            await closed.Task.WaitAsync(Timeout);
+        }
+        finally { window.Closed -= OnClosed; }
+        Check(Get<bool>(window, "_closed"), "창 종료 상태가 갱신되지 않았습니다.");
+        var saved = await new VideoProjectStore(Path.Combine(Program.Workspace, "current-project.json")).LoadAsync();
+        Check(saved is not null && saved.Clips.SequenceEqual(expected.Clips) && saved.Playhead == expected.Playhead && saved.Settings == expected.Settings, "닫기 전에 최신 편집 상태가 저장되지 않았습니다.");
+        CheckFocus();
+    }
+
+    // 고정 완료 지연 대신 관측 조건이 충족될 때까지 UI 큐를 처리합니다.
+    private static async Task UntilAsync(Func<bool> predicate, VideoEditorWindow window)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!predicate())
+        {
+            CheckFocus();
+            if (watch.Elapsed > Timeout) throw new TimeoutException($"{Program.Stage}: {Get<TextBlock>(window, "StatusText").Text} / {Get<TextBlock>(window, "PreviewNotice").Text}");
+            await Task.Delay(25);
+        }
+        CheckFocus();
+    }
+
+    // 해제 후 UI 큐에 남은 콜백이 한 차례 처리되도록 합니다.
+    private static Task DispatcherTurnAsync()
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        DispatcherQueue.GetForCurrentThread().TryEnqueue(() => completion.TrySetResult());
+        return completion.Task;
+    }
+
+    // 현재 프로세스의 네이티브 메모리·핸들 수를 읽습니다.
+    private static object ProcessResources()
+    {
+        using var process = Process.GetCurrentProcess(); process.Refresh();
+        return new { privateMiB = process.PrivateMemorySize64 / 1048576d, workingMiB = process.WorkingSet64 / 1048576d, handles = process.HandleCount,
+            gdiObjects = GetGuiResources(process.Handle, 0), userObjects = GetGuiResources(process.Handle, 1), threads = process.Threads.Count,
+            liveWindowWrappers = WindowReferences.Count(reference => reference.TryGetTarget(out _)) };
+    }
+
+    // 제품의 실제 편집 상태를 읽습니다.
+    private static VideoTimelineEditor Editor(VideoEditorWindow window) => Get<VideoTimelineEditor>(window, "_editor");
+    // 제품의 실제 미디어 재생기를 읽습니다.
+    private static MediaPlayer Player(VideoEditorWindow window) => Get<MediaPlayer>(window, "_player");
+    // 검사 대상의 비공개 필드를 읽어 완료 상태를 관측합니다.
+    private static T Get<T>(object target, string name) => (T)(target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(target) ?? (object?)default(T))!;
+    // 제품 이벤트 처리기를 수정 없이 호출합니다.
+    private static object? Invoke(object target, string name, params object?[] args) => (target.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance) ?? throw new MissingMethodException(name)).Invoke(target, args);
+    // 제품의 비동기 작업을 실제 완료까지 기다립니다.
+    private static Task InvokeTask(object target, string name, params object?[] args) => ((Task)Invoke(target, name, args)!).WaitAsync(Timeout);
+    // 검사 조건 위반을 조용히 통과시키지 않습니다.
+    private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    // 완료 단계와 측정 근거를 결과 파일에 즉시 남깁니다.
+    private static void Record(string stage, object evidence) { Program.Results.Add(new { stage, pass = true, evidence }); Program.Save(false); }
+    // 검사 프로세스가 사용자의 전경 포커스를 가져오지 않았는지 읽기 전용으로 확인합니다.
+    private static void CheckFocus() { GetWindowThreadProcessId(GetForegroundWindow(), out var process); Check(process != Environment.ProcessId, "검사 창이 사용자 전경 포커스를 가져왔습니다."); }
+    // 현재 전경 창 핸들을 읽습니다.
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    // 창을 소유한 프로세스 식별자를 읽습니다.
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int process);
+    // 현재 프로세스의 USER·GDI 객체 개수를 읽습니다.
+    [DllImport("user32.dll")] private static extern uint GetGuiResources(nint process, uint flags);
+}
