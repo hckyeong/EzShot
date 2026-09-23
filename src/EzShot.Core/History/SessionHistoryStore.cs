@@ -20,6 +20,22 @@ public sealed class SessionHistoryStore
         _items.Insert(0, item);
     }
 
+    // 기록의 원본·식별자·순서를 유지하며 확정 편집 결과만 독립 복사하여 교체합니다.
+    public ScreenshotHistoryItem? UpdateEditedImage(Guid id, byte[]? editedPngBytes)
+    {
+        if (editedPngBytes is { Length: 0 })
+            throw new ArgumentException("편집 이미지가 비어 있습니다.", nameof(editedPngBytes));
+
+        for (var index = 0; index < _items.Count; index++)
+        {
+            if (_items[index].Id != id) continue;
+            var updated = _items[index] with { EditedPngBytes = editedPngBytes?.ToArray() };
+            _items[index] = updated;
+            return updated;
+        }
+        return null;
+    }
+
     public void RemoveMany(IEnumerable<ScreenshotHistoryItem?> items)
     {
         ArgumentNullException.ThrowIfNull(items);

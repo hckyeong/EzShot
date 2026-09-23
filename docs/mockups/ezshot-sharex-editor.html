@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>EzShot 이미지 편집기 · UI 변경 시안</title>
+  <style>
+    :root { font-family: "Segoe UI Variable", "Malgun Gothic", sans-serif; color: #f3f3f3; background: #111314; font-size: 13px; color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 28px; }
+    button, input, select { font: inherit; }
+    button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 11px; color: inherit; background: #303030; border: 1px solid #414141; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+    button:hover:not(:disabled) { background: #3c3c3c; }
+    button:disabled { cursor: default; opacity: .4; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #76c5ff; outline-offset: 2px; }
+    input, select { min-height: 30px; border: 1px solid #505050; border-bottom-color: #898989; border-radius: 4px; background: #353535; color: #fff; padding: 4px 8px; }
+    input[type="range"] { accent-color: #80c6ff; padding: 0; width: 100%; }
+    input[type="color"] { width: 32px; height: 30px; padding: 3px; }
+    input[type="number"] { width: 64px; }
+    [hidden] { display: none !important; }
+    .preview-header { max-width: 1500px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .eyebrow { color: #8fcaff; font-size: 12px; letter-spacing: .08em; margin-bottom: 7px; }
+    h1 { font-size: 22px; font-weight: 600; margin: 0; }
+    .preview-switch { display: flex; padding: 4px; gap: 4px; background: #232627; border: 1px solid #373b3e; border-radius: 8px; }
+    .preview-switch button { border: 0; background: transparent; color: #b8bec3; }
+    .preview-switch button[aria-pressed="true"] { background: #41494f; color: #fff; }
+    .app { max-width: 1500px; margin: auto; border: 1px solid #4c4c4c; border-radius: 9px; overflow: hidden; background: #202020; box-shadow: 0 16px 55px #0006; }
+    .titlebar { height: 39px; display: flex; align-items: center; padding-left: 16px; gap: 10px; background: #252525; font-size: 12px; }
+    .brand-mark { height: 18px; width: 18px; border: 2px solid #91ccf6; border-radius: 5px; display: inline-grid; place-items: center; color: #91ccf6; font-size: 11px; font-weight: 700; }
+    .titlebar .filename { color: #b5b5b5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .window-actions { display: flex; gap: 0; margin-left: auto; align-self: stretch; }
+    .window-actions span { width: 43px; display: grid; place-items: center; color: #bdbdbd; font-size: 15px; }
+    .toolbar { background: #252525; border-bottom: 1px solid #3b3b3b; }
+    .command-row, .tool-row, .properties, .legacy-row { display: flex; align-items: center; gap: 6px; padding: 9px 14px; flex-wrap: wrap; }
+    .command-row { border-bottom: 1px solid #333; }
+    .command-row > button { border-color: transparent; background: transparent; }
+    .command-row > button:hover:not(:disabled) { background: #353535; }
+    .command-row .command-space { flex: 1; }
+    .command-row .original-button { color: #c4c4c4; border-color: #444; }
+    .command-row .original-button[aria-pressed="true"] { color: #9ad2ff; background: #263d4e; }
+    .divider { width: 1px; height: 22px; background: #494949; margin: 0 6px; flex-shrink: 0; }
+    .quick-tools { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .tool-button { background: transparent; border-color: transparent; min-height: 36px; }
+    .tool-button[aria-pressed="true"] { background: #314653; border-color: #58778d; color: #a4d9ff; box-shadow: inset 0 -2px #87cdff; }
+    .group-selector { display: flex; gap: 3px; flex-wrap: wrap; }
+    .group-selector button { border: 0; background: transparent; color: #bebebe; font-size: 12px; }
+    .group-selector button[aria-pressed="true"] { background: #3a3a3a; color: #fff; }
+    .group-tools { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; padding: 0 14px 8px; min-height: 44px; }
+    .group-caption { color: #959595; font-size: 12px; margin-right: 8px; min-width: 34px; }
+    .properties { min-height: 48px; background: #2a2a2a; border-top: 1px solid #393939; gap: 13px; }
+    .properties label { display: inline-flex; gap: 7px; align-items: center; color: #c5c5c5; font-size: 12px; }
+    .properties .property-title { min-width: 60px; font-weight: 600; color: #e8e8e8; }
+    .properties .text-value { width: 145px; }
+    .properties .muted { color: #adadad; font-size: 12px; }
+    .properties button { min-height: 29px; padding: 4px 9px; }
+    .legacy-row { min-height: 62px; padding-bottom: 16px; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 248px; min-height: 530px; }
+    .canvas-region { min-width: 0; position: relative; display: flex; flex-direction: column; background: #171717; }
+    .canvas-top { display: flex; align-items: center; gap: 8px; padding: 12px 18px; min-height: 43px; color: #aaa; font-size: 12px; }
+    .canvas-top .dirty { width: 6px; height: 6px; border-radius: 50%; background: #88ccff; }
+    .canvas-top .canvas-tip { margin-left: auto; color: #888; }
+    .canvas-stage { flex: 1; min-height: 410px; padding: 22px 35px 30px; display: flex; align-items: center; justify-content: center; overflow: auto; }
+    .image-frame { width: 100%; max-width: 1070px; position: relative; box-shadow: 0 8px 24px #0007; background: #f6f7fa; flex-shrink: 0; }
+    .image-frame svg { display: block; width: 100%; height: auto; touch-action: none; user-select: none; }
+    .image-frame svg text { font-family: "Segoe UI Variable", "Malgun Gothic", sans-serif; }
+    .image-frame svg [data-object] { cursor: pointer; }
+    .canvas-bottom { min-height: 40px; padding: 0 18px 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #929292; font-size: 12px; }
+    .zoom-tools { display: flex; align-items: center; gap: 6px; }
+    .zoom-tools button { min-height: 27px; padding: 2px 7px; background: transparent; border-color: #414141; }
+    .zoom-tools output { min-width: 35px; text-align: center; }
+    .recent { border-left: 1px solid #3b3b3b; background: #222; display: flex; flex-direction: column; min-width: 0; }
+    .recent-header { padding: 19px 17px 15px; display: flex; align-items: center; justify-content: space-between; }
+    .recent-header h2 { font-size: 14px; font-weight: 600; margin: 0; }
+    .recent-header span { color: #929292; font-size: 12px; }
+    .recent-list { padding: 0 9px; display: grid; align-content: start; gap: 6px; }
+    .recent-item { width: 100%; min-height: 82px; text-align: left; justify-content: start; gap: 11px; padding: 10px; background: transparent; border-color: transparent; border-radius: 5px; }
+    .recent-item[aria-pressed="true"] { border-color: #567587; background: #2b3e4a; box-shadow: inset 3px 0 #83ccff; }
+    .thumbnail { width: 66px; height: 49px; flex-shrink: 0; background: #eff2f6; border-radius: 3px; overflow: hidden; padding: 7px 6px; position: relative; }
+    .thumbnail::before { content: ""; display: block; height: 5px; width: 60%; background: #7c96aa; margin-bottom: 5px; }
+    .thumbnail::after { content: ""; display: block; height: 21px; background: repeating-linear-gradient(#c5cbd1 0 2px, transparent 2px 6px); }
+    .thumbnail.second { background: #e9efe9; }
+    .thumbnail.third { background: #eeecf6; }
+    .recent-info { min-width: 0; display: grid; gap: 5px; }
+    .recent-info strong { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+    .recent-info small { color: #a7adb0; font-size: 11px; }
+    .recent-note { color: #929292; font-size: 12px; line-height: 1.8; margin: 16px 18px; }
+    .recent-actions { display: flex; gap: 6px; margin-top: auto; padding: 15px 12px; border-top: 1px solid #383838; }
+    .recent-actions button { flex: 1; font-size: 12px; padding: 6px; }
+    .footer { padding: 16px 20px; border-top: 1px solid #3c3c3c; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #202020; }
+    .status { color: #a9b1b7; font-size: 12px; line-height: 1.6; max-width: 55%; }
+    .footer-actions { display: flex; gap: 8px; }
+    .footer-actions button { min-width: 104px; min-height: 36px; }
+    .footer-actions .primary { background: #8dccfa; color: #12232e; border-color: #8dccfa; opacity: .65; }
+    .preview-note { max-width: 1500px; margin: 17px auto 0; color: #a1a9af; font-size: 12px; line-height: 1.9; }
+    .preview-note b { color: #d3dde4; font-weight: 500; }
+    .effect-panel { position: absolute; top: 43px; right: 14px; width: 258px; max-width: calc(100% - 28px); background: #2b2b2b; border: 1px solid #555; border-radius: 8px; padding: 16px; box-shadow: 0 12px 30px #0009; z-index: 3; }
+    .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 17px; }
+    .panel-heading h3 { margin: 0; font-size: 14px; font-weight: 600; }
+    .panel-heading button { padding: 3px; min-height: 25px; border-color: transparent; background: transparent; }
+    .effect-panel label { display: grid; gap: 9px; font-size: 12px; color: #ddd; margin: 16px 0; }
+    .effect-panel label > span { display: flex; justify-content: space-between; align-items: center; }
+    .effect-panel .panel-actions { display: flex; gap: 7px; margin-top: 20px; }
+    .panel-actions button { flex: 1; }
+    .panel-actions .apply { background: #87c8f8; color: #152630; border-color: #87c8f8; }
+    .effect-picker { width: 100%; }
+    .effect-list { display: grid; gap: 5px; margin-top: 10px; }
+    .effect-list button { justify-content: space-between; font-size: 12px; }
+    .effect-list button[aria-pressed="true"] { border-color: #87c8f8; color: #a7d8ff; }
+    dialog { width: 380px; max-width: calc(100% - 32px); border: 1px solid #5a5a5a; border-radius: 9px; background: #2b2b2b; color: #eee; padding: 25px; box-shadow: 0 20px 60px #0009; }
+    dialog::backdrop { background: #0008; }
+    dialog h2 { font-size: 17px; margin: 0 0 12px; }
+    dialog p { line-height: 1.8; color: #ccc; font-size: 13px; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+    .icon { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .app[data-view="current"] .proposed-only { display: none; }
+    .app[data-view="proposed"] .current-only { display: none; }
+    .app[data-view="current"] .toolbar { padding-bottom: 8px; }
+    .app[data-view="current"] .image-frame { pointer-events: none; }
+    @media (min-width: 821px) { .app { display: flex; flex-direction: column; height: min(940px, calc(100dvh - 185px)); min-height: 680px; } .titlebar, .toolbar, .footer { flex-shrink: 0; } .workspace { flex: 1; min-height: 0; } .canvas-region { min-height: 0; } .canvas-stage { min-height: 0 !important; } }
+    @media (max-width: 1150px) { body { padding: 20px; } .workspace { grid-template-columns: minmax(0, 1fr) 218px; } .tool-row > .divider { display: none; } .group-selector { margin-left: auto; } .canvas-stage { padding: 24px 20px; min-height: 370px; } .canvas-top .canvas-tip { display: none; } .status { max-width: 48%; } }
+    @media (max-width: 820px) { body { padding: 14px; } .workspace { grid-template-columns: minmax(0, 1fr) 190px; } .group-selector { margin-left: 0; } .recent-item { flex-direction: column; align-items: flex-start; gap: 8px; } .thumbnail { width: 100%; height: 53px; } .canvas-stage { padding: 18px 12px; min-height: 330px; } .footer { align-items: flex-start; flex-direction: column; } .status { max-width: 100%; } .footer-actions { align-self: flex-end; } .canvas-bottom { flex-wrap: wrap; } }
+    @media (max-width: 620px) { body { padding: 10px; } h1 { font-size: 19px; } .preview-header { gap: 14px; } .workspace { display: flex; flex-direction: column; } .recent { border-left: 0; border-top: 1px solid #3b3b3b; } .recent-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; } .recent-item { min-height: 105px; padding: 7px; } .recent-info small { white-space: normal; } .recent-note { display: none; } .recent-header { padding: 12px 15px; } .recent-actions { justify-content: flex-end; padding: 9px 12px; border-top: 0; } .recent-actions button { flex: 0 1 100px; } .window-actions span { width: 29px; } .window-actions span:not(:last-child) { display: none; } .tool-row, .properties, .command-row { padding: 8px 10px; } .tool-row { gap: 9px; } .tool-button { padding: 6px 8px; } .group-selector { gap: 0; } .group-selector button { padding: 6px 8px; } .group-tools { padding: 0 9px 8px; } .canvas-stage { min-height: 250px; } .footer { padding: 12px; } .footer-actions { width: 100%; gap: 6px; } .footer-actions button { flex: 1; min-width: 0; padding: 6px 8px; } .effect-panel { position: relative; top: auto; right: auto; width: auto; max-width: none; margin: 0 12px 12px; } .command-row .divider { display: none; } }
+    @media (pointer: coarse) { button { min-height: 42px; } .tool-button { min-height: 44px; } input, select { min-height: 36px; font-size: 16px; } }
+  </style>
+</head>
+<body>
+  <header class="preview-header">
+    <div><div class="eyebrow">EzShot · 이미지 편집</div><h1>익숙한 작업 공간, 더 넓어진 편집 도구</h1></div>
+    <div class="preview-switch" aria-label="화면 비교">
+      <button type="button" data-view-button="current" aria-pressed="false">현재 구성</button>
+      <button type="button" data-view-button="proposed" aria-pressed="true">변경 예상</button>
+    </div>
+  </header>
+  <main id="ezshot-preview" class="app" data-view="proposed">
+    <div class="titlebar"><span class="brand-mark" aria-hidden="true">E</span><span>EzShot</span><span style="color:#666">|</span><span class="filename" id="filename">이미지 편집 · 작업 노트.png</span><div class="window-actions" aria-hidden="true"><span>−</span><span>□</span><span>×</span></div></div>
+    <div class="toolbar">
+      <div class="command-row">
+        <button type="button" id="reset" data-icon="reset">초기화</button><span class="divider"></span>
+        <button type="button" id="undo" data-icon="undo" disabled>실행 취소</button><button type="button" id="redo" data-icon="redo" disabled>다시 실행</button>
+        <span class="command-space"></span><button type="button" id="original" class="original-button proposed-only" aria-pressed="false" data-icon="eye">원본 보기</button>
+      </div>
+      <div class="proposed-only">
+        <div class="tool-row"><div class="quick-tools" id="quick-tools" aria-label="기본 도구"></div><span class="divider"></span><div class="group-selector" id="group-selector" aria-label="도구 분류"></div></div>
+        <div class="group-tools" id="group-tools" aria-label="분류별 도구"></div>
+        <div class="properties" id="properties" aria-label="선택한 도구 속성"></div>
+      </div>
+      <div class="legacy-row current-only" aria-label="현재 도구 구성 참고">
+        <button type="button" disabled data-icon="pen">펜⌄</button><button type="button" disabled data-icon="rectangle">사각형⌄</button><button type="button" disabled data-icon="eraser">획 지우개⌄</button><button type="button" disabled data-icon="crop">자르기</button><button type="button" disabled data-icon="text">텍스트</button><span class="divider"></span><button type="button" disabled><span style="width:16px;height:16px;background:#ff565b;border-radius:3px"></span>색상</button><span>선 굵기 4</span><span class="divider"></span><span>글꼴 크기 24</span>
+      </div>
+    </div>
+    <div class="workspace">
+      <section class="canvas-region" aria-label="이미지 작업 영역">
+        <div class="canvas-top"><span class="dirty" id="dirty" hidden></span><span id="image-label">작업 노트.png</span><span class="canvas-tip">선택한 주석을 다시 편집할 수 있습니다</span></div>
+        <div class="canvas-stage" id="canvas-stage"><div class="image-frame" id="image-frame">
+          <svg id="canvas" viewBox="0 0 1280 800" role="img" aria-label="도구 동작을 확인할 수 있는 예시 캡처 이미지">
+            <defs><pattern id="mosaic" width="18" height="18" patternUnits="userSpaceOnUse"><rect width="18" height="18" fill="#aaaec2"/><rect width="9" height="9" fill="#c4c7d4"/><rect x="9" y="9" width="9" height="9" fill="#939daf"/></pattern><filter id="soft-blur"><feGaussianBlur stdDeviation="5"/></filter></defs>
+            <g id="scene">
+              <rect width="1280" height="800" fill="#f4f6f8"/><rect width="1280" height="66" fill="#fff"/><path d="M0 66H1280" stroke="#dbe0e7"/>
+              <rect x="45" y="21" width="25" height="25" rx="6" fill="#486980"/><text x="85" y="40" font-size="19" font-weight="600" fill="#253a4b">작업 노트</text>
+              <text x="295" y="40" font-size="16" fill="#647486">개요</text><text x="371" y="40" font-size="16" fill="#647486">검토 항목</text><text x="489" y="40" font-size="16" fill="#647486">자료</text><text x="1112" y="40" font-size="14" fill="#718292">내 작업 공간</text>
+              <text x="85" y="128" font-size="15" fill="#758593">디자인 / 검토 문서</text><text id="sample-heading" x="83" y="191" font-size="37" font-weight="600" fill="#213746">이미지 편집 화면 검토</text><text x="85" y="231" font-size="19" fill="#6b7e8c">필요한 부분을 표시하고, 한 장의 이미지로 의견을 전달합니다.</text>
+              <rect x="85" y="275" width="735" height="342" rx="10" fill="#fff" stroke="#dae2e8"/><text x="113" y="321" font-size="22" font-weight="600" fill="#2c4355">확인할 내용</text><path d="M113 344H790" stroke="#e4e9ef"/>
+              <rect x="114" y="373" width="22" height="22" rx="4" fill="#edf3f8" stroke="#b9cbd8"/><path d="M119 384l4 4 8-9" fill="none" stroke="#49866c" stroke-width="2.5"/><text x="155" y="391" font-size="20" fill="#425a6a">사각형과 화살표를 바로 찾을 수 있는가</text>
+              <rect x="114" y="430" width="22" height="22" rx="4" fill="#edf3f8" stroke="#b9cbd8"/><text x="155" y="448" font-size="20" fill="#425a6a">텍스트를 선택해 다시 수정할 수 있는가</text>
+              <rect x="114" y="487" width="22" height="22" rx="4" fill="#edf3f8" stroke="#b9cbd8"/><text x="155" y="505" font-size="20" fill="#425a6a">최근 캡처를 같은 창에서 바꿀 수 있는가</text>
+              <rect x="114" y="544" width="22" height="22" rx="4" fill="#edf3f8" stroke="#b9cbd8"/><text x="155" y="562" font-size="20" fill="#425a6a">편집한 결과를 그대로 저장할 수 있는가</text>
+              <rect x="845" y="275" width="350" height="342" rx="10" fill="#e9eef3"/><text x="874" y="321" font-size="21" font-weight="600" fill="#3b5366">공유 전 확인</text><text x="874" y="372" font-size="18" fill="#5d7384">불필요한 부분은 잘라내고</text><text x="874" y="405" font-size="18" fill="#5d7384">민감한 정보는 가려주세요.</text><rect x="874" y="454" width="290" height="56" rx="7" fill="#dce5ec"/><text x="898" y="489" font-size="18" fill="#698196">담당자: 예시 사용자</text>
+              <path d="M85 665H1195" stroke="#d5dfe7"/><text x="85" y="702" font-size="16" fill="#8694a0">편집 화면 시안을 위한 예시 문서</text><text x="1088" y="702" font-size="16" fill="#8694a0">검토 중</text>
+            </g><g id="annotations"></g><g id="selection" pointer-events="none"></g>
+          </svg>
+        </div></div>
+        <div class="effect-panel" id="effect-panel" hidden aria-label="효과 설정">
+          <div class="panel-heading"><h3 id="panel-title">이미지 효과</h3><button type="button" id="panel-close" aria-label="효과 설정 취소" data-icon="close"></button></div>
+          <div id="panel-content"></div><div class="panel-actions"><button type="button" id="panel-cancel">취소</button><button type="button" id="panel-apply" class="apply">적용</button></div>
+        </div>
+        <div class="canvas-bottom"><span>1280 × 800 px</span><div class="zoom-tools"><button type="button" id="zoom-out" aria-label="축소">−</button><output id="zoom-value">맞춤</output><button type="button" id="zoom-in" aria-label="확대">＋</button><button type="button" id="zoom-fit">화면 맞춤</button></div></div>
+      </section>
+      <aside class="recent" aria-label="최근 캡처">
+        <div class="recent-header"><h2>최근 캡처</h2><span>3개</span></div>
+        <div class="recent-list" id="recent-list">
+          <button type="button" class="recent-item" data-capture="0" aria-pressed="true"><span class="thumbnail" aria-hidden="true"></span><span class="recent-info"><strong>작업 노트</strong><small>오후 2:32 · 1280×800</small></span></button>
+          <button type="button" class="recent-item" data-capture="1" aria-pressed="false"><span class="thumbnail second" aria-hidden="true"></span><span class="recent-info"><strong>검토 기록</strong><small>오후 2:28 · 1280×800</small></span></button>
+          <button type="button" class="recent-item" data-capture="2" aria-pressed="false"><span class="thumbnail third" aria-hidden="true"></span><span class="recent-info"><strong>공유 메모</strong><small>오후 2:21 · 1280×800</small></span></button>
+        </div>
+        <p class="recent-note">캡처를 선택하면<br>이 작업 공간에서 열립니다.</p>
+        <div class="recent-actions"><button type="button" disabled title="제품 구현 시 연결할 기능입니다">모두 저장</button><button type="button" disabled title="제품 구현 시 연결할 기능입니다">모두 삭제</button></div>
+      </aside>
+    </div>
+    <footer class="footer"><div class="status" id="status" aria-live="polite">주석을 선택하거나 도구를 골라 편집하세요.</div><div class="footer-actions"><button type="button" disabled data-icon="copy" title="시안에서는 클립보드에 연결하지 않습니다">복사</button><button type="button" disabled class="primary" data-icon="save" title="시안에서는 파일을 저장하지 않습니다">파일 저장</button><button type="button" disabled title="제품 구현 시 연결할 기능입니다">닫기</button></div></footer>
+  </main>
+  <p class="preview-note"><b>개발 전 UI 시안</b> · 현재 구성은 코드에 근거한 배치 재현입니다. 변경 예상에서는 분류·도구·속성·효과 미리보기·최근 캡처를 눌러볼 수 있습니다.<br>예시 도형을 추가하거나 선택해 수정할 수 있습니다. 정밀 편집, 실제 ShareX 효과, 저장·복사·기록 관리는 연결하지 않았습니다.</p>
+  <dialog id="confirm-dialog"><h2 id="confirm-title">현재 편집을 버릴까요?</h2><p id="confirm-description">다른 캡처로 이동하면 시안에서 추가한 편집이 사라집니다.</p><div class="dialog-actions"><button type="button" id="confirm-cancel">취소</button><button type="button" id="confirm-accept">버리고 이동</button></div></dialog>
+  <script>
+  // 시안의 화면과 예시 편집 상태를 실제 제품과 분리해 초기화한다.
+  (() => {
+    "use strict";
+    const root = document.getElementById("ezshot-preview");
+    const svg = document.getElementById("canvas");
+    const ns = "http://www.w3.org/2000/svg";
+    const paths = {
+      select: '<path d="m5 3 12 9-6 1-3 6z"/>', rectangle: '<rect x="3" y="4" width="16" height="14" rx="1"/>', ellipse: '<ellipse cx="11" cy="11" rx="8" ry="7"/>', line: '<path d="m4 18 14-14"/>', arrow: '<path d="M4 18 18 4M7 4h11v11"/>', pen: '<path d="m4 15 11-11 4 4L8 19l-5 1zM13 6l4 4"/>', text: '<path d="M4 5V3h14v2M11 3v16M7 19h8"/>', speech: '<path d="M3 4h16v11H9l-5 4v-4H3z"/>', step: '<circle cx="11" cy="11" r="8"/><path d="m9 8 2-2v10M8 16h6"/>', image: '<rect x="3" y="3" width="16" height="16" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 16 6-6 4 4 3-3 3 3"/>', emoji: '<circle cx="11" cy="11" r="8"/><path d="M7 8h.1M15 8h.1M7 13q4 5 8 0"/>', cursor: '<path d="m5 3 12 9-6 1 3 6-3 1-3-6-3 3z"/>', highlight: '<path d="m6 13 7-9 5 4-7 9zM6 13l-3 5 7-1M2 21h18"/>', eraser: '<path d="m3 14 10-10 7 7-8 8H8zM8 9l7 7M12 19h9"/>', blur: '<path d="M11 2C9 6 4 10 4 14a7 7 0 0 0 14 0c0-4-5-8-7-12z"/><path d="M8 12v4M11 10v8M14 12v4"/>', pixelate: '<path d="M3 3h6v6H3zM13 3h6v6h-6zM3 13h6v6H3zM13 13h6v6h-6z"/>', magnify: '<circle cx="9" cy="9" r="6"/><path d="m14 14 6 6M9 6v6M6 9h6"/>', spotlight: '<rect x="2" y="3" width="18" height="16" rx="2"/><circle cx="11" cy="11" r="4"/>', crop: '<path d="M6 2v14h14M2 6h14v14M2 2l18 18"/>', cut: '<path d="M3 3h16v5H3zM3 14h16v5H3zM2 11h2m3 0h2m3 0h2m3 0h2"/>', rotate: '<path d="M3 10a8 8 0 1 1 2 7M3 3v7h7"/>', flip: '<path d="M11 2v18M3 6v10l5-5zM19 6v10l-5-5z"/>', resize: '<path d="M3 8V3h5M14 3h5v5M19 14v5h-5M8 19H3v-5M3 3l6 6M19 19l-6-6"/>', effects: '<path d="m4 18 11-11 3 3L7 21zM3 2v5M1 4h5M15 1v4M13 3h4M19 14v5M17 16h4"/>', background: '<rect x="3" y="3" width="16" height="16" rx="4"/><path d="m3 15 12-12M7 19 19 7"/>', shadow: '<rect x="3" y="3" width="13" height="13" rx="2"/><path d="M19 7v12H7"/>', undo: '<path d="m7 3-5 5 5 5M3 8h10a6 6 0 0 1 0 12"/>', redo: '<path d="m15 3 5 5-5 5M19 8h-10a6 6 0 0 0 0 12"/>', reset: '<path d="M3 10a8 8 0 1 1 2 7M3 3v7h7"/>', copy: '<rect x="7" y="7" width="12" height="13" rx="2"/><path d="M4 15H2V2h13v2"/>', save: '<path d="M3 2h14l3 3v15H3zM7 2v6h8V2M7 20v-8h9v8"/>', close: '<path d="m5 5 12 12M17 5 5 17"/>', eye: '<path d="M1 11s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="11" cy="11" r="3"/>'
+    };
+    const tools = {
+      select: ["선택", "select"], rectangle: ["사각형", "rectangle"], arrow: ["화살표", "arrow"], text: ["텍스트", "text"], pen: ["펜", "pen"], line: ["직선", "line"], ellipse: ["원형", "ellipse"], speech: ["말풍선", "speech"], step: ["번호", "step"], image: ["이미지", "image"], emoji: ["이모지", "emoji"], cursor: ["커서", "cursor"], highlight: ["영역 강조", "highlight"], eraser: ["스마트 지우개", "eraser"], blur: ["흐림", "blur"], pixelate: ["모자이크", "pixelate"], magnify: ["확대", "magnify"], spotlight: ["주변 어둡게", "spotlight"], crop: ["자르기", "crop"], cut: ["중간 구간 제거", "cut"], rotate: ["회전", "rotate"], flip: ["뒤집기", "flip"], resize: ["크기 조절", "resize"], canvas: ["캔버스 크기", "resize"], autocrop: ["자동 자르기", "crop"], background: ["배경", "background"], padding: ["여백", "resize"], rounding: ["둥근 모서리", "rectangle"], shadow: ["그림자", "shadow"], effects: ["효과 목록", "effects"]
+    };
+    const groups = [
+      { id: "draw", label: "그리기", tools: ["pen", "line", "rectangle", "ellipse", "arrow"] },
+      { id: "annotate", label: "주석·삽입", tools: ["text", "speech", "step", "image", "emoji", "cursor"] },
+      { id: "mask", label: "강조·가리기", tools: ["highlight", "eraser", "blur", "pixelate", "magnify", "spotlight"] },
+      { id: "transform", label: "변형", tools: ["crop", "cut", "rotate", "flip", "resize", "canvas", "autocrop"] },
+      { id: "effects", label: "배경·효과", tools: ["background", "padding", "rounding", "shadow", "effects"] }
+    ];
+    const captures = ["작업 노트", "검토 기록", "공유 메모"];
+    const headings = ["이미지 편집 화면 검토", "편집 도구 배치 검토", "공유할 내용을 정리합니다"];
+    const state = { tool: "select", group: "draw", selected: null, color: "#e34e58", width: 5, fontSize: 28, text: "이 부분을 확인해 주세요", capture: 0, original: false, zoom: 1, undo: [], redo: [], objects: [], effect: { kind: "none", amount: 0 }, pendingEffect: null, pendingAction: null, drag: null, dirty: false };
+
+    // 로컬에 정의한 도구 아이콘을 외부 자원 없이 생성한다.
+    function icon(name) { return '<svg class="icon" viewBox="0 0 22 22" aria-hidden="true">' + (paths[name] || paths.rectangle) + '</svg>'; }
+    // 기본 도구와 분류별 도구에 같은 선택 상태를 반영한다.
+    function toolButton(key) { return '<button type="button" class="tool-button" data-tool="' + key + '" aria-pressed="' + (state.tool === key) + '">' + icon(tools[key][1]) + tools[key][0] + '</button>'; }
+    // 현재 상태 메시지를 보조 기술에도 알린다.
+    function status(message) { document.getElementById("status").textContent = message; }
+    // 예시 주석을 독립 객체로 만들어 각 캡처의 초기 화면을 구성한다.
+    function initialObjects() { return [{ id: 1, type: "rectangle", x: 99, y: 359, w: 623, h: 50, color: "#e34e58", width: 5 }, { id: 2, type: "arrow", x: 1043, y: 202, w: -303, h: 173, color: "#e34e58", width: 6 }, { id: 3, type: "text", x: 837, y: 132, w: 354, h: 43, color: "#e34e58", width: 4, fontSize: 27, text: "기본 도구는 바로 보이게" }]; }
+    // 실행 취소에 필요한 예시 데이터만 복사한다.
+    function snapshot() { return JSON.stringify({ objects: state.objects, effect: state.effect, dirty: state.dirty }); }
+    // 변경 전 상태를 저장하고 다시 실행 이력을 비운다.
+    function remember() { state.undo.push(snapshot()); state.redo = []; state.dirty = true; }
+    // 저장한 예시 상태를 복원하고 선택을 해제한다.
+    function restore(value) { const saved = JSON.parse(value); Object.assign(state, saved); state.selected = null; render(); }
+    // SVG 요소를 만들 때 문자열을 코드로 해석하지 않고 속성과 텍스트로 전달한다.
+    function element(tag, attrs, textValue) { const node = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value)); if (textValue !== undefined) node.textContent = textValue; return node; }
+    // 선택 도형의 경계를 음수 방향 드래그까지 포함해 계산한다.
+    function bounds(object) { return { x: Math.min(object.x, object.x + object.w), y: Math.min(object.y, object.y + object.h), w: Math.abs(object.w), h: Math.abs(object.h) }; }
+    // 예시 도형만 SVG로 표시하며 실제 ShareX 합성 결과로 사용하지 않는다.
+    function drawObject(object) {
+      const group = element("g", { "data-object": object.id });
+      const box = bounds(object);
+      const common = { stroke: object.color, "stroke-width": object.width, fill: "none", "stroke-linejoin": "round" };
+      if (["rectangle", "highlight", "blur", "pixelate"].includes(object.type)) {
+        const attrs = { ...box, ...common, rx: 2 };
+        if (object.type === "highlight") Object.assign(attrs, { fill: object.color, opacity: .3, stroke: "none" });
+        if (object.type === "blur") Object.assign(attrs, { fill: "#c0c8d4", opacity: .85, stroke: "none", filter: "url(#soft-blur)" });
+        if (object.type === "pixelate") Object.assign(attrs, { fill: "url(#mosaic)", stroke: "none" });
+        group.append(element("rect", { x: attrs.x, y: attrs.y, width: attrs.w, height: attrs.h, ...Object.fromEntries(Object.entries(attrs).filter(([key]) => !["x", "y", "w", "h"].includes(key))) }));
+      } else if (object.type === "ellipse") {
+        group.append(element("ellipse", { cx: box.x + box.w / 2, cy: box.y + box.h / 2, rx: box.w / 2, ry: box.h / 2, ...common }));
+      } else if (["arrow", "line", "pen"].includes(object.type)) {
+        const endX = object.x + object.w, endY = object.y + object.h;
+        let d = "M" + object.x + " " + object.y + "L" + endX + " " + endY;
+        if (object.type === "pen") d = "M" + object.points.map(point => point.join(" ")).join("L");
+        group.append(element("path", { d, ...common, "stroke-linecap": "round" }));
+        if (object.type === "arrow") {
+          const angle = Math.atan2(object.h, object.w), size = object.width * 4;
+          const points = [[endX, endY], [endX - size * Math.cos(angle - .42), endY - size * Math.sin(angle - .42)], [endX - size * Math.cos(angle + .42), endY - size * Math.sin(angle + .42)]];
+          group.append(element("polygon", { points: points.map(point => point.join(",")).join(" "), fill: object.color }));
+        }
+      } else if (object.type === "text") {
+        group.append(element("text", { x: object.x, y: object.y + object.fontSize, fill: object.color, "font-size": object.fontSize, "font-weight": 600 }, object.text));
+      } else if (object.type === "step") {
+        group.append(element("circle", { cx: object.x + 22, cy: object.y + 22, r: 22, fill: object.color }));
+        group.append(element("text", { x: object.x + 22, y: object.y + 31, "text-anchor": "middle", fill: "white", "font-size": 25 }, String(object.number)));
+      }
+      return group;
+    }
+    // 효과를 CSS 표본으로 미리 보이며 실제 픽셀 처리와 구분한다.
+    function renderEffect() {
+      const effect = state.original ? { kind: "none", amount: 0 } : (state.pendingEffect || state.effect);
+      const frame = document.getElementById("image-frame");
+      const filters = { grayscale: "grayscale(" + effect.amount / 100 + ")", contrast: "contrast(" + (1 + effect.amount / 100) + ")", sepia: "sepia(" + effect.amount / 100 + ")", saturate: "saturate(" + (1 + effect.amount / 50) + ")" };
+      document.getElementById("scene").style.filter = filters[effect.kind] || "none";
+      document.getElementById("annotations").style.filter = filters[effect.kind] || "none";
+      frame.style.padding = ["background", "padding"].includes(effect.kind) ? effect.amount / 3 + "px" : "0";
+      frame.style.background = effect.kind === "background" ? "#aac0d1" : "#f6f7fa";
+      frame.style.borderRadius = effect.kind === "rounding" ? effect.amount / 2 + "px" : "0";
+      frame.style.overflow = effect.kind === "rounding" ? "hidden" : "visible";
+      frame.style.boxShadow = effect.kind === "shadow" ? "0 " + effect.amount / 3 + "px " + effect.amount + "px #000a" : "0 8px 24px #0007";
+    }
+    // 캔버스의 예시 도형과 선택 핸들을 갱신한다.
+    function renderCanvas() {
+      const layer = document.getElementById("annotations"), selection = document.getElementById("selection");
+      layer.replaceChildren(); selection.replaceChildren();
+      if (!state.original) {
+        state.objects.forEach(object => layer.append(drawObject(object)));
+        const selected = state.objects.find(object => object.id === state.selected);
+        if (selected && state.tool === "select" && root.dataset.view === "proposed") {
+          const box = bounds(selected), margin = 7;
+          selection.append(element("rect", { x: box.x - margin, y: box.y - margin, width: box.w + margin * 2, height: box.h + margin * 2, stroke: "#3baaff", "stroke-width": 2, "stroke-dasharray": "6 4", fill: "none" }));
+          [[box.x - margin, box.y - margin], [box.x + box.w + margin, box.y - margin], [box.x - margin, box.y + box.h + margin], [box.x + box.w + margin, box.y + box.h + margin]].forEach(([x, y]) => selection.append(element("rect", { x: x - 4, y: y - 4, width: 8, height: 8, fill: "white", stroke: "#3baaff", "stroke-width": 2 })));
+        }
+      }
+      renderEffect();
+      document.getElementById("undo").disabled = !state.undo.length || state.original || root.dataset.view === "current";
+      document.getElementById("redo").disabled = !state.redo.length || state.original || root.dataset.view === "current";
+      document.getElementById("reset").disabled = state.original || root.dataset.view === "current";
+      document.getElementById("dirty").hidden = !state.dirty;
+      document.getElementById("original").setAttribute("aria-pressed", String(state.original));
+    }
+    // 도구 분류와 빠른 도구 목록을 같은 데이터에서 만든다.
+    function renderTools() {
+      document.getElementById("quick-tools").innerHTML = ["select", "rectangle", "arrow", "text"].map(toolButton).join("");
+      document.getElementById("group-selector").innerHTML = groups.map(group => '<button type="button" data-group="' + group.id + '" aria-pressed="' + (group.id === state.group) + '">' + group.label + '</button>').join("");
+      const group = groups.find(value => value.id === state.group);
+      document.getElementById("group-tools").innerHTML = '<span class="group-caption">' + group.label + '</span>' + group.tools.map(toolButton).join("");
+    }
+    // 현재 도구나 선택된 주석에 해당하는 속성만 표시한다.
+    function renderProperties() {
+      const selected = state.objects.find(object => object.id === state.selected);
+      const key = state.tool === "select" && selected ? selected.type : state.tool;
+      let content = '<span class="property-title">' + tools[key][0] + '</span>';
+      if (["select", "image", "emoji", "cursor", "magnify", "spotlight", "eraser", "speech"].includes(key)) {
+        const hints = { select: "주석을 클릭해 선택 · 드래그로 이동", image: "이미지 파일 삽입과 배치", emoji: "이모지 선택과 크기 조절", cursor: "커서 모양 선택과 크기 조절", magnify: "확대 영역과 배율 설정", spotlight: "선택 영역 밖을 어둡게 표시", eraser: "주변 색·픽셀로 선택 영역 채우기", speech: "말풍선 모양과 텍스트 설정" };
+        content += '<span class="muted">' + hints[key] + '</span>';
+      } else if (["crop", "cut", "rotate", "flip", "resize", "canvas", "autocrop"].includes(key)) {
+        content += '<label>범위 <select disabled><option>현재 이미지</option></select></label><button type="button" disabled title="실제 이미지 변형은 제품 구현 시 연결합니다">적용</button><span class="muted">이미지 변형 설정 영역</span>';
+      } else if (["effects", "background", "padding", "rounding", "shadow"].includes(key)) {
+        content += '<span class="muted">미리보기를 확인한 뒤 적용하거나 취소하세요.</span>';
+      } else {
+        if (!["blur", "pixelate"].includes(key)) content += '<label>색상 <input id="color" type="color" aria-label="주석 색상" value="' + state.color + '"></label>';
+        if (["text"].includes(key)) content += '<label>글자 크기 <input id="font-size" type="number" min="12" max="96" value="' + state.fontSize + '"></label><label>내용 <input id="text-value" class="text-value" type="text" maxlength="32" aria-label="텍스트 내용"></label>';
+        else if (!["step", "blur", "pixelate"].includes(key)) content += '<label>선 굵기 <input id="width" type="number" min="1" max="20" value="' + state.width + '">px</label>';
+        else if (["blur", "pixelate"].includes(key)) content += '<label>강도 <select disabled><option>보통</option></select></label><span class="muted">영역 표시 예시</span>';
+      }
+      if (selected && state.tool === "select") content += '<button type="button" id="delete-object" data-icon="close">선택 삭제</button>';
+      document.getElementById("properties").innerHTML = content;
+      const textInput = document.getElementById("text-value"); if (textInput) textInput.value = selected && selected.type === "text" ? selected.text : state.text;
+      decorateIcons(document.getElementById("properties"));
+      if (state.original) document.getElementById("properties").querySelectorAll("input, select, button").forEach(control => { control.disabled = true; });
+    }
+    // 지정한 영역의 고정 버튼에 아이콘을 한 번 붙인다.
+    function decorateIcons(container) { container.querySelectorAll("[data-icon]").forEach(button => { button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)); button.removeAttribute("data-icon"); }); }
+    // 시안 상태가 바뀌면 도구와 캔버스를 함께 갱신한다.
+    function render() { renderTools(); renderProperties(); renderCanvas(); }
+    // 효과 설정을 취소할 때 확정한 효과로 되돌린다.
+    function closePanel() { state.pendingEffect = null; document.getElementById("effect-panel").hidden = true; renderEffect(); }
+    // 선택한 효과의 표본 설정과 적용 전 미리보기를 연다.
+    function openPanel(key) {
+      state.pendingEffect = { kind: key === "effects" ? "grayscale" : key, amount: key === "effects" ? 100 : 40 };
+      document.getElementById("panel-title").textContent = tools[key][0];
+      const list = key === "effects" ? '<input id="effect-search" class="effect-picker" type="search" placeholder="효과 검색" aria-label="효과 검색"><div class="effect-list" id="effect-list">' + [["grayscale", "흑백"], ["contrast", "대비"], ["sepia", "세피아"], ["saturate", "채도"]].map(([id, label]) => '<button type="button" data-effect="' + id + '" aria-pressed="' + (id === "grayscale") + '">' + label + '<span>›</span></button>').join("") + '</div>' : "";
+      document.getElementById("panel-content").innerHTML = list + '<label><span>정도 <output id="effect-value">' + state.pendingEffect.amount + '</output></span><input id="effect-amount" type="range" min="0" max="100" value="' + state.pendingEffect.amount + '" aria-label="효과 정도"></label>';
+      document.getElementById("effect-panel").hidden = false;
+      renderEffect();
+    }
+    // 시안에서 지원하는 도구만 직접 그리도록 선택 상태와 안내를 바꾼다.
+    function chooseTool(key) {
+      closePanel(); state.tool = key; state.selected = null; state.original = false;
+      const supported = ["select", "rectangle", "ellipse", "line", "arrow", "pen", "text", "step", "highlight", "blur", "pixelate"];
+      if (["effects", "background", "padding", "rounding", "shadow"].includes(key)) { openPanel(key); status("효과의 배치와 미리보기 흐름을 확인하세요. 실제 ShareX 결과와는 다릅니다."); }
+      else status(supported.includes(key) ? tools[key][0] + " · " + (key === "select" ? "주석을 클릭해 선택하고 이동할 수 있습니다." : ["text", "step"].includes(key) ? "이미지에서 추가할 위치를 클릭하세요." : "이미지에서 드래그해 예시 영역을 그리세요.") : tools[key][0] + "의 도구 위치와 설정 영역을 표시합니다. 실제 처리는 제품 구현 범위입니다.");
+      render();
+    }
+    // 브라우저 좌표를 예시 이미지의 원본 좌표로 변환한다.
+    function point(event) { const matrix = svg.getScreenCTM(); return new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()); }
+    // 캔버스 조작을 시작할 때 선택 또는 예시 도형을 만든다.
+    function pointerDown(event) {
+      if (event.button !== 0 || root.dataset.view !== "proposed" || state.original || state.pendingEffect) return;
+      const location = point(event), hit = event.target.closest("[data-object]");
+      if (state.tool === "select") {
+        state.selected = hit ? Number(hit.dataset.object) : null;
+        const object = state.objects.find(value => value.id === state.selected);
+        if (object) { state.color = object.color; state.width = object.width; if (object.fontSize) state.fontSize = object.fontSize; if (object.text) state.text = object.text; state.drag = { move: true, object, start: location, base: structuredClone(object), saved: false }; }
+        renderProperties(); renderCanvas();
+      } else if (["rectangle", "ellipse", "line", "arrow", "pen", "text", "step", "highlight", "blur", "pixelate"].includes(state.tool)) {
+        remember();
+        const object = { id: Date.now(), type: state.tool, x: location.x, y: location.y, w: 1, h: 1, color: state.color, width: state.width, fontSize: state.fontSize, text: state.text, points: [[location.x, location.y]], number: state.objects.filter(value => value.type === "step").length + 1 };
+        if (state.tool === "text") { object.w = state.fontSize * Math.max(1, state.text.length) * .95; object.h = state.fontSize * 1.3; }
+        if (state.tool === "step") { object.w = 44; object.h = 44; }
+        state.objects.push(object);
+        if (!["text", "step"].includes(state.tool)) state.drag = { move: false, object, start: location };
+        renderCanvas();
+      }
+      if (state.drag) svg.setPointerCapture(event.pointerId);
+    }
+    // 드래그 중 이동하거나 예시 도형의 끝점을 갱신한다.
+    function pointerMove(event) {
+      const drag = state.drag; if (!drag) return;
+      const location = point(event), dx = location.x - drag.start.x, dy = location.y - drag.start.y;
+      if (drag.move) {
+        if (!drag.saved && Math.abs(dx) + Math.abs(dy) < 2) return;
+        if (!drag.saved) { remember(); drag.saved = true; }
+        drag.object.x = drag.base.x + dx; drag.object.y = drag.base.y + dy;
+        if (drag.object.type === "pen") drag.object.points = drag.base.points.map(([x, y]) => [x + dx, y + dy]);
+      } else { drag.object.w = dx; drag.object.h = dy; if (drag.object.type === "pen") drag.object.points.push([location.x, location.y]); }
+      renderCanvas();
+    }
+    // 드래그가 끝나면 포인터 캡처와 진행 중 상태를 정리한다.
+    function pointerUp(event) { state.drag = null; if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId); }
+    // 미저장 편집을 버리는 동작은 대화상자에서 선택하도록 한다.
+    function confirmAction(action, reset = false) {
+      if (!state.dirty) { action(); return; }
+      state.pendingAction = action;
+      document.getElementById("confirm-title").textContent = reset ? "원본으로 초기화할까요?" : "현재 편집을 버릴까요?";
+      document.getElementById("confirm-description").textContent = reset ? "시안에서 추가한 주석과 효과를 제거하고 원본을 표시합니다." : "다른 캡처로 이동하면 시안에서 추가한 편집이 사라집니다.";
+      document.getElementById("confirm-accept").textContent = reset ? "초기화" : "버리고 이동";
+      document.getElementById("confirm-dialog").showModal();
+    }
+    // 최근 캡처를 바꾸면 다른 예시 이미지와 새 편집 상태를 표시한다.
+    function loadCapture(index) {
+      closePanel(); state.capture = index; state.objects = index === 0 ? initialObjects() : []; state.effect = { kind: "none", amount: 0 }; state.undo = []; state.redo = []; state.dirty = false; state.selected = null; state.original = false;
+      document.getElementById("sample-heading").textContent = headings[index]; document.getElementById("image-label").textContent = captures[index] + ".png"; document.getElementById("filename").textContent = "이미지 편집 · " + captures[index] + ".png";
+      root.querySelectorAll("[data-capture]").forEach(button => button.setAttribute("aria-pressed", String(Number(button.dataset.capture) === index)));
+      status(captures[index] + "을 같은 작업 공간에서 열었습니다."); render();
+    }
+    // 선택한 예시 주석을 제거하고 이력 한 단계로 기록한다.
+    function deleteSelected() { if (state.selected === null || state.original) return; remember(); state.objects = state.objects.filter(object => object.id !== state.selected); state.selected = null; render(); status("선택한 주석을 삭제했습니다."); }
+    // 속성 변경을 예시 주석에 적용하고 재편집 가능한 상태를 유지한다.
+    function changeProperty(event) {
+      if (state.original) return;
+      const map = { color: "color", width: "width", "font-size": "fontSize", "text-value": "text" }, key = map[event.target.id]; if (!key) return;
+      let value = event.target.value;
+      if (["width", "fontSize"].includes(key)) value = Math.max(key === "width" ? 1 : 12, Math.min(key === "width" ? 20 : 96, Number(value) || (key === "width" ? 5 : 28)));
+      const selected = state.objects.find(object => object.id === state.selected);
+      if (selected && state.tool === "select") { remember(); selected[key] = value; if (selected.type === "text") { selected.w = selected.fontSize * Math.max(1, selected.text.length) * .95; selected.h = selected.fontSize * 1.3; } }
+      state[key] = value; renderCanvas();
+    }
+    // 이미지가 실제 작업 영역의 가로와 세로 안에 들어오도록 맞춤 크기를 계산한다.
+    function fitImage() {
+      const stage = document.getElementById("canvas-stage"), frame = document.getElementById("image-frame"), style = getComputedStyle(stage);
+      const width = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const height = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const fitWidth = window.innerWidth > 820 ? Math.min(1070, width, height * 1.6) : Math.min(1070, width);
+      frame.style.width = Math.max(100, fitWidth * state.zoom) + "px";
+      frame.style.maxWidth = "none";
+    }
+    // 실제 배율 수치 대신 맞춤 상태에 대한 상대 배율을 표시한다.
+    function zoom(delta) { state.zoom = delta === 0 ? 1 : Math.max(.5, Math.min(2, state.zoom + delta)); fitImage(); document.getElementById("zoom-value").textContent = state.zoom === 1 ? "맞춤" : "맞춤 ×" + state.zoom.toFixed(2); }
+    // 버튼 클릭을 분류해 도구·이력·효과·예시 캡처 전환으로 전달한다.
+    function onClick(event) {
+      const button = event.target.closest("button"); if (!button || button.disabled) return;
+      if (button.dataset.tool) chooseTool(button.dataset.tool);
+      else if (button.dataset.group) { closePanel(); state.group = button.dataset.group; renderTools(); }
+      else if (button.dataset.capture !== undefined && Number(button.dataset.capture) !== state.capture) confirmAction(() => loadCapture(Number(button.dataset.capture)));
+      else if (button.dataset.effect && state.pendingEffect) { state.pendingEffect.kind = button.dataset.effect; document.querySelectorAll("[data-effect]").forEach(item => item.setAttribute("aria-pressed", String(item === button))); renderEffect(); }
+      else if (button.id === "undo" && state.undo.length) { closePanel(); state.redo.push(snapshot()); restore(state.undo.pop()); }
+      else if (button.id === "redo" && state.redo.length) { closePanel(); state.undo.push(snapshot()); restore(state.redo.pop()); }
+      else if (button.id === "reset") confirmAction(() => { closePanel(); state.objects = []; state.effect = { kind: "none", amount: 0 }; state.undo = []; state.redo = []; state.dirty = false; state.selected = null; render(); status("원본으로 초기화했습니다."); }, true);
+      else if (button.id === "original") { closePanel(); state.original = !state.original; renderProperties(); renderCanvas(); status(state.original ? "원본을 표시하고 있습니다. 다시 누르면 편집 화면으로 돌아갑니다." : "편집 화면으로 돌아왔습니다."); }
+      else if (["panel-cancel", "panel-close"].includes(button.id)) closePanel();
+      else if (button.id === "panel-apply" && state.pendingEffect) { remember(); state.effect = { ...state.pendingEffect }; closePanel(); renderCanvas(); status("시안의 효과 미리보기를 적용했습니다. 실행 취소로 되돌릴 수 있습니다."); }
+      else if (button.id === "delete-object") deleteSelected();
+      else if (button.id === "zoom-in") zoom(.25);
+      else if (button.id === "zoom-out") zoom(-.25);
+      else if (button.id === "zoom-fit") zoom(0);
+    }
+    // 효과 검색과 강도 입력은 설정 중인 미리보기에만 반영한다.
+    function onInput(event) {
+      if (event.target.id === "effect-amount" && state.pendingEffect) { state.pendingEffect.amount = Number(event.target.value); document.getElementById("effect-value").textContent = event.target.value; renderEffect(); }
+      if (event.target.id === "effect-search") document.querySelectorAll("[data-effect]").forEach(button => { button.hidden = !button.textContent.includes(event.target.value.trim()); });
+    }
+    // 시안 바깥의 비교 버튼으로 기존 배치와 새 배치를 전환한다.
+    function changeView(event) {
+      const button = event.target.closest("[data-view-button]"); if (!button) return;
+      closePanel(); root.dataset.view = button.dataset.viewButton;
+      document.querySelectorAll("[data-view-button]").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+      document.getElementById("reset").disabled = root.dataset.view === "current";
+      status(root.dataset.view === "current" ? "현재 코드의 도구 배치를 재현한 참고 화면입니다." : "도구를 선택하거나 예시 주석을 클릭해 속성을 확인하세요."); renderCanvas();
+    }
+    // 텍스트 입력 중에는 단축키를 처리하지 않고 캔버스 선택만 삭제한다.
+    function onKey(event) {
+      if (event.isComposing || /INPUT|SELECT|TEXTAREA/.test(event.target.tagName) || document.getElementById("confirm-dialog").open || root.dataset.view !== "proposed") return;
+      if (event.key === "Escape") { closePanel(); state.selected = null; render(); }
+      if (event.key === "Delete" && state.selected !== null && !event.target.closest(".recent")) { event.preventDefault(); deleteSelected(); }
+    }
+    // 확인 창에서 취소하면 편집 내용과 현재 캡처를 그대로 유지한다.
+    function cancelConfirm() { state.pendingAction = null; document.getElementById("confirm-dialog").close(); }
+    // 확인 창에서 사용자가 확정한 예시 동작을 실행한다.
+    function acceptConfirm() { const action = state.pendingAction; cancelConfirm(); if (action) action(); }
+    decorateIcons(document);
+    root.addEventListener("click", onClick); root.addEventListener("change", changeProperty); root.addEventListener("input", onInput);
+    document.querySelector(".preview-switch").addEventListener("click", changeView);
+    document.addEventListener("keydown", onKey);
+    svg.addEventListener("pointerdown", pointerDown); svg.addEventListener("pointermove", pointerMove); svg.addEventListener("pointerup", pointerUp); svg.addEventListener("pointercancel", pointerUp);
+    document.getElementById("confirm-cancel").addEventListener("click", cancelConfirm); document.getElementById("confirm-accept").addEventListener("click", acceptConfirm); document.getElementById("confirm-dialog").addEventListener("cancel", cancelConfirm);
+    state.objects = initialObjects(); render();
+    new ResizeObserver(fitImage).observe(document.getElementById("canvas-stage"));
+    fitImage();
+  })();
+  </script>
+</body>
+</html>

@@ -446,6 +446,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 녹음이 정상 종료된 뒤 빈 WAV를 저장 입력에서 제외하고 원래 임시 파일은 정리합니다.
     private async Task StopRecordingAsync()
     {
         if (_isBusy || _recordingSession is null)
@@ -481,14 +482,15 @@ public sealed partial class RecordingPage : Page
                 return;
             }
 
+            var recordedAudioPath = systemAudioSession?.GetRecordedAudioPath();
             var source = VideoEditSource.FromRecording(
                 segment.VideoPath,
                 segment.Duration,
                 segment.SourceRect,
                 segment.FrameRate,
-                includeAudio: systemAudioPath is not null);
+                includeAudio: recordedAudioPath is not null);
 
-            await SaveVideoEditSourceAsync(source, systemAudioPath, systemAudioStartOffset);
+            await SaveVideoEditSourceAsync(source, recordedAudioPath, systemAudioStartOffset);
             DeleteSystemAudioIfExists(systemAudioPath);
         }
         catch (Exception ex)

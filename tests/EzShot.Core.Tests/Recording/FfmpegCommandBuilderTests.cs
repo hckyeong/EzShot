@@ -253,6 +253,7 @@ public sealed class FfmpegCommandBuilderTests
         Assert.DoesNotContain("atrim=", args);
     }
 
+    // 인코딩된 입력에 원시 영상 옵션 없이 디더링 끔과 트림을 적용하는지 확인합니다.
     [Fact]
     public void BuildGifFromEncodedInputArgs_Does_Not_Use_RawVideo_Input_Options()
     {
@@ -274,7 +275,7 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("trim=start=2:duration=3,setpts=PTS-STARTPTS,fps=12", args);
         Assert.Contains("scale=960:540", args);
         Assert.Contains("palettegen=max_colors=128:reserve_transparent=0", args);
-        Assert.Contains("paletteuse", args);
+        Assert.Contains("paletteuse=dither=none:diff_mode=rectangle", args);
         Assert.Contains("\"out.gif\"", args);
         Assert.DoesNotContain("-f rawvideo", args);
         Assert.DoesNotContain("-pix_fmt bgra", args);
@@ -618,6 +619,7 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("\"out.gif\"", args);
     }
 
+    // 디더링을 끈 원시 영상 변환에서도 알파 제거와 차분 프레임 최적화를 유지합니다.
     [Fact]
     public void BuildGifArgs_Removes_Alpha_And_Enables_Transparent_Delta_Frame_Optimizations()
     {
@@ -628,7 +630,7 @@ public sealed class FfmpegCommandBuilderTests
 
         Assert.Contains("format=rgb24", args);
         Assert.Contains("palettegen=max_colors=256:reserve_transparent=0", args);
-        Assert.Contains("paletteuse=dither=bayer:diff_mode=rectangle", args);
+        Assert.Contains("paletteuse=dither=none:diff_mode=rectangle", args);
         Assert.Contains("-gifflags +offsetting+transdiff", args);
         AssertAppearsBefore(args, "format=rgb24", "split[s0][s1]");
         AssertAppearsBefore(args, "-filter_complex", "-gifflags");
@@ -675,6 +677,7 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("scale=960:540", args);
     }
 
+    // 원시 영상 트림을 프레임률 처리 전에 적용하고 팔레트 디더링을 끕니다.
     [Fact]
     public void BuildGifArgs_With_TrimRange_Trims_Before_Fps_And_Palette_Filters()
     {
@@ -696,6 +699,7 @@ public sealed class FfmpegCommandBuilderTests
         Assert.Contains("trim=start=2:duration=3,setpts=PTS-STARTPTS,fps=12", args);
         Assert.Contains("palettegen=max_colors=128:reserve_transparent=0", args);
         AssertAppearsBefore(args, "trim=start=2:duration=3", "fps=12");
+        Assert.Contains("paletteuse=dither=none:diff_mode=rectangle", args);
         AssertAppearsBefore(args, "setpts=PTS-STARTPTS", "palettegen");
     }
 

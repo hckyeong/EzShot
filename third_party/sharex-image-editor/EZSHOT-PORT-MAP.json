@@ -1,0 +1,30 @@
+{
+  "commit": "651b1d8de4bc1f874790870560314670cd038684",
+  "files": [
+    {
+      "upstream": "src/ShareX.ImageEditor/Core/Editor/EditorCore.cs",
+      "upstreamSha256": "9137676838FB5A04C7DA52043A0ECEF45DDCE7176D75A8A5313DE3B749A4F43B",
+      "port": "src/EzShot.ImageEditing.ShareX/Upstream/Core/Editor/EditorCore.cs",
+      "portSha256": "7C391B491107009C998C726EE9E160BE23B41B221E8B5BAA25BAA0EAA3E76CAE"
+    },
+    {
+      "upstream": "src/ShareX.ImageEditor/Core/History/EditorHistory.cs",
+      "upstreamSha256": "E9B98E70963CD6B79B892D1AAB0D129BFB0E8371071283BBEEC413487BEFF07D",
+      "port": "src/EzShot.ImageEditing.ShareX/Upstream/Core/History/EditorHistory.cs",
+      "portSha256": "A5E94FDFD9F81E01571528D2462754A5F6F44D2B0069F95699A0EB4F785E939F"
+    },
+    {
+      "upstream": "src/ShareX.ImageEditor/Core/History/EditorMemento.cs",
+      "upstreamSha256": "F190F697B09CF0EAA766F971A054E49E6DD3B59D8F8986158A751795273D38ED",
+      "port": "src/EzShot.ImageEditing.ShareX/Upstream/Core/History/EditorMemento.cs",
+      "portSha256": "B52B20A9810BDC1D13CF98FF636356447511E8DE440C17E1DD7FEB5163B69544"
+    },
+    {
+      "upstream": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/GammaImageEffect.cs",
+      "upstreamSha256": "788ABC1C9B1939DB0DD1307A16492043B0244B01A45A0DFE7EDC12AD0BDA67D4",
+      "port": "src/EzShot.ImageEditing.ShareX/Upstream/Core/ImageEffects/Adjustments/GammaImageEffect.cs",
+      "portSha256": "D60895CC61092F9CD061487D346E08C30B833E9D87133B1D56F3086A2B181EEE"
+    }
+  ],
+  "hostExtensions": "src/EzShot.ImageEditing.ShareX/Upstream/Core/Editor/EditorCore.Host.cs"
+}

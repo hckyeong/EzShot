@@ -729,12 +729,19 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 정상 종료한 녹음의 유효 경로를 편집기와 최종 MP4 저장에 일관되게 전달합니다.
     public void RecordingPage_Passes_System_Audio_Path_Only_To_Final_Mp4_Save()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync");
         var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
+        var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
 
+        Assert.Contains("var recordedAudioPath = systemAudioSession?.GetRecordedAudioPath();", stopMethod);
+        Assert.Contains("includeAudio: recordedAudioPath is not null", stopMethod);
+        Assert.Contains("SaveVideoEditSourceAsync(source, recordedAudioPath, systemAudioStartOffset)", stopMethod);
+        Assert.True(stopMethod.IndexOf("await StopSystemAudioRecordingAsync", StringComparison.Ordinal)
+            < stopMethod.IndexOf("GetRecordedAudioPath()", StringComparison.Ordinal));
         Assert.Contains("string? systemAudioPath", prepareMethod);
         Assert.Contains("TimeSpan systemAudioStartOffset", prepareMethod);
         Assert.Contains("systemAudioPath", buildMethod);

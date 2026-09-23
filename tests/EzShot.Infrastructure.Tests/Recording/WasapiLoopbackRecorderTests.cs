@@ -92,6 +92,63 @@ public sealed class WasapiLoopbackRecorderTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => writer.Write(new byte[] { 50 }));
     }
 
+    // 헤더만 있는 WAV는 제외하고 실제 무음 샘플과 일반 오디오는 저장 입력에 남깁니다.
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(16, 0, true)]
+    [InlineData(16, 42, true)]
+    public async Task CompletedSession_Uses_Recorded_Data_Instead_Of_File_Length(
+        int dataLength, byte sampleValue, bool expectedAudio)
+    {
+        var wavPath = Path.Combine(_testDirectory, "completed.wav");
+        using var cancellation = new CancellationTokenSource();
+        var completion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new WasapiLoopbackRecordingSession(wavPath, cancellation, completion);
+        var writer = new WasapiWaveFileWriter(wavPath, CreateWaveFormatExtensibleBytes(blockAlign: 8));
+        using (writer)
+        {
+            if (sampleValue == 0)
+            {
+                writer.WriteSilence(dataLength);
+            }
+            else
+            {
+                writer.Write(Enumerable.Repeat(sampleValue, dataLength).ToArray());
+            }
+        }
+
+        session.CompleteRecording(writer.DataBytesWritten);
+        await session.StopAsync();
+
+        Assert.True(new FileInfo(wavPath).Length > 0);
+        Assert.Equal(expectedAudio ? wavPath : null, session.GetRecordedAudioPath());
+    }
+
+    // 녹음 중의 기본 기록량을 빈 WAV로 오인해 저장하지 않도록 완료 전 조회를 거부합니다.
+    [Fact]
+    public void Session_Rejects_Audio_Path_Query_Before_Completion()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var completion = new TaskCompletionSource<object?>();
+        var session = new WasapiLoopbackRecordingSession("pending.wav", cancellation, completion);
+
+        Assert.Throws<InvalidOperationException>(() => session.GetRecordedAudioPath());
+    }
+
+    // 녹음 실패는 빈 오디오로 대체하지 않고 중지 호출에서 원래 오류를 전달합니다.
+    [Fact]
+    public async Task FailedSession_Does_Not_Return_A_Video_Only_Fallback()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var completion = new TaskCompletionSource<object?>();
+        var session = new WasapiLoopbackRecordingSession("failed.wav", cancellation, completion);
+        var error = new IOException("오디오 기록 실패 표본");
+        completion.SetException(error);
+
+        Assert.Same(error, await Assert.ThrowsAsync<IOException>(() => session.StopAsync()));
+        Assert.Throws<InvalidOperationException>(() => session.GetRecordedAudioPath());
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_testDirectory))
