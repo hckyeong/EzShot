@@ -170,14 +170,15 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void RecordingPage_Restores_Main_Window_Before_Save_Dialog_Preparation()
+    // 녹화 종료 후 목록 편집창을 열기 전에 메인 창 상태를 복원합니다.
+    public void RecordingPage_Restores_Main_Window_Before_Video_Editor()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
 
         var stopIndex = stopMethod.IndexOf("var segment = await session.StopAsync(CancellationToken.None);", StringComparison.Ordinal);
         var restoreIndex = stopMethod.IndexOf("RestoreMainWindowAfterRecording();", stopIndex, StringComparison.Ordinal);
-        var prepareIndex = stopMethod.IndexOf("await SaveVideoEditSourceAsync(", StringComparison.Ordinal);
+        var prepareIndex = stopMethod.IndexOf("await VideoEditorWindow.ShowAsync(", StringComparison.Ordinal);
 
         Assert.True(stopIndex >= 0);
         Assert.True(restoreIndex > stopIndex);
@@ -617,6 +618,7 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 외부 영상 열기를 원본 라이브러리 등록과 타임라인 편집창에 연결합니다.
     public void RecordingPage_Contains_Open_Existing_Mp4_Edit_Button()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml"));
@@ -629,8 +631,9 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("FileOpenPicker", code);
         Assert.Contains(".mp4", code);
         Assert.Contains("CreateMediaMetadataProbe()", code);
-        Assert.Contains("VideoEditSource.FromExternalFile", code);
-        Assert.Contains("SaveVideoEditSourceAsync", code);
+        Assert.Contains("VideoEditorWindow.ReadExternalAssetAsync", code);
+        Assert.Contains("AppServices.VideoLibrary.AddExternalAsync", code);
+        Assert.Contains("VideoEditorWindow.ShowAsync", code);
     }
 
     [Fact]
@@ -729,8 +732,8 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    // 정상 종료한 녹음의 유효 경로를 편집기와 최종 MP4 저장에 일관되게 전달합니다.
-    public void RecordingPage_Passes_System_Audio_Path_Only_To_Final_Mp4_Save()
+    // 정상 녹음의 유효 경로와 시간차를 보관한 뒤에만 임시 오디오를 정리합니다.
+    public void RecordingPage_Preserves_System_Audio_In_Library_Before_Cleanup()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync");
@@ -738,8 +741,12 @@ public sealed class RecordingOverlayWindowVisualTests
         var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
 
         Assert.Contains("var recordedAudioPath = systemAudioSession?.GetRecordedAudioPath();", stopMethod);
-        Assert.Contains("includeAudio: recordedAudioPath is not null", stopMethod);
-        Assert.Contains("SaveVideoEditSourceAsync(source, recordedAudioPath, systemAudioStartOffset)", stopMethod);
+        Assert.Contains("AudioKind = recordedAudioPath is null ? VideoAudioKind.None : VideoAudioKind.Sidecar", stopMethod);
+        Assert.Contains("AudioPath = recordedAudioPath", stopMethod);
+        Assert.Contains("AudioOffset = recordedAudioPath is null ? TimeSpan.Zero : systemAudioStartOffset", stopMethod);
+        var importIndex = stopMethod.IndexOf("await AppServices.VideoLibrary.ImportRecordingAsync", StringComparison.Ordinal);
+        Assert.True(importIndex >= 0);
+        Assert.True(stopMethod.IndexOf("DeleteSystemAudioIfExists(systemAudioPath);", importIndex, StringComparison.Ordinal) > importIndex);
         Assert.True(stopMethod.IndexOf("await StopSystemAudioRecordingAsync", StringComparison.Ordinal)
             < stopMethod.IndexOf("GetRecordedAudioPath()", StringComparison.Ordinal));
         Assert.Contains("string? systemAudioPath", prepareMethod);
@@ -805,13 +812,14 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 최소 녹화 길이 검사는 보관소에 원본을 등록하기 전에 완료합니다.
     public void RecordingPage_Rejects_Recordings_Shorter_Than_Minimum_Trim_Duration()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
 
         var minimumDurationIndex = stopMethod.IndexOf("segment.Duration < RecordingTrimRange.MinimumDuration", StringComparison.Ordinal);
-        var sourceIndex = stopMethod.IndexOf("VideoEditSource.FromRecording", StringComparison.Ordinal);
+        var sourceIndex = stopMethod.IndexOf("AppServices.VideoLibrary.ImportRecordingAsync", StringComparison.Ordinal);
 
         Assert.True(minimumDurationIndex >= 0);
         Assert.True(sourceIndex >= 0);

@@ -67,6 +67,13 @@
                         DisplayMemberPath="Name" />
                 </Grid>
                 <Button
+                    x:Name="OpenVideoEditorButton"
+                    Width="180"
+                    Height="32"
+                    HorizontalAlignment="Left"
+                    Click="OpenVideoEditorButton_Click"
+                    Content="영상 캡처 목록 · 편집" />
+                <Button
                     x:Name="OpenExistingVideoEditButton"
                     Width="180"
                     Height="32"

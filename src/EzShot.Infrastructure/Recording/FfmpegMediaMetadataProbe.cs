@@ -53,6 +53,18 @@ public sealed class FfmpegMediaMetadataProbe
         return FfmpegMediaMetadataParser.Parse(result.Output);
     }
 
+    // 보관소 등록 전에 녹화 MKV의 실제 길이와 스트림 정보를 확인합니다.
+    public async Task<FfmpegMediaMetadata> ReadRecordingAsync(string inputPath, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
+        if (!string.Equals(Path.GetExtension(inputPath), ".mkv", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("녹화 MKV 파일이 필요합니다.", nameof(inputPath));
+        if (!File.Exists(inputPath)) throw new FileNotFoundException("녹화 원본을 찾을 수 없습니다.", inputPath);
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = await _runner.RunAsync(_ffmpegPath, $"-hide_banner -i {Quote(inputPath)}", cancellationToken).ConfigureAwait(false);
+        return FfmpegMediaMetadataParser.Parse(result.Output);
+    }
+
     private static string Quote(string value)
     {
         return $"\"{value.Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
