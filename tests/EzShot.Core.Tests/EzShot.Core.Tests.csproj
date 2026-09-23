@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\EzShot.Core\EzShot.Core.csproj" />
+    <Compile Include="..\..\src\EzShot.App\Views\ImageEditorUiCatalog.cs" Link="App\ImageEditorUiCatalog.cs" />
+    <Compile Include="..\..\src\EzShot.App\Views\NumberBoxDragState.cs" Link="App\NumberBoxDragState.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureForegroundException.cs" Link="App\ScrollCaptureForegroundException.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureOperationException.cs" Link="App\ScrollCaptureOperationException.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\ScrollCaptureProgress.cs" Link="App\ScrollCaptureProgress.cs" />

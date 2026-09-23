@@ -24,7 +24,7 @@ function Get-ArchiveSourceFiles([string] $Directory) {
             if ($item.Name -in @('bin', 'obj', 'TestResults', 'prerequisites') -or $item.Name.StartsWith('.')) { continue }
             Get-ArchiveSourceFiles -Directory $item.FullName
         }
-        elseif ($item.Extension -in @('.cs', '.csproj', '.xaml', '.manifest', '.ico', '.png', '.jpg', '.json', '.pubxml', '.ps1', '.iss', '.props', '.targets', '.txt', '.md', '.resx')) {
+        elseif ($item.Extension -in @('.cs', '.csproj', '.xaml', '.axaml', '.sln', '.manifest', '.ico', '.png', '.jpg', '.svg', '.ttf', '.otf', '.json', '.pubxml', '.ps1', '.iss', '.props', '.targets', '.txt', '.md', '.resx') -or $item.Name -eq 'LICENSE') {
             $item
         }
     }
@@ -42,7 +42,7 @@ $archivePath = Resolve-SourceArchivePath -Path $OutputPath
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "대응 설치 파일이 없습니다: $installer" }
 if ([IO.Path]::GetExtension($archivePath) -ne '.zip') { throw '소스 묶음 출력은 .zip 파일이어야 합니다.' }
 $sourceFiles = @(
-    foreach ($name in @('src', 'tests', 'scripts', 'installer', 'docs', 'third_party\sharex', 'third_party\ffmpeg\licenses')) {
+    foreach ($name in @('src', 'tests', 'scripts', 'installer', 'docs', 'third_party\sharex', 'third_party\sharex-image-editor', 'third_party\ffmpeg\licenses')) {
         Get-ArchiveSourceFiles -Directory (Join-Path $repoRoot $name)
     }
     foreach ($name in @('EzShot.sln', 'Directory.Build.props', 'global.json', 'LICENSE.txt', 'NOTICE.md', 'SOURCE-BUILD.md')) {
@@ -56,7 +56,8 @@ $metadata = [ordered]@{
     Installer = [IO.Path]::GetFileName($installer)
     InstallerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
     ShareXCommit = 'df5097520dffbfa1997d6556e38a6a6fb25a9fa5'
-    ApplicationBinaries = @('EzShot.App.dll', 'EzShot.Core.dll', 'EzShot.Infrastructure.dll') | ForEach-Object {
+    ShareXImageEditorCommit = '651b1d8de4bc1f874790870560314670cd038684'
+    ApplicationBinaries = @('EzShot.App.dll', 'EzShot.Core.dll', 'EzShot.Infrastructure.dll', 'EzShot.ImageEditing.ShareX.dll') | ForEach-Object {
         @{ File = $_; Sha256 = (Get-FileHash -LiteralPath (Join-Path $publishPath $_) -Algorithm SHA256).Hash }
     }
 }

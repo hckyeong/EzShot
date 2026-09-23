@@ -7,6 +7,12 @@ public sealed record ScreenshotHistoryItem(
     bool ClipboardCopied,
     DateTimeOffset CapturedAt)
 {
+    // 원본과 별도로 보관한 마지막 확정 편집 결과이며 기록 삭제 시 함께 해제됩니다.
+    public byte[]? EditedPngBytes { get; init; }
+
+    // 목록 표시와 출력에는 확정 편집 결과를 우선 사용합니다.
+    public byte[] DisplayPngBytes => EditedPngBytes ?? PngBytes;
+
     public static ScreenshotHistoryItem Create(
         string captureMode,
         byte[] pngBytes,

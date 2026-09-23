@@ -78,7 +78,7 @@ public sealed class FfmpegPlaybackSpeedTests
         Assert.DoesNotContain("-c:a", args);
     }
 
-    // GIF 배속이 출력 프레임률과 팔레트 처리에 앞서 적용됩니다.
+    // GIF 배속을 출력 프레임률 처리 전에 적용하고 팔레트 디더링을 끕니다.
     [Fact]
     public void GifSpeedPrecedesOutputFrameRate()
     {
@@ -86,6 +86,7 @@ public sealed class FfmpegPlaybackSpeedTests
         var args = FfmpegCommandBuilder.BuildGifFromEncodedInputArgs("in.mp4", "out.gif", Rect, quality, Full, 1.37);
         Assert.Contains("trim=start=0:duration=10,setpts=(PTS-STARTPTS)/1.37,fps=12", args);
         Assert.Contains("palettegen", args);
+        Assert.Contains("paletteuse=dither=none:diff_mode=rectangle", args);
         Assert.DoesNotContain("atempo", args);
     }
 

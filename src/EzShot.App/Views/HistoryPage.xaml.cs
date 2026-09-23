@@ -44,9 +44,11 @@ public sealed partial class HistoryPage : Page
         RefreshHistoryState(selectLatest: true);
     }
 
+    // 편집 결과 교체 시 현재 선택을 유지하고 새 캡처 추가 시에만 최신 항목을 선택합니다.
     private void HistoryItems_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        RefreshHistoryState(selectLatest: true);
+        RefreshHistoryState(selectLatest: e.Action != NotifyCollectionChangedAction.Replace);
+        if (e.Action == NotifyCollectionChangedAction.Replace) _ = UpdateSelectedItemAsync();
     }
 
     private void HistoryPage_Unloaded(object sender, RoutedEventArgs e)
@@ -116,11 +118,12 @@ public sealed partial class HistoryPage : Page
         await LoadPreviewAsync(item, requestVersion);
     }
 
+    // 기록의 마지막 확정 편집 결과를 미리보기로 읽습니다.
     private async Task LoadPreviewAsync(ScreenshotHistoryItem item, int requestVersion)
     {
         using var stream = new InMemoryRandomAccessStream();
         using var writer = new DataWriter(stream);
-        writer.WriteBytes(item.PngBytes);
+        writer.WriteBytes(item.DisplayPngBytes);
         await writer.StoreAsync();
         await writer.FlushAsync();
         writer.DetachStream();
@@ -229,6 +232,7 @@ public sealed partial class HistoryPage : Page
         _isPreviewDragging = false;
     }
 
+    // 선택 기록의 마지막 확정 이미지를 복사합니다.
     private async Task CopySelectedItemAsync()
     {
         if (HistoryListView.SelectedItem is not ScreenshotHistoryItem item)
@@ -236,7 +240,7 @@ public sealed partial class HistoryPage : Page
             return;
         }
 
-        var copied = await AppServices.Clipboard.CopyPngAsync(item.PngBytes);
+        var copied = await AppServices.Clipboard.CopyPngAsync(item.DisplayPngBytes);
         HistoryStatusText.Text = copied
             ? "선택한 이미지를 클립보드에 복사했습니다."
             : "클립보드 복사에 실패했습니다.";
@@ -259,6 +263,7 @@ public sealed partial class HistoryPage : Page
             : $"{selectedItems.Length}개 캡처를 삭제했습니다.";
     }
 
+    // 선택 기록의 마지막 확정 이미지를 PNG로 저장합니다.
     private async Task SaveSelectedItemAsync()
     {
         if (HistoryListView.SelectedItem is not ScreenshotHistoryItem item)
@@ -300,7 +305,8 @@ public sealed partial class HistoryPage : Page
                 return;
             }
 
-            await FileIO.WriteBytesAsync(file, item.PngBytes);
+            var current = AppServices.History.Items.FirstOrDefault(candidate => candidate.Id == item.Id) ?? item;
+            await FileIO.WriteBytesAsync(file, current.DisplayPngBytes);
             HistoryStatusText.Text = $"{file.Name} 저장이 완료되었습니다.";
             OpenSavedFolder(file.Path);
         }

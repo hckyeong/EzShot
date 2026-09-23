@@ -1,0 +1,2234 @@
+[
+  {
+    "path": ".ai/skills/publish-release/agents/openai.yaml",
+    "sha256": "33DDE696D4854EC3D5029AFCC2FCE4D6FBA91BEA583F07C210C089B8321FA424"
+  },
+  {
+    "path": ".ai/skills/publish-release/scripts/bump-version-commit-tag.sh",
+    "sha256": "B50A3BF6338DE393D91855426C355408C4ED8F71BA465E3240354D449538A0F8"
+  },
+  {
+    "path": ".ai/skills/publish-release/scripts/run-release-sequence.sh",
+    "sha256": "5E7A294A97FEDC70F2A6220A0733DC33B4D32B0D453130AEB30CC56F7BD0C372"
+  },
+  {
+    "path": ".ai/skills/publish-release/SKILL.md",
+    "sha256": "D241530967EEA152F23A219DF2C568D66686AF99C2121B4F748B4D1D107CB4D9"
+  },
+  {
+    "path": ".ai/skills/run-maintenance/SKILL.md",
+    "sha256": "E87F9C181F0489AB07FBD625E40F18ED3F28C28B351E86C840FB0EE6DFEDBCE7"
+  },
+  {
+    "path": ".ai/skills/update-changelog/SKILL.md",
+    "sha256": "FC6523B93C1E9D7CC9B2C19666506A18E77FDABA6384E93ACC035D1ADB35E4B3"
+  },
+  {
+    "path": ".editorconfig",
+    "sha256": "3ADA20E879EF54A52E32B39D1672883DD7AB3181A1C0FA32AE7A33A1987AE60A"
+  },
+  {
+    "path": ".gitattributes",
+    "sha256": "A4A4514440CB582417018E004CDD2839E71ECD24B80C65C6E1D7D73C732FB40D"
+  },
+  {
+    "path": ".gitignore",
+    "sha256": "48BBEFF8787C7CE0C90A9BA27C89CBA195A0FAEB9F668F97F8B7902B8CC887A2"
+  },
+  {
+    "path": ".vscode/launch.json",
+    "sha256": "D85CCA8D53BE8E914A41D97B7B539382813EA2773F7C4B605F8EC36EF6DF04CC"
+  },
+  {
+    "path": ".vscode/mcp.json",
+    "sha256": "A10BB6AEA6ADAE0FED82ED912FDEBA2149B02EC1C601CFC307C4C2D2B62AD1C7"
+  },
+  {
+    "path": "Directory.Build.props",
+    "sha256": "FC2C5AA435957FC545931F7F604E519439A97F1095F3B6C4F35DB0EC8A9D3BFA"
+  },
+  {
+    "path": "Directory.Packages.props",
+    "sha256": "0605F270B512000A257F27849F447D72629AB91B8E4CF3B762088190DBC38AE4"
+  },
+  {
+    "path": "docs/CHANGELOG.md",
+    "sha256": "C68431233A7E645F288F45AECD3D9EEFAA01862CDD6897B5F35C9D796C1E674A"
+  },
+  {
+    "path": "LICENSE",
+    "sha256": "605E9047A563C5C8396FFB18232AA4304EC56586AEE537C45064C6FB425E44AD"
+  },
+  {
+    "path": "PORT_STATUS.md",
+    "sha256": "73ED21CB7EF4DFD74DAF26359FB99465EE3EB13F527C7858015F5C19E135CF1B"
+  },
+  {
+    "path": "README.md",
+    "sha256": "7392D83FE31FE9F7D5DE5D25EA90265E48879CB0EC685FD3AFFE13B47D0E20B8"
+  },
+  {
+    "path": "ShareX.ImageEditor.sln",
+    "sha256": "4C538DC15E6A20B124073F223E97342ED7AC8274DB0A07C8098277B0AEAE6D0F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/App.axaml",
+    "sha256": "BB925C200E6937809001903DE2A0ECB50EE4F8E7815BB3818BA81F4C76FA2282"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/App.axaml.cs",
+    "sha256": "B326ACF55767B4A1DE94B1129A951FD9A7F84C5A202363C81E65F5A70A5E993A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/app.manifest",
+    "sha256": "187C2BDB0B77F1829841B70A7F20D253F5B5AD4B99A80929AD83F7F32A438C5E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/Assets/Sample.png",
+    "sha256": "018C1D9B2305F8FB6F1E55A0B7B18AB2F36C828743864364D6D8EFA54FAE000B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/Assets/ShareX_ImageEditor_Icon.ico",
+    "sha256": "269C883FE807982E1D2D3D74D497DE32FC7102EF8C74DEB3495DB75134B3D35C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/Assets/ShareX-ImageEditor-256.png",
+    "sha256": "55E49B38F053AE6C0D76AE5B975E7A5AAE96C48F09DD798E064F2C31554CF6AB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/Program.cs",
+    "sha256": "B40EBFBB560D4D6C0305737DFF694A0B6EFBE6214B854ED350B28B25F312787B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor.App/ShareX.ImageEditor.App.csproj",
+    "sha256": "C3C1B402221A1F2FEDC4810B4DA7485A5050D87CBAE6C89E524609443FB71E3C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/closedhand.cur",
+    "sha256": "D367EE0A4C16C7CEBFDBF92C97A72FF63878E7F8BE176AC8C5EDE75A2265EC52"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/Crosshair.cur",
+    "sha256": "709962AF7232CFA31F12A079538D0011FF6FC5EAC3E7A883E52D4ABD74A361BF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/emoji-catalog.json",
+    "sha256": "9082E53575F0FE36B8ED95F4A693B076B8B697C4F0D81E8C8D8B49E2D95B7B47"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/Generate-LucideIcons.ps1",
+    "sha256": "E95B8A036083929020D7F20C2B5BAB1EE84311E4EE8919C9D88493B93CB67C06"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/lucide-codepoints.json",
+    "sha256": "F8FBA7593EA97314AEE2427B1C86E770CD540554E54A36048F330F4AA9D63FA7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/lucide.ttf",
+    "sha256": "B4107288682521DE88052E81B9E0E4CECF136850583EEC96AC86F308C903DF07"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/openhand.cur",
+    "sha256": "080627FA359156339E79F118FA66A6937F09FF679FE87E8AFA473B95C8168D35"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Assets/Sample.png",
+    "sha256": "018C1D9B2305F8FB6F1E55A0B7B18AB2F36C828743864364D6D8EFA54FAE000B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Abstractions/IAnnotationToolbarAdapter.cs",
+    "sha256": "C7C43CE5CD069232136A1359030905EE80558507FDDE2819819C76CB2C1EEF8A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/AnnotationCategory.cs",
+    "sha256": "A32F911E8626024CC340F9DB0F2AEA92CAB3764B1E6347DF985CC2F823E78DA5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/ArrowStyle.cs",
+    "sha256": "C4AD7414BACA229AA50D6D07460A934A4D4A0AFBA7EB36A5A69C6B08342B3568"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Base/Annotation.cs",
+    "sha256": "F105585E43E0BD62E1AC8C978692B4C65B62C38042865CB07A67AF7D48AF06F7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Base/IPointBasedAnnotation.cs",
+    "sha256": "7AAB9E9306C357E48FE45BAB013CA1133B124262816DB9E9EE5E174F23B0ADE5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/BorderStyle.cs",
+    "sha256": "DCBCAA1FEFF3B1EAD3E7526B543A390893F8DDF07880F3AC2EC0F317FDC7D4AE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/CursorType.cs",
+    "sha256": "6FDBCDB7E2C4465DF67E3D10A976767872F92169F4A716D2740974137E301327"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Effects/BaseEffectAnnotation.cs",
+    "sha256": "B7AB233D57C759C52313CE5D53F8405AED638A1FFF04240064A177D4E36458D3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Effects/BlurAnnotation.cs",
+    "sha256": "C535DA3C099E40030288019EEF3338ED5C95DBCF76961B6663B96E7EC28C2248"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Effects/HighlightAnnotation.cs",
+    "sha256": "16DEFA11506AE2C330B9E328FE62E9947395ABC5D98738C1AB5EB7ACB08E5D24"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Effects/MagnifyAnnotation.cs",
+    "sha256": "630E634FA4FFB7F854C262A1DAA45E32135B7D4DF2CADC79B4C6BCF96F9AD2AE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Effects/PixelateAnnotation.cs",
+    "sha256": "63C0E1E29029737548A4746E687F4E1A98A578E1792B1118D32FF749A3A6A498"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Effects/SpotlightAnnotation.cs",
+    "sha256": "A18D514E54F50F6D68638988E80219AE0441F22E47A0BF6408A76D070A53E83B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/ArrowAnnotation.cs",
+    "sha256": "346ABC21D0E961320776AEBBD13A0D72CAC0A90CD867AF71EAF71EBD248DAE6A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/CropAnnotation.cs",
+    "sha256": "3F8A9DB9A20E77EC4F705F8DEC4F6A6F44CDF326048AA3C6987E32633205C08A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/CursorAnnotation.cs",
+    "sha256": "944EC6658E461CC155F48367AFB7C6940DA156ABF76438811448C1B198C26920"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/CurvedSegmentHelper.cs",
+    "sha256": "9152530C4DC28AEC606642D0D1B2B3F85E16C83F2DADF081A7A1862E7F50C9F2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/CutOutAnnotation.cs",
+    "sha256": "AF43294FEB8700F139E3095240A27F863E4789A10E13B1C5955923C0BD981E48"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/EllipseAnnotation.cs",
+    "sha256": "2CB4D1BE79DCDD62D7E439E89FDCCF518C91E46CCAA4B59C1D9A90EA2E5A95E5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/EmojiAnnotation.cs",
+    "sha256": "A5A6DAC0C1D667C2C54C8C7E5AA87785C95A0E64CAECE117908609CDD883134B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/FreehandAnnotation.cs",
+    "sha256": "8D2B2C8DD193AADC81180DF57198898C0905B06B05C247D156D4ED4C8D313F20"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/ICurvedSegmentAnnotation.cs",
+    "sha256": "50A6EB68AD40AE03E559A7CC14B3F578B2BE888F5AFC9A8B1A89F8F6397B5F9D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/ImageAnnotation.cs",
+    "sha256": "BDF5902A6491F1B8C437E61F2C94DC7FCAA2BDC0E3652E3623F699F95AD429F9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/LineAnnotation.cs",
+    "sha256": "157B9CF6E44932CFC1758292E82C1415547A7881AE6F6153F5D72A5D2DB9CBFE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/RectangleAnnotation.cs",
+    "sha256": "1029F55858CBE141FC8B76E12A4D7A662C95169CB42F9EDF82C8235FC7FAC877"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Shapes/SmartEraserAnnotation.cs",
+    "sha256": "5FE67CADC5477F64AA0FC003C81A8329E4E8DD762EBDC84B7B9B74AE836F8091"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/StepType.cs",
+    "sha256": "924EE7BAD318B3724E16B9A484B634F13E5AD9F76AA0130836C27BEF0859DF47"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Text/NumberAnnotation.cs",
+    "sha256": "7CE18DE7FA842AF3FFFC8D2F42CA605A8EC49091E93575F2AF551B1F3BB08869"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Text/SpeechBalloonAnnotation.cs",
+    "sha256": "ECDE30C53DD91AB8C5A3795ACE65B45B892080CDE70410641FFE66FB95403C9F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/Text/TextAnnotation.cs",
+    "sha256": "AB02EB58A03D08E9B15F6423DB3F1C49887CE0ABF3A872A656AEA314D6BFCDF6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Annotations/TextHorizontalAlignment.cs",
+    "sha256": "60725ED8447C958F5FFCEE06E18B6684CDA3D34A119BA89B84DC419E545A2FFA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/BackgroundRemoval/BackgroundRemovalService.cs",
+    "sha256": "B87F42367AB3E8A973C8C10A28B8DF6333A89DE6B174A33C33B47DA3B146CE63"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Editor/EditorCore.cs",
+    "sha256": "9137676838FB5A04C7DA52043A0ECEF45DDCE7176D75A8A5313DE3B749A4F43B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Editor/EditorTool.cs",
+    "sha256": "512D2B18E2A873CF70EC8BFDBB82EA1A8EB0DA00EDEDCCE1FD74CD95FA34F6E0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/History/EditorHistory.cs",
+    "sha256": "E9B98E70963CD6B79B892D1AAB0D129BFB0E8371071283BBEEC413487BEFF07D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/History/EditorMemento.cs",
+    "sha256": "F190F697B09CF0EAA766F971A054E49E6DD3B59D8F8986158A751795273D38ED"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/IconConversion/IconConverterService.cs",
+    "sha256": "7579C5385B0B684C3E762DE0A1F3CAE05ABE6464BB92752839013F94631DE569"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageComparison/ImageComparisonResult.cs",
+    "sha256": "6E588FB0CCDA26859EEBDF3FB31AA456C16F8F32D82C8B9D57F17C031CD93B7B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageComparison/ImageComparisonService.cs",
+    "sha256": "C793E5B552AA31B79229202CC63E43ADB91C4775F181B6936C7B30B96E434F68"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/AdjustmentImageEffectBase.cs",
+    "sha256": "8F7477EC62A5606E751869DF3BB4FFC140B22226ED6658ECC4A6897914409775"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/AlphaImageEffect.cs",
+    "sha256": "C5F8D21A0B15B7753F65AE7E58E75214FA7A10795F957D346EC5AE117C2FDEB9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/AutoContrastImageEffect.cs",
+    "sha256": "A51C2EF245937C2F23239ED5F390DE4403B7592002F97BBFB647E33D278FFEFA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/BlackAndWhiteImageEffect.cs",
+    "sha256": "5609FBB014C574D1C33276386E211BE903F3B505FD47BB9A75379E616E2DE657"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/BrightnessImageEffect.cs",
+    "sha256": "E96E033E9D018A88A377641169BF5EC6CE22FC9C6E90E4B5EBE7B32C8EB76E1B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ChannelSwapImageEffect.cs",
+    "sha256": "AEAFC99A0FBB2DA6EC450E5C18C15CCCFED3F595BA902CABD2A213ADF079FF9C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ClarityImageEffect.cs",
+    "sha256": "DC584B2999BD7090E7A161CCCCEDC46928F717EDE7AFD2E1EC107B00C19510B2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ColorBalanceImageEffect.cs",
+    "sha256": "CA39346772854C3ABCFC428BAC2339B6C0F7AE4FC8079B51B2323E046F11432D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ColorizeImageEffect.cs",
+    "sha256": "439E0F92E3EB2585E8E97307BEF7320E8D0070F802E595C2E4BEB003463DA0E5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ColorMatrixImageEffect.cs",
+    "sha256": "D2AA75A4980640F84E8E36BF142E02A9859C2F94F6F059994686A0F33A333376"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ContrastImageEffect.cs",
+    "sha256": "6B4E02610951CE0E91933B3B327AC8EC921C8F443924F56009A6079E27A641F0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/CrossProcessImageEffect.cs",
+    "sha256": "742F649AF09A72CFA3063433422867F07CF8EB8FFEF8A7A90054D72DA90BCDD8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/DehazeImageEffect.cs",
+    "sha256": "F798F48F348FC68874657D1A076DD70EDD5E6B3F89B35EFDEC9772E2785ED412"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/DuotoneGradientMapImageEffect.cs",
+    "sha256": "7157F89EB7ADA0E098442E06E5A285CF248A81560EF32EAE227AACD384DBE705"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ExposureImageEffect.cs",
+    "sha256": "57AE39A49E7EF07E02537FB854FD8325CB65ECC0591FBA58C66B0900995842C9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/FilmEmulationImageEffect.cs",
+    "sha256": "96B9B1C33CECF291407769B39B5290C5FC93DF1F057B68F8E7EA60CF909DE33F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/GammaImageEffect.cs",
+    "sha256": "788ABC1C9B1939DB0DD1307A16492043B0244B01A45A0DFE7EDC12AD0BDA67D4"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/GrayscaleImageEffect.cs",
+    "sha256": "4DB07DB840CD9F288DDDBB537D3923A5D0845BA24A80C8C382A5E4B1628450E5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/HueImageEffect.cs",
+    "sha256": "3E466B451AC3DEDA228338334A9FD5EB011ED615FCF0714DF65A36F43D8B2B03"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/InvertImageEffect.cs",
+    "sha256": "9A7CDD712BB337D5CDE61C623BF0554E8067C39B9B15B7A8B236847AECD8A3E8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/LevelsImageEffect.cs",
+    "sha256": "5B66CE6EC347A838B8BECCC7551470EA8359BEA6CFB1824329C6FEFAAE4F5459"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/LomoImageEffect.cs",
+    "sha256": "2D57B2C9FB73E0B72DA760CFFD07EF003401CB3DECB4C4E6D3EB167EFCB96A8C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/PolaroidImageEffect.cs",
+    "sha256": "8C5A9F19F435D608E317EB0D3197E129D77DDBC24768E9EED3DDD3C8B65AAA2F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/PosterizeImageEffect.cs",
+    "sha256": "3B8AA3AE148E391F2EE53A194876E43276099F77ABD2DE5784C6299C381D8593"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ReplaceColorImageEffect.cs",
+    "sha256": "88FC11B4AE47CE3F545B16BE02FA1EDBD1E7A05E11D7E01F42BCA8DAAD124FF3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/SaturationImageEffect.cs",
+    "sha256": "2220D0FF18857575CE2BA16C6B0F30BE1933A3DDD9B0820F6E638C65176A6118"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/SepiaImageEffect.cs",
+    "sha256": "9BE9C0F64D6794A9F26161382D819E5DC9C828B6FCC0D9095EBCF3CDCB6CD205"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ShadowsHighlightsImageEffect.cs",
+    "sha256": "269BD2130E5A8C11ED7950E83C3EA8286EB65B9BB5418480031D34E58638C7B5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/SolarizeImageEffect.cs",
+    "sha256": "BD7582551FD3CBBD66E806EE455A30B264C12A77F5E3BEE21D1D07C6A3D41504"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/SplitToningImageEffect.cs",
+    "sha256": "F7B1E19E27A7898B6CC663A2B86D385EF57774651D8B95242A76A15B49B649AC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/TemperatureTintImageEffect.cs",
+    "sha256": "A426D218D8D6AE558E960932ACBEC1F5BBA9CEC7BFC9251E2BE6360A79F0681A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/ThresholdImageEffect.cs",
+    "sha256": "52566B581CD8FD55AB16DF9D42F5AF79373377D4DA57DF8ACBCD9D07C7D2E337"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Adjustments/VibranceImageEffect.cs",
+    "sha256": "6673168A88610EBAA457B96F01B3397C09407C10EF7C62792ACC843788DCA50B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/ConfettiImageEffect.cs",
+    "sha256": "726F6E11CB604DB60B1FB56040332227332C51B4E6121500EE271C273AC6BF6D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawBackgroundEffect.cs",
+    "sha256": "E1F832947DDB27D49D7309BBD68A0F71D1BF95F6D8F9AD9A7E8929FE08C9EE69"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawBackgroundImageEffect.cs",
+    "sha256": "D918AE42EAFF362DEB902C349E36B67F04CE064F86D82FC64CA719937F90737E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawCheckerboardEffect.cs",
+    "sha256": "461000BB5A8BBDC829988DF60AD3B19A3B6FA0EF1DC584B263BD1FE1D290D2AD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawImageEffect.cs",
+    "sha256": "5F7AADDA90E43D60BE0B8C9CDC04B2CFDDC3D4335DB22A9CEB8EF1B733CED231"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawingEffectHelpers.cs",
+    "sha256": "A1D298FEAC14D695CEC60703A3C422F008649C23A2C402082895873E3D955F81"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawingEnums.cs",
+    "sha256": "DC03A48EDA2086A50969F18FA3781E6ABDEE0939291B6C096097F3A5DBE77A3D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawLineEffect.cs",
+    "sha256": "4E962B1CFDFCFE6869B369D2415342CF77A3DD4CED28AE2E24AFCDBB11F754B2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawParticlesEffect.cs",
+    "sha256": "D4A419691E5D3E6E076D9CB9937EE3912044FFDFD0276C3A0AD8967F6E8BD352"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawShapeEffect.cs",
+    "sha256": "821CAF8450A57A934D4EAB65271BF92B5AD404044D1308515A1C412B1D536437"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/DrawTextEffect.cs",
+    "sha256": "6CDBD37B00E0D30C71841DB4EB9F8564C9E8726442DAD41133797421B0F9E252"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/FakeCursorImageEffect.cs",
+    "sha256": "B0B586D7D2269DAE8FA44098D668E8C727E2B30F849F68DBC8F000727E900306"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/GradientOverlayImageEffect.cs",
+    "sha256": "6437BC62A70CA82B675781119BD164E218947021CCB8EA8252063AD04CF52484"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/SnowflakesImageEffect.cs",
+    "sha256": "B83B8F84993935526CA4055171D79DCF894041C4A4DFF3031DA63D1D1184C464"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Drawings/TextWatermarkEffect.cs",
+    "sha256": "65567991E3711EE43CE1AB21F253C0234BADB27D4CC9034F0F259B10C498F7CF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/EffectExecutionMode.cs",
+    "sha256": "936B22E54A32F720E75242A77430F6AA7582AEFF4106E4A383DD0F67DE1CA337"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/AddNoiseImageEffect.cs",
+    "sha256": "D64059BCDC333879989E0035F90EBE10A58EF6104B501F78BEA68BC42A2ECFD8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/Anaglyph3DImageEffect.cs",
+    "sha256": "F127DECE16FF76538C49B5DBE3EB791C87955533E1E2AC9AF6A8C6B0F2E4E19F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/AnamorphicLensFlareImageEffect.cs",
+    "sha256": "DCB802ECE48CD3CEBDC6E6205ED6EE804A6529C722B305A4E4FF5554719FDE0A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/AnimeSpeedLinesImageEffect.cs",
+    "sha256": "91E8759BEE5E8D9048288AB71636585371E3AC505EBFC0043C3035CD9BBEE58D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ArtDecoBorderImageEffect.cs",
+    "sha256": "A2F7A6B499AFD819D8A5F3A06C3B14FE704F71074815A314A308389E10270A16"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ASCIIArtImageEffect.cs",
+    "sha256": "8E7D7AAD477CF9F70059BAF44670FF7F435DB9F3EC45D0A876529E881D8EDB61"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BevelImageEffect.cs",
+    "sha256": "4B6D3EB0EC84E4EAAB0CA5C4C1EE47C7D48F5249BFE7F781D02C676C0076DD0B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BlockGlitchImageEffect.cs",
+    "sha256": "9D42D3F0A18C26255F4DC9802FBBC6C777391AFAF926CC9FAD263632F474BFDC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BloodSplashImageEffect.cs",
+    "sha256": "45D8AC44A2AA19657EF8ADFF9D1328C492356D3194985F012D84C68EE0C88DA1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BloomImageEffect.cs",
+    "sha256": "FC66708CF8A43E0BFACAE7243D501DF8B5FC257C1F17F037B5A59AC16A30E1DA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BlueprintDrawingImageEffect.cs",
+    "sha256": "070F55C54DB2C370667215EA69A919B51553567B5C9045A1D5D2EB231566D6C2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BlurImageEffect.cs",
+    "sha256": "68E445120F11C3DF896073651E6F9B2B876BC411D7576AD40B2125938ECC4814"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BorderImageEffect.cs",
+    "sha256": "59FCE62C9D480C89D105736BEEF2E9F7C21E01334C395EE47F88091B3C016474"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/BrickWallBorderImageEffect.cs",
+    "sha256": "ABA0DBE4E34631698C371D590F407D8E3D39245ECC39A87091163B224E8799AB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CandyCaneBorderImageEffect.cs",
+    "sha256": "AC2B54C3889C0CED142DE7C49235D839497B74C876BB736D99168BA2A7ED330A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CartoonStickerCutoutImageEffect.cs",
+    "sha256": "72B498F28F29D71F995E1BE1C38B9A8E43DAAB89E75DAED9D2642590270A3D26"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CelticKnotBorderImageEffect.cs",
+    "sha256": "F9396F87630FECB2988432289604A58103AC916CB1F570026AA5E8F808C719CC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ChainLinkBorderImageEffect.cs",
+    "sha256": "76FEDC5889459CAA6145363A47258F642E8366745F12CEEFC5115381D92054CE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ChalkDrawingImageEffect.cs",
+    "sha256": "38B71E08508A057314124BD5EB71951446B14363B7B8BA98AA811D8E83362759"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ChromaticAberrationImageEffect.cs",
+    "sha256": "1EB5D33680C11F807302DCC4D6DEA5FCC12FCCCFBB23F3FD5A5D6120EE030383"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ChromeMetallicBorderImageEffect.cs",
+    "sha256": "23DCCA3F1576803276D56BFFB340F4CDAAADEFE146FCCAFBEAE82CCD1E169F09"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CircuitBoardBorderImageEffect.cs",
+    "sha256": "152F68023F07BAF5FB661A2040CE18578778A39157FF24B75F7158E8677AED97"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ClaymationTextureImageEffect.cs",
+    "sha256": "0546DFECBB17F87BE3E7DF88EF50352517095FF28C3DD3EB6B903344B3693B17"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CloudsImageEffect.cs",
+    "sha256": "370AD770A1BE73B313FA2242BFD401A8AB6E2803D7DD6418024C14D519398FF5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ColorDepthImageEffect.cs",
+    "sha256": "1911EFA6B8C68F9AF907D17CBEB5388C35F3F203A4A930F09B6FC5843915C574"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ColorHalftoneImageEffect.cs",
+    "sha256": "904DABD09E96DC09AF46A810A8A31EEEE451EA0E72DB8ADB9737419E3F4717E1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ColorSplashImageEffect.cs",
+    "sha256": "AC3B3C05B621C8A4D88DBBA8F9D2E532594DC86E24CFE121AC065965813CFB6C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ConvolutionMatrixImageEffect.cs",
+    "sha256": "A298BC6B307638959441C6782BC663B841BC9B5C19EDE3D948A4309EDE71FF62"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CrimsonBorderImageEffect.cs",
+    "sha256": "FDD75CB942AD66E81CA2F7BC240B791247FB41F0DF52C4328FD209084112FC5F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CrosshatchImageEffect.cs",
+    "sha256": "03B87F833DAE361229BC67A9AFE81861D653E0E8BFBF28A0B21D0A8939F5E453"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CRTImageEffect.cs",
+    "sha256": "8FFB8A554E41CB748F28D3FD17FCFA899A22090FD28B7CD5945DBB7291810F47"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CrystalizeShardsImageEffect.cs",
+    "sha256": "BA8875C6F3E3CD1B85DA2A007A2C106692455BD31808137F65CD256B3F9C0FBE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CrystalPrismImageEffect.cs",
+    "sha256": "7182FADE21B9911AE47BEAA6A7E74F7448A416F2C172991789936D13AD012A5A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/CyanotypeImageEffect.cs",
+    "sha256": "D605BB6DA84F48308C4F6F37618FF5CBC854E650FB01BA4DF14DC6B24C895083"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/DatamoshSmearImageEffect.cs",
+    "sha256": "1B01D17006D6F21894E31C6903C54404C946EBC7FDA5780C419F503EF34482B9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/DiamondPixelateImageEffect.cs",
+    "sha256": "4A801AA69A99D74550599CBE2EEA0B6A66849BEAD688A9C8E15A1552237698A6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/DisposableCameraImageEffect.cs",
+    "sha256": "57AC5EE2CE115661AE47D494E0E923D0054515553DD1E81EEDFB00BA436FA533"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/DitheringImageEffect.cs",
+    "sha256": "D94DED56086A776C58C5A32386C556256D755025130E020039A82F7A8342009E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/DotMatrixImageEffect.cs",
+    "sha256": "6C88DB7D8458DBB076EEB876787B80AAD791386669C4E6F26711019965764DB9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/DoubleExposureImageEffect.cs",
+    "sha256": "87ED36C365C5A4BD07F7E01BB541A9B9F51508C4ABCFF3B8C496A0208B0A4779"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/DreamGlowImageEffect.cs",
+    "sha256": "1996341F3CBD9DB45E227EB082F38B98BC7FBEBFD878911F58A05D6E2E5EA182"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/EdgeDetectImageEffect.cs",
+    "sha256": "861095EB68EF73EE006FD581A346227FF0E74EEBB237C7B2C14ACA6A2304C7DE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/EdgeFeatherImageEffect.cs",
+    "sha256": "C7C2FB38FC80AA0F5611BD9710310DCE978179910F7D4ECA72B87AC7A826E498"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/EmbossImageEffect.cs",
+    "sha256": "2EFEA040CBC9DC21D5F87554B69448CB7ABA749E6C5DC571AE06F9FFE24478EB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/EmbroideryImageEffect.cs",
+    "sha256": "3679D12AC66E1B874FBC61CF5641DB9CA00EE0E27625440984D6CC9479BEFD44"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/EngravingImageEffect.cs",
+    "sha256": "022B0622022B5752E2D72E9F7449A4089801F4F2F59A9D7C600C191FE8B3CA68"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/EtchedGlassImageEffect.cs",
+    "sha256": "49417A1A4D1998A949D31A04C7AB59696BAB86D393450D750C9D0325FB551150"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/FakeHairImageEffect.cs",
+    "sha256": "A0B2E99F2D2D5F4E0BD6FA7EA2C8BA1FBE91112AFE848BD216DB8F608C18062E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/FilmGrainImageEffect.cs",
+    "sha256": "C0601BE95A9EE30419792C4C7F04FAA6F1082CC3833048049500E1598274F754"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/FilmStripFrameImageEffect.cs",
+    "sha256": "0661401A47CD7A5080EEA09EDC02F36E5E438ED51B00A23E44B5F1499D35DE83"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/FrostedGlassIceEdgesImageEffect.cs",
+    "sha256": "2B2A801A284D42C881341A317870B996CE0C9FD24413960071B75D2E002F6D5F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/FrostedGlassImageEffect.cs",
+    "sha256": "43C5C141AF3C3A16C9709DB149FA7F06B030F6E3F65836792779659F067E18FB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/FrostIceBorderImageEffect.cs",
+    "sha256": "5F34E758BBBBCC7B08C03EE0B96963F488A43929FC1EBCC6C721960B427F87A7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/GaussianBlurImageEffect.cs",
+    "sha256": "DF2985A2BDE502A29C5AB30552ABA9AAF70DE963DAB48B66E0A92A870F81B587"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/GhostTrailImageEffect.cs",
+    "sha256": "66746FB9E29366AFF66F81395380F08A8B6938F42101483464FEE1DA020E9C07"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/GlareImageEffect.cs",
+    "sha256": "4FA3CA4D51CA44685DA3067BDF37211AD9120A137EDD2DC4777B0AA6C5F389C6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/GlitchShiftImageEffect.cs",
+    "sha256": "7BAF9C54C918449E06ECFA16F058777CA9894C1121211B20C3931572309DC4AA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/GlowImageEffect.cs",
+    "sha256": "5BDE1B1463D2EC3BE8AFAE4F43FFAD040201094B0463FBDECE3289BE54A49F21"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/GoldenBorderImageEffect.cs",
+    "sha256": "7405B20E2E04A0457DCF442116B18D70819EB0408922560C9015B37C9B3269B8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/GradientFadeBorderImageEffect.cs",
+    "sha256": "CAA7EA09FCBEAEF259EB722F791C99469E6D340CDDD3527594CF0A3BE98CB35C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/HalationImageEffect.cs",
+    "sha256": "D89F2DE6896A071D03C15CB17BDC9BB94D1139522BD1109D47BEBFD5D051D20E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/HalftoneImageEffect.cs",
+    "sha256": "93E288459FFDC240CDEF4C0A498AE402A7857B4372C3D8A8184F6FACF648BB62"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/HeatHazeRefractionImageEffect.cs",
+    "sha256": "171E4689A31AAB7FB07150DBC32ECA471467AD9B201BDF604C980B046394A255"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/HeatMapImageEffect.cs",
+    "sha256": "B673A1D09BD18C2CD9AAAD61A4CF05B4A9E9500E950BD3B129BBC6BF50ED14F7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/HexagonalPixelateImageEffect.cs",
+    "sha256": "3FD3E1EC3B4581745602349A428651A2F808D10576349FC44EBAA0F5C800626B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/HologramScanImageEffect.cs",
+    "sha256": "7697F9AB10A3893EFB3C3089E7F7BBDB759D88828BD25165BF5DBA9FAA1B0FA6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/HolographicFoilShimmerImageEffect.cs",
+    "sha256": "683DA940244489B3B1CCD2A7694BA1030D170D2E94BF58FFB036AE4C261F6366"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/InfraredFalseColorImageEffect.cs",
+    "sha256": "D9ACFE7328D5C0C2A1A04ACAC50B5A2115E3A7A9B43CAE06690C43C5EA1CF684"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/InkSplatterDripsImageEffect.cs",
+    "sha256": "6BA391DB5070608799F4994A111E1F459F82021B0F3EB3E5ADCDFF51A0C9A819"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/InnerShadowImageEffect.cs",
+    "sha256": "5518A03BFBF1A3D8DFAA88A973155E201EC7C418D04BCAFE2AF94CF1FA62E69E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/JpegArtifactImageEffect.cs",
+    "sha256": "4B2AA3E96A963AD9023AB10C0737F443CA241556B41009266B2B2DAADA355607"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/LavaMoltenBorderImageEffect.cs",
+    "sha256": "F062914EAB8977E8D95C80488D24753AF083DD590E5DD7287E3604A8C64DCABD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/LensBlurImageEffect.cs",
+    "sha256": "6E2624BD23E3725BBB7AB31009FCBA41B40AABA48624696DC1FDA161464E0D62"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/LightLeakImageEffect.cs",
+    "sha256": "EC14E0B29ADE623540C7BCB3FA36DD7ED98D599E9AAFFE2E0242F0ED5C60E201"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/LiquidGlassImageEffect.cs",
+    "sha256": "3EDBBF83AC6F279C928FE7BE21520B34587467C3DAA00F9B9434782BA67A6961"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/LiquidMercuryImageEffect.cs",
+    "sha256": "1DC81A245A922BA906C871CA9AE0445752B45D2B7FCFDF4A34D6772426FB8636"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/LuminanceContourLinesImageEffect.cs",
+    "sha256": "2C98438246F4DDCF9AE8DCFDF378DA6AA12FB520E5AB303112374ECCD9531A73"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MacOSWindowImageEffect.cs",
+    "sha256": "C997BCFCB584D5ED9AF31DC936272B1BD4BAFC80D8ECC96FE6311442268ED0DF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MarbleBorderImageEffect.cs",
+    "sha256": "2C99E800C02ABC5CEA1CDB3A2013CF78739313A85A0AC1FDDD975582D293B25B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MatrixDigitalRainImageEffect.cs",
+    "sha256": "8EF50B113E414B2A1D66578E8D2F8B4A819990948DDCE2EF14D3F549D6E46D8A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MeanRemovalImageEffect.cs",
+    "sha256": "9F50F9B15A57CAB230B2B4C7BB54A4D753B5B2A1EBA5D4AAA2FB6753765A0910"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MedianFilterImageEffect.cs",
+    "sha256": "5DD279C431E9759245EFCCE45F4E0A33FC263A52C358E6D3D5C30C01F20D46EF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MinecraftGrassImageEffect.cs",
+    "sha256": "A7370D7D11DC1E86408B90706EE3D04FA0D5FD9CFFA50BDC1EACB7467FE6A068"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MiniatureImageEffect.cs",
+    "sha256": "0EE1D8573CA38F0C5E5FE95728C10892D2DEE3F6E2D2210547E0D2CCF115ABB7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MosaicPolygonImageEffect.cs",
+    "sha256": "F6BB8578F01FF0A658AEF1E408BF27A28F590774B5C988730A01DA618118E8DC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MosaicTileBorderImageEffect.cs",
+    "sha256": "7A718A7D21D2CE2B7A3A433630A3C75736496538F8ADB2BD4FD4E1AEC55373D9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/MotionBlurImageEffect.cs",
+    "sha256": "A5492743B74BE88FA5993A33FB1A7F33F23FB14489D8E0C41AB7BF0C54ADB0EA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/NebulaStarfieldImageEffect.cs",
+    "sha256": "78D7B4DF41BBDFD8D4061A78A9EB66CC405161E8BA074A0707EBB366B716F0FA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/NeonEdgeGlowImageEffect.cs",
+    "sha256": "C9413CE54868B9BCB7B6E365486B9C8D1F247BF6BC6BF091FC42213F4E856E53"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/NeonGlowBorderImageEffect.cs",
+    "sha256": "B6FBFC07BCFBD20D1CAEACDE405023D69AD703026E117A8F82C61983B4BBF25B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/NightVisionImageEffect.cs",
+    "sha256": "19F759EF4E99CEB0C4E63EABF0AC84FEF647C155E12F7A6508810F506E7FE74B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/OilPaintImageEffect.cs",
+    "sha256": "357F40D17D6DB6B6689EBA3D6A4C57049F23E88AD5D9D1962B2D79F6CE851BB9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/OilSlickInterferenceImageEffect.cs",
+    "sha256": "09094AE14333F2C660E30D2FDAD70EA37443BDE44603522B6C7909CB0B9DEB90"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/OldCameraFlashBurnImageEffect.cs",
+    "sha256": "21B4C2915BF49AF09827C4DE20A0C5F19A879A20F15343DE069D04882FD4E10E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/OrnateScrollBorderImageEffect.cs",
+    "sha256": "F366EEDB0234964F771AE639D37E4173EB0B886B3B967FC4CC3051A1EBF568BA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/OutlineImageEffect.cs",
+    "sha256": "D6B69C16F952096F5D23D2CBAE967857D5055FE42BC6B5CC48DD48B1BE142B5D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PaletteMapImageEffect.cs",
+    "sha256": "5A41A94EC9D482C2380D8B40C4BA8E03BC2614598C3677D3A82FAE583918B857"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PaperStencilMaskImageEffect.cs",
+    "sha256": "189E940A305C84822A6DC6AADACBDF3135CEC2CF6B973810F92C3FBF0F847E8E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PencilSketchImageEffect.cs",
+    "sha256": "075623824E52C4FE1C3D9D7718AB907FBED968BB2286A54B56EC48820DE4B2AF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PerlinNoiseImageEffect.cs",
+    "sha256": "5C276E16D9DF45E6716BE4C04EBF234318E0B1B15217570A2EFC1E787A59E8B7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PixelateImageEffect.cs",
+    "sha256": "639DB07BE158BFE6E4F9FB44599E79C4837707FC464EC1E79A7B1D9A902C67EA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PixelSortingImageEffect.cs",
+    "sha256": "B74527CCC45F01D551D4E33FBE5E1C0AC3A991D68D5B5FCA0597ECF27AA43A17"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PlasmaEnergyArcsImageEffect.cs",
+    "sha256": "71CF6E9E361D3C5E2CACF6722C28AD922D19AC8AF6D083FD76475C4475966DD0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PointillismImageEffect.cs",
+    "sha256": "0CF2C3ACBE5B14DA09365B69D038C54FDE2762EDF5F08EEED2A672936C0FB7B6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PolaroidFrameImageEffect.cs",
+    "sha256": "DB806CDA0E0433F5224FDADEF6ED99BEA0DBE51E1122CC5FABED82A6F9B4DB64"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/PopArtGridImageEffect.cs",
+    "sha256": "68C48D077D6DA80E1C90C632B0D205A9640663B6A78DB5393A1D6E1E31B4758B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RadialRainbowImageEffect.cs",
+    "sha256": "49313A6A8468EDE44DA290118A6D124A17990AB0EDD9B12E48526FC52AB3D5E8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RainbowBorderImageEffect.cs",
+    "sha256": "2167EA80C9603A7674C3BC72C13B56395A16FC7CC7A85423CE2F0E53A63C94AD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RainyWindowImageEffect.cs",
+    "sha256": "991D05BF19CA2CDDC0123EFC84C123958FECB1943607A7BB49AEEAF2F8D397BC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ReflectionImageEffect.cs",
+    "sha256": "A664629B507FF2DCF0418483CB10771871AFA5457A47D72C305DD87B6F344A55"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RemoveBackgroundImageEffect.cs",
+    "sha256": "B8AFCC47624FC9B89514EA804B92DB2CB3E2EADF434E8FB6CCAAD7AE0B7901D0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RetroSunsetImageEffect.cs",
+    "sha256": "11878B9D556F754FF88A3B7F0BE174F5649409A1AECA1D4CE6B4CF4F990D9361"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RGBSplitImageEffect.cs",
+    "sha256": "80C7EDB5BB9345C65B6697B84EA896801289F83959DEA6AD9D80F3C84443A99D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RisoPrintImageEffect.cs",
+    "sha256": "50A24BC6EE51288AA159048B489601D6D8C53DE08AB1D40B88F589524C941D94"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RopeBorderImageEffect.cs",
+    "sha256": "E16661A0849B3E539AFBB620F825C5FA5219C4CE12DF55054A0A6C7A2E48C809"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/RustCorrosionImageEffect.cs",
+    "sha256": "F22F2536E7EB93D5FC1BD2A56F441929075CB3242DA34C0502FD63A9C10726F9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ScanlineImageEffect.cs",
+    "sha256": "83B23D52BF4D9ACE5653FD8ECDDCC768A7D04F8AEEAF0D00F17C8744C11E7397"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ShadowImageEffect.cs",
+    "sha256": "6C5C6EF149772263CCB2B45D09616793C6B125A1721E030A56F993A61B9C2EA8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SharpenImageEffect.cs",
+    "sha256": "AD8B4ABDAFA27D1922EB469A845A0D742C030E68B4ACAA869C5C4DA3DA9B192E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SliceImageEffect.cs",
+    "sha256": "89EF0C2210431676FB57EE18CBDBD2BFC00CEAD535414D2891E15E0F963EE76D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SmokeOverlayImageEffect.cs",
+    "sha256": "2F87D796822F85EFFF8E74E4AEE1E86C5EC20FC76B48710941AE9824C960BA15"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SmoothImageEffect.cs",
+    "sha256": "04F7B77EA91CF81B12BA887FE92D9B68AFB8DCDF216F2E2861F3F34F3C1C769D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SnowfallDepthFogImageEffect.cs",
+    "sha256": "AD28D80E61C9AF3ECF542DF3806FA8712C11CEC88ADB4933AC1BB0A346E12567"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SobelEdgeImageEffect.cs",
+    "sha256": "3042F567B3897F47BEA79CE221764CE184D9FBF669325A397FBDA860A4F91007"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SoftDiffusionImageEffect.cs",
+    "sha256": "7B552880DC6EBDA553E3412DA7BAB884D7FD1133A9D8D357A555D441B00935F7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SpinBlurImageEffect.cs",
+    "sha256": "AF578DF9B0A6CD7F05043C1B91A51E4868F2DD579CEC42148B984BD543778672"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/StainedGlassBorderImageEffect.cs",
+    "sha256": "DD4BD6FCDE5B2C9B8C5B50F677CB078658F6816A0C73523E3AD9BF03C0515EDB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/StainedGlassImageEffect.cs",
+    "sha256": "27CE53ECA08B45650212C7127BE1041093748F45B95F6F22079D4D7A11C206AE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/StarfieldBorderImageEffect.cs",
+    "sha256": "44EA369507F7B72DB04223A06B92D3C30A225408F880568075E1A359E9C0C753"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/StarFilterImageEffect.cs",
+    "sha256": "FEF57A9923C9CCFEF76C86C9496F31014AE26F3898A763FD20993E62C6437E97"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/StripeOverlayImageEffect.cs",
+    "sha256": "A95D0FA90A925BE9FBDA244270DE259D4BA6727019592ACE169FACE9EA17EB52"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/SurfaceBlurImageEffect.cs",
+    "sha256": "822A387A475F701B93CD461FC5D376FB3512A0C0211F0EEC94149AAE51C226EF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ThermalVisionImageEffect.cs",
+    "sha256": "2C8D7126167602939AAFBEEC0D30592FECD4FCAE6F048AE1EF1BAD8D3ADA35B9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/TiltShiftImageEffect.cs",
+    "sha256": "6891E63B91238CA92D8676E5C62B8FB1D11AF2AABEE9E345775C0CB0491B1634"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/TornEdgeImageEffect.cs",
+    "sha256": "5FED46386D56AB8974D37644F5C52B99C030FC29918A7FE56FD2494C508C2ACB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/TrianglePixelateImageEffect.cs",
+    "sha256": "1A3BFE2F5D36012A8B0F66D5AD971581186BACF00144213DA260F9FB275653EE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/TVStaticImageEffect.cs",
+    "sha256": "CBD096D4538BC658812AAAEDBC74E88BCC4EBCC09958E8B0E7764275E922041C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/UnsharpMaskImageEffect.cs",
+    "sha256": "B00009016266002CBF0DD204C288FCAF5F8347F953F05901EF89FF25B1A05183"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/VhsTapeDamageImageEffect.cs",
+    "sha256": "CF3DA816C5CB13A7687AEDDF845398243B74FF7929290353D69D4CED5917A521"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/VignetteImageEffect.cs",
+    "sha256": "FDC8D83C7957A45D5CAE505C15EE436BA322F51EDD2A776496FEFB0F274DACA0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/VintagePrintDamageImageEffect.cs",
+    "sha256": "0E11E239242BB1D94037FB20F9E5D716AC8C505383B07611B37565A83810DE65"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/VoronoiMosaicImageEffect.cs",
+    "sha256": "35060C625DE4D598BC556A14EFECADF500A766DF112D9067BE622CCF99BC69FA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/WatercolorBorderImageEffect.cs",
+    "sha256": "8446EDFA75D79CB14E501F6FC5443144DD82A08F7791F0BEFDE2107B5E39F40F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/WatercolorKuwaharaImageEffect.cs",
+    "sha256": "E40C63154531771E4D5B027A2E3F0602E902B4C4946A9D5A2E1919466B07B625"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/WaveEdgeImageEffect.cs",
+    "sha256": "A0ECEEDAFC7A19A7858186ED632DF7A9F9EB6ED027D84B2D8ADB4B4E303BD222"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/WetPlateCollodionImageEffect.cs",
+    "sha256": "AD27328A278C381C52F7A385CD0EAD2037E1515893CF0295BACF4111D914DD8C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/Windows11ImageEffect.cs",
+    "sha256": "BEF8B00B4DED8AA6F7F2ED14558BBFAF8DF63C645FF776533137AEED9AF12E12"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/WindStreaksImageEffect.cs",
+    "sha256": "3AA91AB655A937B6E8A5D9A11C539FA2B2D238EA2162B8E922995C8FAD87FB10"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/WoodcutPrintImageEffect.cs",
+    "sha256": "FDF555A93176AF967FCDD603A48E78BEC7A02E2532DCF3FF9586530A115ABBD9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/WoodenFrameImageEffect.cs",
+    "sha256": "685FA345001ADD0636030516808EC7B69E383C0D1D090F730F33EC38A7FD4FFB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/XRayScanImageEffect.cs",
+    "sha256": "88E5DE300018D101879ACD8B990238E672EBA32365BB6A5BFFCB0D537F1DD6B5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ZigZagBorderImageEffect.cs",
+    "sha256": "0EFDB47B3922873B046B4CC466BA3774DBBADFB401CB5996C55934279A1E6ED2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Filters/ZoomBlurImageEffect.cs",
+    "sha256": "2DF1C324A83A2EA0F2CC4CBA4109EED4470D28C014AB95B23FE9DBD176E1E085"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Helpers/AnalogEffectHelper.cs",
+    "sha256": "EDBEBEFEFDF72C71D49EFC92857034DA4F0F9C6B3A64E8ECD0AD31BB2D6A82DF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Helpers/ConvolutionHelper.cs",
+    "sha256": "745AEC5CD18E5ADA45AF5D00654EE2CE8D6281E0D04C19D6445AC2F062E18C65"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Helpers/DistortionEffectHelper.cs",
+    "sha256": "ADFF09C2946DF21C0BA0382BF7F8E70C14D60E4B5A53DF5908DFBC6A7BD46A88"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Helpers/ImageHelpers.cs",
+    "sha256": "E21E4BF6AC0F578251D13D32B61D9B37B5B89A068A33F209DCCFB77C9A354735"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Helpers/ProceduralEffectHelper.cs",
+    "sha256": "34CF294F6AC37FCBA717AD333CC5D0F29FFFFC0233774765F33CE50CA84B77B8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Helpers/SkiaImageHelper.cs",
+    "sha256": "00696FF4D35C54F3A9BD5D46B44A48F3D3177A16DA2A978E940632414F87643E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Helpers/TypeExtensions.cs",
+    "sha256": "3C63CABDC10A380F46AAD2B8C6071EAF0E42F9E2A3AB14FA7320F67712D8DDCE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/ImageEffect.cs",
+    "sha256": "6019205C2F31F20D355FEE7DA303AEA6CD99CAF3120F969DE14E0B78DB0B4271"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/ImageEffectBase.cs",
+    "sha256": "FAAB1F8AFD375E204257850AD7E6681C5C78619496BAE01C3868A2EA1FBBDCAE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/ImageEffectCategory.cs",
+    "sha256": "39410EDECA6DDC8DFC8DD1F043928436C0DA83EEAB6AFEE63051BC948E8A0F5B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/ImageEffectContext.cs",
+    "sha256": "F733D83D8E3A73D1E98237A7C713C605B137506DE7782C83A729BD73192DB1B8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/AutoCropImageEffect.cs",
+    "sha256": "90C8ADB36A6F06343E93A8136233E37D32A9C6F9E6D8ADA6C0D8E852516EB9AE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/CropImageEffect.cs",
+    "sha256": "CBD50FDD74A46D5DFD752542FDA6BC949DBB6B48AAE9B6CBA0BAD4A0A7141C01"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/CylinderWrapImageEffect.cs",
+    "sha256": "543B449988BACC3B4E25E2ABAC7FEAFBB67570E0CBFE082BFCD55E9133CC5CE3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/DisplacementMapImageEffect.cs",
+    "sha256": "2FA44893444B5744C63CA7BE48BE42D4AC1F594D628E5F9247BB7BFF27C9D3B4"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/FisheyeLensImageEffect.cs",
+    "sha256": "5FBC7101021F7AFA85226C4E1951DA25ADC22401BBA96FDA25595D6388D3D86A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/FlipHorizontalImageEffect.cs",
+    "sha256": "22B37A194032738D39AF4DCD9146B0A1C77DA06840924541BBFD7D69E25BE7E6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/FlipImageEffect.cs",
+    "sha256": "0D99F42879B1F82DCC91C5D0E634409944CB0B251770660FD881E2DC9D5C2792"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/FlipVerticalImageEffect.cs",
+    "sha256": "FF086D3D445C4EB40F1A4021624062AAB67E0D57BBFF36E17B5F9CAE039807AA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/FoldCreaseWarpImageEffect.cs",
+    "sha256": "C9D9E0D2EB9CD7098C2041ADA4E3FFF1D7A475E21873E17F5C6CEA66358A8353"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/GlassSphereImageEffect.cs",
+    "sha256": "E147CD7C8425A60F4A0F4E6BA9AEEACAE2EF6615AAD50C36B648F314CF7B4450"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/KaleidoscopeImageEffect.cs",
+    "sha256": "F715B0D1B4647386B967D49B450B221B5F670B094BFE4B7A200709F2A87406A9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/LiquifyPushSmudgeImageEffect.cs",
+    "sha256": "7B33B2EEF9F61D353E2B8DFB6B4653543996E757AED82DE7EA0332A5A4132A6E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/MirrorTilesImageEffect.cs",
+    "sha256": "7D424C8186030B033E1B4FAF1B72624136E60CF8ED99AA178151C180D595F83B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/PageCurlImageEffect.cs",
+    "sha256": "577A8565803CF39E7937A1E6D5B712EBE2AB7212D0FEC6978C1398A40E917C5D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/PerspectiveWarpImageEffect.cs",
+    "sha256": "E01E1805B03CD969604044DBF2145A337DCB61184A5F82C0E67323A86C0F5CCC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/PinchBulgeImageEffect.cs",
+    "sha256": "B187A490A634F1037566986B70CB94A2B9D0F04DB59400E2847D424FB30D1EDE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/PolarWarpImageEffect.cs",
+    "sha256": "5333A99AC4B9451D9357EEB095A8D7D5154FFDDF8E56E8BC3CBD592457615EBB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/ResizeCanvasImageEffect.cs",
+    "sha256": "237F9290209B2B3873F6B049728240AB0D5B6EC985EEBCF4C164758AF0FB725B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/ResizeImageEffect.cs",
+    "sha256": "B13AE980344144998FCF1333278BC169AB7BC80DF6FC1D1802C6ECEDB6AE9A8B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/RippleRefractionImageEffect.cs",
+    "sha256": "D286FC826074D7C99A1633C474E8DC386A6F9DDB65FF97F36D303E212BA878EB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/Rotate180ImageEffect.cs",
+    "sha256": "CF24ED706F6E78F782BD9362BA7E70608B79242716E1A03487D6FA55AB9202BD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/Rotate3DBoxImageEffect.cs",
+    "sha256": "DD8EC90936167ED744591750114CA8F2C9958765054333AB948CD6D39E9AC7AE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/Rotate3DImageEffect.cs",
+    "sha256": "DF6BF24593BA4F247666D585280343731B27B79E80EAB6FED402E2A7C1E47455"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/Rotate90CCWImageEffect.cs",
+    "sha256": "4D8C99E0FCBCF7C18872F71B846C5B12DA8750F013BA32DEA5BA2DAB82F303A9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/Rotate90CWImageEffect.cs",
+    "sha256": "FE5D9111EEA00691A166176EB6099B8C61C07418D176C9E22FCEB3E155AA83CF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/RotateImageEffect.cs",
+    "sha256": "A06F514EF23A53C482FCC94650190F44F394EBE23CC161607BB20A96C0D4F0EE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/RoundedCornersImageEffect.cs",
+    "sha256": "2872E62661B9617BF301E48A28E47F5FC7A7A77EBC574B464C3686DE3A659792"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/ScaleImageEffect.cs",
+    "sha256": "341B4DC8166D44065C597C68314735C74DD8C53A5A7FA8510CA59A25A3D4D225"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/SkewImageEffect.cs",
+    "sha256": "6714CF9EF696B95161C43415FD0452841B432B357EA78A6FD348185A07CCD5D8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/SymmetryImageEffect.cs",
+    "sha256": "669B725E492F3BA781FA2280A6B978DA72389A34F963C489B8A304C9F2607B27"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/TileRepeatImageEffect.cs",
+    "sha256": "7B922E765240AB72DC6BDB699E1AAD72DB0A69080FFBE30E13B65F923D25BBE4"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/TileShuffleImageEffect.cs",
+    "sha256": "6946200B933539EF7FD55A8E33F7CACEA6E7A3F458F4BB386FA6754E94E55C33"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/TwirlImageEffect.cs",
+    "sha256": "C0F44DEC8293FDE439A463DCC4F51284CAAEFBB3EAE306BBDCA1064A15567383"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Manipulations/WaveDistortionImageEffect.cs",
+    "sha256": "08FE74AFAEE77001A98385AF3612D0AF62E2A27458481A51C58EE647A5095FC1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Parameters/EffectParameter.cs",
+    "sha256": "F13C160C5A755EE9C6604B8D5631869B3EE3B5BB2CB273C60D16F52D6932741D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/ImageEffects/Parameters/EffectParameters.cs",
+    "sha256": "5AF9F5873661FAB3B3C5600851806F05A60FAB454FFF9A9241F3474B2F67585A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Persistence/XannProjectFile.cs",
+    "sha256": "452C93954C801D26FF727BF1B5950981BAA10D0625ECA6AB1BE8E9C19D51196C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Core/Persistence/XannProjectFileService.cs",
+    "sha256": "033E2616E462E0D533F9FEDCFECD4989A8D9710D1048086A1442A98D7A00A92F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Directory.Build.props",
+    "sha256": "DF05C645F44F28A3D540D443556A7D152BB38B567980E4A784BB20D1A0FC6245"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Helpers/SkiaCompat.cs",
+    "sha256": "E9B0D6EC3B1EB1DDC3A35D1E3E67B35A2E5FB321270BDC56C598BF8D656E9487"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/AvaloniaIntegration.cs",
+    "sha256": "158669EDD363BA7A6CF82412D120610EA36FF5E0A15BBCFE9496D9C728B0F881"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/BackgroundRemoverOptions.cs",
+    "sha256": "A9CD7EF41EC9B1C4EAB73AAF5668737C3ECDAC0DBE2D3971ADFB83E18E5F75AD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/DesktopWallpaperInfo.cs",
+    "sha256": "8D9AAB63AC5CDCE8DD50DF199FE0E11E6FE740F237A5C14D26323FA8254842A9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/DesktopWallpaperLayout.cs",
+    "sha256": "61DA050E371B9F691BF3E24D7E766AD6EA88D7ACBBFC04D64F5A3026DFB36F6C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/Diagnostics/EditorDiagnostics.cs",
+    "sha256": "DA8675B2B950138DC08189E2CBE68C9DA7BDE64E1CC937E895C69F3021E9238E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/EditorHostExample.cs",
+    "sha256": "8DD3915980F7588CC1F47507BA8ED5A11E8DF30C6190C07C5EFB3101832593CA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/EditorServices.cs",
+    "sha256": "D2C25DBDA1DD1362560E60AEFFAB4392B401DEE2542EC25A7ABFBDB85DED9445"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/HashCheckerContracts.cs",
+    "sha256": "F34141706BAAB7C1EECE985C11594680BE19F026961D2845692BFAAA9C94855C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/IClipboardService.cs",
+    "sha256": "A0A960F2464D3373BAAE60F5AE4956ADF0B8A92FD6623A807952332984A4277A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/IDesktopWallpaperService.cs",
+    "sha256": "99CDDEF4CEC1AB4F54A6771002208135AD66696B0BE8618BFE1D77F23C670E14"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/ImageEditorOptions.cs",
+    "sha256": "9AEAC4492782ABF101E5B6BEB9BA5FA713365A808A8171BE962B42C4AE8E7938"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/ImageEditorSessionResult.cs",
+    "sha256": "F4371ABE1D7583C72CA46A562F2073ABD45CC4BD250A38190337B2CB5788AD6D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/ImageEditorToolbarItemOptions.cs",
+    "sha256": "C76B2B0D8A08EAB9D259620BCB58268CAAB1CBB12C88F68ED264DB4E5B3DF893"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/LinuxDesktopWallpaperService.cs",
+    "sha256": "381B16D9923E1CFC87829E07E9538D7478E5D43EC41BA38E82BB0E82EFEDA970"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/MacOSDesktopWallpaperService.cs",
+    "sha256": "F44F0ED425CDABD789EE96B49486CC6F51ABF8059C85DD634A5CB21AEAB0D3C1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/QrCodeContracts.cs",
+    "sha256": "648FD18282F56B19427BF093BFE0D0ED2A1362CE4661338DEEE3E4AD4E29FDCE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/VideoConverterContracts.cs",
+    "sha256": "CC0ECF63E6432175A13DCAD7A2776979FD9DCF9D1E08FF6E85EEA3FDE8BB1027"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Hosting/WindowsDesktopWallpaperService.cs",
+    "sha256": "448A6414B82CFD25154A7CE33B83C6490485C2F491E8F54636F041ED3678AF84"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/EffectBrowserLocalization.cs",
+    "sha256": "778B437609D1C2A28A46B7F748BD75AB68FA0C362EA15EB815BBC0C3B9C42FA0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/README.md",
+    "sha256": "5B359ED269CAC2A8282DB510FFEC082D1A8C26CA1E11A937F7ECAD2BEB7C60A3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.ar-YE.resx",
+    "sha256": "15973B8C5408DAFBFDEE70CB152EDA04BE8ECF5EAABCD4892F5090C84D3E628A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.cs.resx",
+    "sha256": "062467DBCDA37FDA5A45FFC1AC8C5CB34A2873508DDC208F27282D42CDC75F06"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.da.resx",
+    "sha256": "4C4B49157A204E7D55735333480B79DC83337EDC01FF919329B65FA42F458799"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.de.resx",
+    "sha256": "9055728E4FA1CDA1E37768027D18B8A688BA86DD822E6DBC558557EC222C3C20"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.Designer.cs",
+    "sha256": "555C72210844FEDCFB9C1B4760FBD85F9662725AAA4FE5E46A8F10CF52DB63A1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.es-MX.resx",
+    "sha256": "55655FF6195DB0BB702F8A56BA05EEF814DC3ED91B2E7ECB2508CA5AA77A51BA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.es.resx",
+    "sha256": "D57D6BA3765B3DFD82A58F6241593564270145D287B80C8C5A4A8D7F709FDA64"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.fa-IR.resx",
+    "sha256": "87E1279942EEF2FF98AD478C5C04F399605981531066E76CD640EA1EEDDA6FE8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.fr.resx",
+    "sha256": "D8524632E311D40ACADC4B92877E36D3370AA8337AA73C43DC9D7F8FCC2A4871"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.he-IL.resx",
+    "sha256": "9BC9A093889CC44E364A7F86325B758A22A4F3A95EAAA4CBA454ADC1CE6D77A7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.hi.resx",
+    "sha256": "829BACA34F5673AD45F4DDEF071C026F8D902DE1EDA099D6185B09A7B097B94F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.hu.resx",
+    "sha256": "30C47FE7D988AEB3F29C83DE9A1C9720A9CE3450AE998D76403D26B0C4EF78D0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.id-ID.resx",
+    "sha256": "021426F63BEB1D42F3DEDEA00F4AA3B660DBB20CCC605AC43DFA5A4C7E53E5A1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.it-IT.resx",
+    "sha256": "74927AD4AFE233016717B4AA2E483F930AC35C3E1710E278BDC79E7E18C2B700"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.ja-JP.resx",
+    "sha256": "8A9D04A20C6483281E8111A19DCAE6470DB0EE725524C1FEDBB9D4144994A529"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.ko-KR.resx",
+    "sha256": "4F77DC54FF806C2A9C440E8E9F52A2DB7D0AD2288FB362D1E22247E64A297915"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.nl-NL.resx",
+    "sha256": "EE6D97439136F4CB0489D455932832D64894B834626F5700918FC1B855BE9A61"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.pl.resx",
+    "sha256": "388AD82B8D0FFF500B7328C7E7E57AEFAAF5F7D6EA8CB9D824D80409404591AB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.pt-BR.resx",
+    "sha256": "690A4C89DD4AB8F4F5FE69CD85BCAA6257E4515B447C379288F354404C4C2AFF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.pt-PT.resx",
+    "sha256": "864085F4DAABE5C01F47845B707AAE1EC30371A094B6C62D716EBA0F3E84A1E5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.resx",
+    "sha256": "975FB3E396E57A2021220334491F9DD7EFA3343F320C4F5C76DABD2C8D30134E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.ro.resx",
+    "sha256": "1A40DDED8EED34ECB39B1FCBC70F575D7098250193F13D9CD9F93BF115CF29D9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.ru.resx",
+    "sha256": "119C8FDAB9E3A3202288E197CD6C0448C1E73BCC0B800299C8F02A096CD43B45"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.sv.resx",
+    "sha256": "925FA3F4E4B84BC03CC41BB9027B50244D71AEE0C04AE226E9D9C364674B56C2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.th.resx",
+    "sha256": "DD02971FF8B62E4B0B45B3CF4A7CF0188DE095B0ADFD2DE6B4FECF5A0DFE330E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.tr.resx",
+    "sha256": "AC5050BF9B86D7104A51F80C32A3C6FE528D475FFC805F72B562F0CB3C116938"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.uk.resx",
+    "sha256": "049E2D3137B19C7D43155FEFB06A5AC2CCAA858346B53CC268C860EF336CFC27"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.vi-VN.resx",
+    "sha256": "AD1A6A0E46D88B870A2B8C748E892EB27268306E723517DE35C52ADAC0168F0B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.zh-CN.resx",
+    "sha256": "4E8193CEE59D4635BC0526A7F3C7B564390A768537E641380A259E1D8344130F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Localization/Strings.zh-TW.resx",
+    "sha256": "1C9A7C8171C938CF29864D2E5671A72DDEEB9C275AF06AD6C44129E1C67FBDE6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controllers/EditorInputController.cs",
+    "sha256": "06B919496FB80CEBC20ABD5B8C8BC4E3F1CD75B6C546A74BBE99B8C17F41B02F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controllers/EditorSelectionController.cs",
+    "sha256": "17A088EB1F7E78C4962F9A887E23CCBBA352A38B162E795448BEBD580A51322B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controllers/EditorZoomController.cs",
+    "sha256": "D335A269DF45EFCB49F013E3E9F946E0399414D408D9B1CCAB021A398DB1A518"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/AnnotationToolbar.axaml",
+    "sha256": "49FC00FCADE458CB8AA52AA13380E501513D7680DA98F042FD9E9AF02320DFC7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/AnnotationToolbar.axaml.cs",
+    "sha256": "8890F68502A452B669CF41B8B5616B218D4072E0E486B16618FD0F2BE30B92BC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ArrowStylePickerDropdown.axaml",
+    "sha256": "328B3B55A8A9A15A285CBA0E337CA46C9363E0671A8C4749D92F9559CFAC5DCC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ArrowStylePickerDropdown.axaml.cs",
+    "sha256": "F9FF777832AFB3625FE41A7CD458A815C1AC624CE669006FEE70556EA873A36E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/BorderStylePickerDropdown.axaml",
+    "sha256": "5E26FC0636FF01ADCC662646D2DB52A4142A9FDE5B28C0219BB1709AA57DA501"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/BorderStylePickerDropdown.axaml.cs",
+    "sha256": "3318F21A958994C40D141CD384D50EB43BF36C7115A1231204F86EFA9811914A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ColorPickerDropdown.axaml",
+    "sha256": "62A3A890698D31A38324B535D3232325F824AEC7CC9D69144039515028FA84BC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ColorPickerDropdown.axaml.cs",
+    "sha256": "AAE8CC1EC8147E7806802FA8A5EBD49C2219765FD43D25B5087227393BB5C16A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ColorPickerPanel.axaml",
+    "sha256": "DD80B0B708D821341D88AD1F68A2C48A3D6747EBC5E0AA0BA1FF0C1E6926F9C4"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ColorPickerPanel.axaml.cs",
+    "sha256": "2832E9DC1684500C09E46447964E778BE74CF29B1E205F6FF2BBBF5BB7403761"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/CornerRadiusPickerDropdown.axaml",
+    "sha256": "7D09BC84919527F42005AC8F1BE20F2FB08C64CF57B18C398EA3973476EDF594"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/CornerRadiusPickerDropdown.axaml.cs",
+    "sha256": "AF2ADA586A19EBCB57CA425FF91B1DB7E1CB3BD5247826F5CCE765F0D24B81B9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/CursorTypePickerDropdown.axaml",
+    "sha256": "B0878B76262B12D8B1EEFF6517F0F539EB6EA901080162D1EFB89F5CE5974314"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/CursorTypePickerDropdown.axaml.cs",
+    "sha256": "0F1B7DA53D3186CCBDBC1FF2248A01CF054C406FEC5A43DA621758E2FD34551F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/EditorOptionsPanel.axaml",
+    "sha256": "3FD6C993C502543E9D7F5E3FADDCA1E1B8C931E7C8AD3BFE7DB300703A949C81"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/EditorOptionsPanel.axaml.cs",
+    "sha256": "C0951B80333FAAAC503C24C319ABB675B2A9466393A3E420E3F7B2B7D8186797"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/EffectBrowserPanel.axaml",
+    "sha256": "53E244612EA0500246D1CAFA159E194F8F8C69C9D95147AC29C57D062D595E05"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/EffectBrowserPanel.axaml.cs",
+    "sha256": "5208628F49821DB36FC8DAD9BA0787FE721700319437028BA298E1EC33561E87"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/EffectSlider.axaml",
+    "sha256": "C620D3E3970905E44CD8A757B2A9E7CD3B93F4708304F0D80AEA5E36330C0772"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/EffectSlider.cs",
+    "sha256": "79940B4F243C866CA4B9F240402B5362B9713DA6370024EDEF2F9876B7CBB09D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/EmojiPreviewImage.cs",
+    "sha256": "31FE9B41C11D329CB218E88ADC3AB82C22749D11A8D74DFD9FCEBF30E0310772"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/FontFamilyPickerDropdown.axaml",
+    "sha256": "2727356473C40090400BC4AFCF8ADED963F906FDE6AA2FB29D0986E4CB5F770A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/FontFamilyPickerDropdown.axaml.cs",
+    "sha256": "A2F01A92DD10CE831B621A1C7B532B1FC83FBB1A707DE9903B95B35B97691B26"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/FontSizePickerDropdown.axaml",
+    "sha256": "4F86E7F2F417743FAFFB168A267B56D43C79B40E841FB6F4CC60180C80387541"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/FontSizePickerDropdown.axaml.cs",
+    "sha256": "DC01F6C7A621396518840F3EAC3B46124C642BCA11A130862DFC75C5241C1750"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ImageComparisonSlider.cs",
+    "sha256": "CAB22FCDF2C96AD6FCCB66ED90090AB4C3287F921A15106BE4A388846A4D83E7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/LabeledToggleSwitch.axaml",
+    "sha256": "4C9F922EF31761412114F0F2E9AD6685FDE5759D4F395EDA09CA7B1657B4C5A6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/LabeledToggleSwitch.axaml.cs",
+    "sha256": "CF32BF226E4CD113E56CF0A7F1727C66032AF9A0B7761C96E58D8165A49DBA5D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/NumberPickerDropdown.axaml",
+    "sha256": "438040DE3F748D3368F4E446DDA640115C2BADBEDDB735534628C652F2EFBA31"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/NumberPickerDropdown.axaml.cs",
+    "sha256": "2326794191C51EBB4EC5346AF7944CA9AF46991C8AF0634D1A6B3D2A418D6C31"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/OutlinedTextControl.cs",
+    "sha256": "D599468B3F6F2650AF73D0655202867F8A596DC25089FE57F1AAF2BACF8B0B4D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/SKCanvasControl.cs",
+    "sha256": "6BEAF0F5D009C78E018DE6625A9559FF5A8A0329A997E611016EC136B241CCD3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/SpeechBalloonControl.cs",
+    "sha256": "3FE881DBE968877F3B62A3BEED551E6D8E7182DA3A5F3D708940A32E129414C5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/SpotlightControl.cs",
+    "sha256": "BCCAC9A233BB6928882CA02EF6C18DA99CFA499446FEAE0682B044177A192B7E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/SpotlightOverlayControl.cs",
+    "sha256": "F36BD914C1BB5B83B1DBD18E8731A064B68290FF128E1BCDDC106A8C4B150AD1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/StepControl.cs",
+    "sha256": "56B1DA8EE510E8F9163357E6806ECB6903A90273F5D22D5CAC6E6B10ED81D029"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/StepTypePickerDropdown.axaml",
+    "sha256": "C294C152A302135E38685A201DBF8B0481D34AFA8A663DB4A63966852DC0371B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/StepTypePickerDropdown.axaml.cs",
+    "sha256": "6B3C092400863FD0C879FC4DF6AF11A2557DC2D0ED1B616F82FA3BCA968AB85D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/StrengthSlider.axaml",
+    "sha256": "EA2AB7BC0EF8CFE6495BD1C1054C4E5214D5217F1B0A69A44E6012FF4DBC96B6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/StrengthSlider.axaml.cs",
+    "sha256": "B3F2176C244EEA5A2984B573B02F21A37E92BFCB542B084742389E8CA72EDD92"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/TailStylePickerDropdown.axaml",
+    "sha256": "9476806C8938F4CC2058A7EADF27E2A25ADEB71FD220A24FB5ACA91F90F97B27"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/TailStylePickerDropdown.axaml.cs",
+    "sha256": "A85B9DDD9C729F856CDF752D782EC46F4BC20ACDED0B029A602D9EB13C11DF85"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/TextHorizontalAlignmentPickerDropdown.axaml",
+    "sha256": "C6BC813B53CB33E2D8772A4319581C0EA30E70634C7E98112ED22429902D07D0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/TextHorizontalAlignmentPickerDropdown.axaml.cs",
+    "sha256": "CA5B7A7CBDAD875F91B586A2FB924C3761B542C416822D91159A6C7D3D188021"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/WidthPickerDropdown.axaml",
+    "sha256": "E8AE50A944D0B95A907F3CFC91EF542A874F11C7A0B6175060548141ED9C9FF0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/WidthPickerDropdown.axaml.cs",
+    "sha256": "19100541E232796CA4AB6169545630D951FCA678A58063C1B4B8E417E900A651"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ZoomPickerDropdown.axaml",
+    "sha256": "F9184EDB9AE454B70553E0372793A3A69D4C2713EB47CF52919CA4D34A2E01BD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Controls/ZoomPickerDropdown.axaml.cs",
+    "sha256": "09604175CE753875FA4DF26CC6E90266A9243857FC8FBA9EAA67AA0426F6CF17"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/ArrowStylePreviewGeometryConverter.cs",
+    "sha256": "7EC5CD4928D73AA5B7A64F43C961BD478E0BADDE3FB47AD43621E2FF4DA576E9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/BoolToActiveBackgroundConverter.cs",
+    "sha256": "80FC2972C80CB6E3942200801A5676978635309C7CE732CC3491FA62E8A9A224"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/BorderStyleConverters.cs",
+    "sha256": "CBEB98D1FAFC5728DC39561C33AE76AB1013AD99B967130C4C5A52590A786B38"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/CornerRadiusPreviewGeometryConverter.cs",
+    "sha256": "C4EC25766EE1FB8B1A5539E763EDB40C530E7DE98E54CFD750D927700C2B9C00"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/CursorTypeDisplayNameConverter.cs",
+    "sha256": "8B5E705649ADC2E80A2E5799DD5928DE3B10E52CA25C838ADED749BA48790808"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/CursorTypePreviewBitmapConverter.cs",
+    "sha256": "EF1E16E7412AD07F2B9125988CA87D54BA6B6B64191EAD849DFD0A5881F49FF0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/DoubleToCornerRadiusConverter.cs",
+    "sha256": "22117BE144544D06F1235EF08EDD9178CBA8B9F5BE8254915E1B2309D8694BD0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/EqualsConverter.cs",
+    "sha256": "41BA1B56C941EF54C6C7BE6C47865028800EE1906A14DC5C16CB08A63EFB50C6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/StepTypeDisplayConverter.cs",
+    "sha256": "71EF988B076A0957181F9BB61186A6C1460604570D3C7EBCA873D4ED12662CD5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/StringToFontFamilyConverter.cs",
+    "sha256": "392C1DCB258CB9A52E5FCACBEDC7EC6EC4A2ECB2829DFE4CC4EB154C41699F79"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/TextHorizontalAlignmentConverter.cs",
+    "sha256": "F5C4D78F005255394E3509DA966D24AF5FA2C1CC5CA59550D055E26853310008"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Converters/ToolConverters.cs",
+    "sha256": "EB47B8FEB17FFC112E80F15312ADBD9C72A9AE41A3A1CEBE8654904D10273D0A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/EasterEggs/EditorEasterEggController.cs",
+    "sha256": "487F110F6F79A1AC61B1D6CAEF9AA217B0E7D0CB16A7AA5B3A28CB12ED3ABB5D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/EasterEggs/InfiniteFoldEffect.cs",
+    "sha256": "435C98797EB2E60F60015FD2CA5439EB8E883C65D25C90BD858B121E6DFC2F46"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/EasterEggs/IShaderEasterEggEffect.cs",
+    "sha256": "8E747401D81C29507EA669F44DEFE818A5B4E092313E50410679D612B1315430"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/EasterEggs/KonamiCodeDetector.cs",
+    "sha256": "9E5284A28A445B70763ECE0822ECA41E3214D854A284B79B444FDB34DD5747DD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/EasterEggs/ShaderEasterEggOverlay.cs",
+    "sha256": "C2AE5288C6D86C0C405AC23AC7D97338AFF7C7821D84002BF5DBD519306F4A45"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/EasterEggs/ShaderEasterEggPlayer.cs",
+    "sha256": "F872095592A380098898FF3B692EB1CB8F4ACDD6F60F98E9A3AC41C9F90022BB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/DiscoveredEffectPresentationAdapter.cs",
+    "sha256": "3E051B56C30C8564A770522D4337AD5FDCAAD2ACD845F3A955FCDED85C1F3BCB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/DiscoveredEffectRegistry.cs",
+    "sha256": "B88A8A60EAC449DFC846849E1E52F7EC02D07E8826CF7A3E6AA5AA53545291C9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/EditorOperationCatalog.cs",
+    "sha256": "1CD452995A396950A149E55E8E18573DEE005CF35A9F8977B1409847A8E32744"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/EditorOperationDefinition.cs",
+    "sha256": "1864A2BB63433135C18A9D0344842E41CF8731E691EA2F2EDCE94D8CAF564A58"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/EditorOperationKind.cs",
+    "sha256": "5B70C59DE841CCFDD3E6D3C0A8C0E5231F5313027476C0BC8B62B6B1DD98124D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/EffectDefinition.cs",
+    "sha256": "7677E2D8DB3F24323EA193FE7AA987B410C5F057F446D35B9C78F57239E31B64"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/EffectParameterDefinition.cs",
+    "sha256": "BF1CDE5C430C67ACA83181A47460EB5751141D265C2C966353AEDD602CD74D7F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/EffectParameterState.cs",
+    "sha256": "DC87ED3CEA8C51BE4DFF480AFCECCBCE361895148549799BF957FCCC3E9A2D18"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Effects/ImageEffectCatalog.cs",
+    "sha256": "795CCC24D88AF614ED2BB0E360E2EA9E38E376C6334410E7C650B7394C87E406"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Emoji/EmojiCatalogEntry.cs",
+    "sha256": "5416A5733BC6F0AB4BE3157B243F2C5A7F316064AB019B23B24FB3D24C2299D1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Emoji/WindowsEmojiBitmapRenderer.cs",
+    "sha256": "390999EF4C6CC85EF400A2501BE78B5513925B322AABA7992B2BC3FEF17F5BF3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Helpers/BorderStyleDashHelper.cs",
+    "sha256": "673AF0A2C9E29A0E7E7E0FBFC2854A9BAB8E53D98E4014D06E7F21ED4C9DBDAA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Helpers/ShadowEffectHelper.cs",
+    "sha256": "07F6DD901A8C664133AA21E80FFA5BB07CBFA9322C14632F5DE3D1C8619A9839"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Helpers/TextHorizontalAlignmentHelper.cs",
+    "sha256": "062A228EE4EFCB3CC5AFDC3595EF0334A8C4D0B6C5D1D6905E10C1A384B5FB60"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationCoordinateHelper.cs",
+    "sha256": "A996C72938AB1ABC85316E62130DD235378754B72FD0E44642C54D0788226CA6"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationEffectVisualUpdater.cs",
+    "sha256": "78359F7FBAA47092E82DDD8C74E416345DDE1D234EBAA199364D67EDB11BAA52"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/AnnotationVisualFactory.cs",
+    "sha256": "14E54F8FBDE1C9AC70989B8FBAEC1807AA1C41CE2709093EF02EB57A8B5201FE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/ArrowAnnotation.Visual.cs",
+    "sha256": "6FA4AF7504AF8A45D7E6081369D97371314AA96647B6A8DB920D9680F362A3B3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/BlurAnnotation.Visual.cs",
+    "sha256": "81FA2BCF72273D5D27A03A94C64B77DDC826D0E494E6263A6E6C35FC44B0FC06"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/EllipseAnnotation.Visual.cs",
+    "sha256": "CB0A6213EA451E5C7B1D1B7603D0A2FAC628F1B3D4F3BA54C31F25F275F09CF5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/FreehandAnnotation.Visual.cs",
+    "sha256": "E61D0FC39E5BC519DF060F684BDEAB8BA76BD0F26ED53A0DCA34B33206A6F148"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/HighlightAnnotation.Visual.cs",
+    "sha256": "151E320B4D18F1C16D0AD74278B1A48CDB874B0FF59BF9CD5E6D20F931411F22"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/LineAnnotation.Visual.cs",
+    "sha256": "496D8EFF61C51020A1FABE4133309F1E8B1E0F9C519A6EF9FFA7D66118E0105B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/MagnifyAnnotation.Visual.cs",
+    "sha256": "A0791DA60CFB523BA4B13DDABB81F3DFB01A6803D51E09A13CBB47C79A6F3A41"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/NumberAnnotation.Visual.cs",
+    "sha256": "7D5757C10D7EFF349A7B3C9DD437B9C689EFAE4D5536C5EC46F933D673388FD5"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/PixelateAnnotation.Visual.cs",
+    "sha256": "82C191C87E1C057C9116485021B7EA22BE11F7C12C5F30CF0006AE4E77A6808D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/RectangleAnnotation.Visual.cs",
+    "sha256": "30A4CCCE9E0FD68F42A79702951A52EDA35552C25867C1704F616C7C92B67352"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/SmartEraserAnnotation.Visual.cs",
+    "sha256": "A8ABCEF0D8A49A9C67883E0E99141FD472ECD7270FF2E09922D0BE948BC67CF4"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/SpeechBalloonAnnotation.Visual.cs",
+    "sha256": "AD7FF7CFA30EA895B79CD75E7E89BBE784C2CF110474A02B7B118F705F0169BA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/SpotlightAnnotation.Visual.cs",
+    "sha256": "56A93FF41826515F302C4CFDEEBF06B24A215C7E5A6B85FFA433CFA1C98D2F8D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/AnnotationVisuals/TextAnnotation.Visual.cs",
+    "sha256": "6C5B5B5B5CBB5E1B3FDD4752EDCFB73B890505E9E0ED0ED9687C0F5AB71372CD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/BitmapConversionHelpers.cs",
+    "sha256": "E36CE35CB5EE6A6CBC01EB21AEC0984396C2F97F066F39F9F0DFD2BE5F9D2063"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/CursorAssetLoader.cs",
+    "sha256": "CA1A3C6BAEBB6CB1F1987DEFF7346B92BA0CC4F86833AD85AC1531B1DBDD8BA7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/SkiaSharpConversions.cs",
+    "sha256": "5DFA2FC73FCEB14A47569BF0F6D25038F8D8B9A09C965CAFDBEE4EFB5AE08689"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Rendering/WindowsCursorBitmapRenderer.cs",
+    "sha256": "64404D7E22133B432456AD829121779CA5F27D597960E59DF5882B2CEB7D3FFA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Theming/EditorIcons.cs",
+    "sha256": "BB0786540D555F751F7608DA4BD5780DAE2827BBEE4206018A4E6857BF860DF3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Theming/ImageEditorStyles.axaml",
+    "sha256": "0438C42C0C0CA6DB23FF5423B33A445DA186D6004FBBD887D5143CCA3912A312"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Theming/ImageEditorTheme.axaml",
+    "sha256": "83C6A95C1B715317C997B4991849A4101E23DF65F45F47FD768A1B60C07C1E30"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Theming/LucideIcons.cs",
+    "sha256": "31F37967F86CFD2EC13E43493F8116793B6F7D896CE24E539968B9527DB29E33"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Theming/ThemeManager.cs",
+    "sha256": "7261CC724A6375E8EF1895CA6C674BB09B02B2A6ECB3E67A657504CA3797D2E9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/BackgroundRemoverViewModel.cs",
+    "sha256": "2F1AACC7EA642A04149BA37286167DBFDC66A67FB384122B131933031E646DB7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/BackgroundRemoverViewModel.Notifications.cs",
+    "sha256": "198591DE7FFCB254428A74231B59ACBE5EA17BBFA66F2238187B38BDECFF0C26"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/ConfirmationDialogViewModel.cs",
+    "sha256": "E35CA919F402191CF43E9A1A125D4496C19521649CB6DDCC99A5C87B4BF3932B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/EditorToolbarAdapter.cs",
+    "sha256": "CF3E484F6DF36CA5D6E2D1AEC3F16ED320BC6B620D68CB658CB35C7468B93945"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/EmojiPickerDialogViewModel.cs",
+    "sha256": "C2ACBB5C5A33B1FD5C0907357E19CE513F941751B039253C4CA02F81F2192A26"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/HashCheckerViewModel.cs",
+    "sha256": "9290C4D721A322C917AD6E81812C5A87E4C8338EFF42463299603AB44162110F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/IconConverterViewModel.cs",
+    "sha256": "116AF8C8EDCBA986931ACD931A610520DA0728A25A05593133DB907A78D072AD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/ImageComparerViewModel.cs",
+    "sha256": "B48260F2653BC796E44F73D27CAD61CA677D5B296F89644814845FEB80A72D51"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/InsertImageDialogViewModel.cs",
+    "sha256": "AD727FFA3BD9EA1BF960048F16D4EB132E3C27A599664D2AFF2913E0564D79BE"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.BackgroundState.cs",
+    "sha256": "12C535FFCEC639E016D15FEB7F9FE3630E6421FDDB3838DF1E0A3250324824DA"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.CanvasState.cs",
+    "sha256": "D87A1EDED44D8DB101EF1D00357F00235495E2C056E8B1A401B93E5D7A1BDABF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.cs",
+    "sha256": "0C1755D011E216F1F94F273C973DC343E4A45EA2962A36B688C8BBED6C2EE142"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.EditorOptions.cs",
+    "sha256": "1ABEF2B853AB3EC344A8B46617FFF043E1BAA626F54893DB41AB8CC5BA1271E3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.EffectPreview.cs",
+    "sha256": "5D45106CE3875E07B713546AD38C940E71B05E30B8ECA286A50D76C7AD448F95"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.ImageState.cs",
+    "sha256": "D1DF8F240631375E9685C7320D8A7FF5FE33327BF8099FF48B354D80A71816A1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.Notifications.cs",
+    "sha256": "F908E9A5DBA7A30989BC59BBAFDC287E056DB60DA2EB6051E4EEE7631F3CB216"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.ToolbarCustomization.cs",
+    "sha256": "9FEA5B089985ADE24D608BD9FE856546CC647681FA48704A00A1F6F5B2E9BE63"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/MainViewModel.ToolOptions.cs",
+    "sha256": "16C2C209DAC58EB6A392D5426BB4D65D103A1639EA2305041E4C2DE170FCC7F1"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/NewImageDialogViewModel.cs",
+    "sha256": "AE5EF09E68559E10BA74C47B035AD518279E8E6B822EA490E9FBCB81AF472F5F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/QrCodeViewModel.cs",
+    "sha256": "86CD9F234355262CB6AC1BE6E0FD8BE7EC80E509EC829309BDBD5A4C0B380A9D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/StartScreenDialogViewModel.cs",
+    "sha256": "470CC3B332EC76386E7A93265797721D896CF9C4AE10270ADDEE2CCDC36837F2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/ToolbarCustomizationDialogViewModel.cs",
+    "sha256": "84BE6B7140B19EC77C88BDEACC377A3A0E4B330B28F3E5663DC4C949031E362E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/ToolbarCustomizationItemViewModel.cs",
+    "sha256": "FDA51AB1748B977E10F48E13FC66C07CEC845E7B363F63E41DC54C56EB2D802F"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/ToolbarHotkeyHelper.cs",
+    "sha256": "E0C4EC434DF711A9FA8A09CB2E531108B89F7632504A2BD2A4F48A6F3CC96111"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/VideoConverterViewModel.cs",
+    "sha256": "23F74B733ED0992D8B0ED67F417BDDA76AA827CF4AC35C06E8BE53D6591EF9D7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/ViewModels/ViewModelBase.cs",
+    "sha256": "78085909D27AB8BAD16794479B6286C579587AEDBB610B977091E0F3308FC598"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/BackgroundRemoverWindow.axaml",
+    "sha256": "A20A7E9DB0ED5AE9392123652DC6F914F0FAB9657DB4B520E92518EF90F2013D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/BackgroundRemoverWindow.axaml.cs",
+    "sha256": "F9F83F315586889D99103D85BC84B3E4E560DEBC6C4C178810CB20BDA184D0B0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ConfirmationDialogView.axaml",
+    "sha256": "D075B9C070ADA8A7F8EEF45C7AF8ED5D5761EAD8B51EDD3CD1E7A3C410388FD0"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ConfirmationDialogView.axaml.cs",
+    "sha256": "DE9CB3662E9871285DEEDC853360676AEB0CA9E2BF8E3337A3B7ACD491849CE9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/Dialogs/EffectDialogRegistry.cs",
+    "sha256": "FFC95448D374180473D9686CDEF70B995FA01B2F01C62445D654CE9F8AA8352C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/Dialogs/EffectEventArgs.cs",
+    "sha256": "F54CC742353A9B6B7B85E609BE1596CD751E44EEC88474E8BEB60153F0184583"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/Dialogs/IEffectDialog.cs",
+    "sha256": "B89DC9DA6E4AF1826C47758D1A3C8B3F6338F886EE9AA11924C8FCB77BAC09EF"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/Dialogs/SchemaDrivenEffectDialog.axaml",
+    "sha256": "3B9D531B0FC898270E8CBDBA80BDD0B935D48022447FD5BAAC9229A70D6F0366"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/Dialogs/SchemaDrivenEffectDialog.axaml.cs",
+    "sha256": "FCFD0190C4D3F91FA4F9F1A6C930D38233DE212508CCC00E63A8C6B757C3CFC3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorBuiltInToolbars.axaml",
+    "sha256": "6C7A79A4DB7488D783F34CA809982B3DF97F6A4E44CB93B04071B4B6175658F8"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorBuiltInToolbars.axaml.cs",
+    "sha256": "0565C8752058ED00B7E4226C19FD63AF2CB0F37441D2632DF02C78D95B64E02E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorImageFileWriter.cs",
+    "sha256": "3E5E8CFA592DE2AD606D7A9567FB9400122F7E1167ABBD00C75273BD9B662E7C"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.axaml",
+    "sha256": "2E72A1A6D0696643F4CF28DDBDF09FC223B8F6838EE5D20059A2193F197D439D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.axaml.cs",
+    "sha256": "B3CA4A07A1D5710B80E93C7893E5CE657CC2049DA7243E0BC4B5786B83960964"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.ClipboardHandler.cs",
+    "sha256": "46F3E70BB149A892A76FE6B5C601AF6C120CF1889DEB6BA8F9F0F94E3DBE2E08"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.CoreBridge.cs",
+    "sha256": "4A0FE8785A7E645BEE66928AC119255B17B9C9CA3E8121BDFCAC2833D1B89309"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.EasterEggs.cs",
+    "sha256": "AF6CF1CBB0E0943BD6422E8A8CDF755E17156581C8C8793E09FB84F32F9B1090"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.EffectsHost.cs",
+    "sha256": "C2321F475A569AF00302DE89073918010F78C251CFA3D9507461AA3A9F22B637"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.ImageInsert.cs",
+    "sha256": "63449C38023C500C6F07E995E493CA5BBFF2B7DF6506CB40A3389EE7E86CD255"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorView.ToolbarHandlers.cs",
+    "sha256": "62E6228DB3BB4EF6DDA7CD43EE04A9A2EDD1850C4C194A6432A0AF9EE9F739FD"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorWindow.axaml",
+    "sha256": "8868C2ACA3A8A1A650C483A91A7A05EA77A67C6CEFE0BB605DB63F968A51F10D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EditorWindow.axaml.cs",
+    "sha256": "3192D2CD8A95849DC46A31C580C19636F376896554E5483721DD68C05B2DC90D"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EmojiPickerDialogView.axaml",
+    "sha256": "6EC6D0BBC38A190D9BA2CDD408C49B1D3AB0C535F5F0EA9902E49432B9E71E1E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/EmojiPickerDialogView.axaml.cs",
+    "sha256": "AFAA5A6AA7A2463E56C82DE1A06D514A50944F69F4B7F177AEF9E07CA4214620"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/HashCheckerWindow.axaml",
+    "sha256": "7465CF4D74B0085F225BBDED7EB5D72D4F39067C3FD35CADA7927296131F008A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/HashCheckerWindow.axaml.cs",
+    "sha256": "84F9FC84FF43973161B15A36E3A4B5FD8E596C276142E08EF7C0C75E7E58C701"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/IconConverterWindow.axaml",
+    "sha256": "CC1135E2A49BBFE12710160B84EB25B60812F8D00A1DCDBA2FD07F5F6A70CEDC"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/IconConverterWindow.axaml.cs",
+    "sha256": "837C3476F61D0E3B47E3BE36F4671050E19D82857C572C2D923B23D0AC581502"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ImageComparerWindow.axaml",
+    "sha256": "E4DD5443031F18660D9AC46C232197D23DF0F233D948FAD2B3A5F9FB27EA7040"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ImageComparerWindow.axaml.cs",
+    "sha256": "6ABE71EB0FCD3E374C455EC5A333BC79F0A4A0DD41DF868A3EBF16F6F88F2971"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/InsertImageDialogView.axaml",
+    "sha256": "0BB91F7AF6DA1C576FBBE8AAA90D3FAE952D7860CA1060A83D6ACA4AE7E82EAB"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/InsertImageDialogView.axaml.cs",
+    "sha256": "0984D408124D0D9ADBD7CE8A3DE490012A2D5DCFC34C6F97B66D031749E1600B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/NewImageDialogView.axaml",
+    "sha256": "C659CAE5269FAF1CF832CA79BCCF872C6E283CB1F4B71F76A0D3920FDAAB44B7"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/NewImageDialogView.axaml.cs",
+    "sha256": "876C24B7D2B006B55B82CEF95EFB82BC5336DF6DB2D16F1F6B22BDFB0C1BD10B"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/QrCodeWindow.axaml",
+    "sha256": "0AD58CC8A75055095260DECC3F076C3AECC15531CB03C5FA3F9C4837A4785091"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/QrCodeWindow.axaml.cs",
+    "sha256": "DB2E347A785DF0ECA1A17F6CE63EC5B1AC130419C95838ED5913A38AA9CD0CD4"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ScreenColorPickerWindow.axaml",
+    "sha256": "372239F821DA972617F76155239D626537E7BAECB8B9F122E18179C19B3BFC50"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ScreenColorPickerWindow.axaml.cs",
+    "sha256": "136285A098A4F9F88E349C0D670D520AF1F8120D4E9E20D98316A3FECE68941E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/StartScreenDialogView.axaml",
+    "sha256": "7588561A45E3C9D0CAC79F5C67048CFAE31145FA1D964D435B8A79267D4E7564"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/StartScreenDialogView.axaml.cs",
+    "sha256": "60818ADD5C676E8DEB4BFB71D09E128EC16AF0A69908A7B9C379E64064389DB9"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ToolbarCustomizationDialogView.axaml",
+    "sha256": "8B7AED2A22DEC875F9B7ADB65250477E4B8C830C4313192510DEA762D50C9AA2"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/ToolbarCustomizationDialogView.axaml.cs",
+    "sha256": "DE78B40EC910F433056D92A9103A1AE3045936E458A8E74BBDB4C73F53644F7E"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/VideoConverterWindow.axaml",
+    "sha256": "1C2DE064CA1CB0DBD2280CF5A4704D7C5645B550A4C3BB6C42E86BF4E42A0D2A"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Presentation/Views/VideoConverterWindow.axaml.cs",
+    "sha256": "68C734896573A0CD78DD22CBBDFC5DB2713B62232ECAC8B0ADAE8D3D07D71F41"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/Properties/AssemblyInfo.cs",
+    "sha256": "58D91184620D5B16272D6D8A7553E25FF0DFBD9F7CC8A1FF7851513DC9827FC3"
+  },
+  {
+    "path": "src/ShareX.ImageEditor/ShareX.ImageEditor.csproj",
+    "sha256": "CA42E51ED9DE7B3AB57AE33A42CBCE95442B74EF1ABDD98F105C3D478DCD406D"
+  },
+  {
+    "path": "STRUCTURE.md",
+    "sha256": "62C12DB4CCC7BD569EF421DA19530A99944F8E8DC589AE45A94698BFE5D631B0"
+  }
+]

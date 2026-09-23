@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
     <RootNamespace>EzShot.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -39,6 +39,9 @@
     <Content Include="..\..\LICENSE.txt;..\..\NOTICE.md;..\..\SOURCE-BUILD.md" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\third_party\sharex\README.md;..\..\third_party\sharex\source-manifest.json" Link="licenses\sharex\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\third_party\sharex\original\LICENSE.txt" Link="licenses\sharex\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\third_party\sharex-image-editor\EZSHOT-UPSTREAM.md;..\..\third_party\sharex-image-editor\EZSHOT-SOURCE-SHA256.json;..\..\third_party\sharex-image-editor\EZSHOT-PORT-MAP.json" Link="licenses\sharex-image-editor\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\third_party\sharex-image-editor\LICENSE" Link="licenses\sharex-image-editor\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\EzShot.ImageEditing.ShareX\Licenses\*" Link="licenses\graphics\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(DisableMsixProjectCapabilityAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
@@ -55,6 +58,7 @@
   <ItemGroup>
     <ProjectReference Include="..\EzShot.Core\EzShot.Core.csproj" />
     <ProjectReference Include="..\EzShot.Infrastructure\EzShot.Infrastructure.csproj" />
+    <ProjectReference Include="..\EzShot.ImageEditing.ShareX\EzShot.ImageEditing.ShareX.csproj" />
   </ItemGroup>
 
   <PropertyGroup Condition="'$(DisableHasPackageAndPublishMenuAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">

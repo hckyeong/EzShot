@@ -45,6 +45,7 @@ public sealed class WasapiLoopbackRecordingSession : IAsyncDisposable
 
     private DateTimeOffset _startedAtUtc;
     private int _stopRequested;
+    private long _recordedDataBytes;
 
     internal WasapiLoopbackRecordingSession(
         string wavPath,
@@ -59,6 +60,29 @@ public sealed class WasapiLoopbackRecordingSession : IAsyncDisposable
     public string WavPath { get; }
 
     public DateTimeOffset StartedAtUtc => _startedAtUtc;
+
+    // 정상 종료 후 실제 오디오 샘플이 기록된 WAV만 저장 입력으로 반환합니다.
+    public string? GetRecordedAudioPath()
+    {
+        if (!_completion.Task.IsCompletedSuccessfully)
+        {
+            throw new InvalidOperationException("시스템 오디오 녹음이 정상적으로 종료된 후 저장 입력을 확인할 수 있습니다.");
+        }
+
+        return _recordedDataBytes > 0 ? WavPath : null;
+    }
+
+    // WAV 기록량을 확정한 뒤 중지 대기자에게 정상 종료를 알립니다.
+    internal void CompleteRecording(long recordedDataBytes)
+    {
+        if (recordedDataBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(recordedDataBytes), "오디오 기록량은 0 이상이어야 합니다.");
+        }
+
+        _recordedDataBytes = recordedDataBytes;
+        _completion.TrySetResult(null);
+    }
 
     internal void MarkStarted(DateTimeOffset startedAtUtc)
     {
@@ -129,6 +153,7 @@ internal sealed class CoreAudioWasapiLoopbackCaptureFactory : IWasapiLoopbackCap
         }
     }
 
+    // 오디오 캡처와 WAV 확정을 마친 뒤 실제 기록량 또는 오류를 세션에 전달합니다.
     private static void RunCaptureThread(
         string wavPath,
         CancellationToken stopToken,
@@ -230,7 +255,7 @@ internal sealed class CoreAudioWasapiLoopbackCaptureFactory : IWasapiLoopbackCap
 
         if (error is null)
         {
-            completion.TrySetResult(null);
+            session.CompleteRecording(writer?.DataBytesWritten ?? 0);
             return;
         }
 

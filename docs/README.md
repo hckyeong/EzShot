@@ -2,7 +2,49 @@
 
 이 문서는 `docs/` 아래의 기존 Markdown 문서를 빠르게 찾기 위한 인덱스입니다. 원본 문서는 보존하고, 현재 기준으로 어떤 문서를 먼저 봐야 하는지만 정리합니다.
 
-작업 완료 기준: 2026-09-08 사용자 요청에 따라 앞으로 제품 구현·수정 작업은 관련 검사와 Release 빌드에 이어 `scripts/Build-SelfContainedInstaller.ps1`로 설치 파일과 대응 소스 묶음까지 생성합니다. 완료 응답에는 최신 설치 파일 위치와 빌드 결과를 함께 제공합니다. 실제 설치 실행은 별도 요청에 따릅니다.
+영상 목록·타임라인 최신 계획: [2026-09-23 구현 계획서](superpowers/plans/2026-09-23-video-library-timeline-cut-editor.md)에 EzShot 이미지 목록을 참고한 영상 목록, 드래그 삽입·이동·분할·트림, 프리미어와의 기본 동작 차이, 원본 보관·미리보기·FFmpeg 출력·검증 순서를 정리했습니다. 계획 작성 단계이며 제품 구현·빌드는 수행하지 않았습니다.
+
+영상 목록·저장 구조 후속 검토: [2026-09-23 검토서](superpowers/reports/2026-09-23-video-library-storage-review.md)에 현재 디스크 임시 녹화 구조, 원본 보관소·목록·타임라인의 분리, 재생 위치 중심 메모리 제한과 오디오·삭제 정책 변경 지점을 기록했습니다. 구체적인 UI·동작과 구현 순서는 위 최신 계획서를 따릅니다.
+
+영상 컷 편집 도입 검토: [2026-09-23 검토서](superpowers/reports/2026-09-23-video-cut-editing-review.md)에 현재 단일 트림 구조, FFmpeg·LosslessCut·MLT·libopenshot 비교, 라이선스·미리보기 제약과 권장 범위를 기록했습니다. 검토 단계이며 제품 코드는 변경하지 않았습니다.
+
+최신 개발 변경: 도구 색상, 배경·그라데이션 색상 선택창과 효과 색상 입력기에 이미지 스포이드를 추가했습니다. 개발 실행 파일은 `artifacts/dev/EzShot-eyedropper/EzShot.App.exe`이며 이번 변경은 설치 파일에 아직 포함되지 않았습니다. [스포이드 동작·검증 기록](superpowers/reports/2026-09-14-editor-eyedropper.md)을 참조합니다. 아래의 설치·배포 경로는 이전 설치 빌드 기준입니다.
+
+최신 편집 변경: 이미지 전환 시 확인창 없이 현재 편집을 자동 확정하고, 캡처 원본과 확정 결과를 따로 보관합니다. 다시 열면 확정 이미지에서 계속 편집하며 초기화는 캡처 원본으로 돌아갑니다. 이 기능은 최신 설치 파일에도 포함됐습니다. [동작·검증 기록](superpowers/reports/2026-09-14-editor-history-auto-commit.md)을 참조합니다.
+
+최신 설치 파일: 2026-09-14 이미지 전환 자동 확정과 Esc 종료 수정을 포함해 `artifacts/installer/EzShotSetup.exe`를 빌드했습니다. 대응 소스는 `artifacts/installer/EzShot-Source.zip`입니다. 설치 입력 앱의 숨김 검사 1,301단계와 파일 해시 검증을 통과했습니다. 이전 빌드·검사용 출력 83개 폴더를 정리했고 현재 실행 경로는 `artifacts/publish/EzShot-win-x64-portable/EzShot.App.exe`로 통일했습니다. [설치 빌드·정리 기록](superpowers/reports/2026-09-14-installer-history-and-build-cleanup.md)을 참조합니다.
+
+선택 모드 Esc 종료: 다른 도구에서는 Esc로 선택 모드에 돌아오고, 선택 모드에서 다시 누르면 편집창을 닫습니다. 인라인 입력·팝업·진행 중 드래그의 취소와 키 반복 보호는 유지하면서 일반 속성 입력의 단축키 차단보다 Esc를 먼저 처리합니다. 현재 실행 파일은 `artifacts/publish/EzShot-win-x64-portable/EzShot.App.exe`이며 [수정·검증 결과](superpowers/reports/2026-09-14-editor-escape-focus-fix.md)를 참조합니다.
+
+주석·삽입 및 강조·가리기 최적화: [12개 도구의 계획](superpowers/plans/2026-09-11-editor-annotation-emphasis-performance.md)에 따라 주석 부분 표시·영역 효과의 계산과 표시 분리·주변 어둡게 배경 재사용을 구현했습니다. 엔진 730개·관련 Core 59개·최종 숨김 1,268단계 검사가 통과했습니다. 정식 24개 조건의 전후 최종 픽셀이 일치하며, 대표 4K·8장 조건의 12종 반복 표시 완료 p95는 94.5~99.8% 단축됐습니다. 일반 주석의 첫 준비·확정 지연 증가와 기존 빠른 경로의 10% 성능 회귀 기준 확인 미완료를 포함한 한계는 [구현 결과](superpowers/reports/2026-09-11-editor-annotation-emphasis-performance.md)에 기록했습니다. 현재 개발 앱은 `artifacts/publish/EzShot-win-x64-portable/EzShot.App.exe`입니다.
+
+작업 완료 기준: 설치 파일과 대응 소스 묶음은 자동 생성하지 않고 사용자가 명시적으로 요청할 때 빌드합니다. 2026-09-14 요청에 따른 현재 설치 빌드는 완료했습니다. 제품 구현·수정 시 관련 검사와 필요한 앱 빌드는 수행하며, 실행 방법은 PowerShell 명령으로 안내합니다. 이 지침은 2026-09-08의 설치 파일까지 자동 빌드하라는 요청보다 우선합니다. 실제 설치 실행은 별도 요청에 따릅니다.
+
+화면 검증 기준: 사용자 작업 화면을 방해하지 않도록 백그라운드 또는 뒤에 있는 창에서 확인합니다. 검수 창을 전경으로 띄우거나 활성화·복원하지 않으며 사용자 마우스·키보드 포커스를 가져오지 않습니다. 자동 검사·빌드와 포커스를 바꾸지 않는 읽기 전용 화면 확인을 우선하고, 전경 조작이 필요한 확인은 수행했다고 주장하지 말고 미검수 범위로 기록합니다.
+
+최신 숫자 입력: 선 굵기·글자 크기까지 직접 입력·드래그 가능한 숫자 입력으로 통일했습니다. 일반·배경·효과의 모든 숫자 입력에서 클릭 시 나타나는 증감 버튼은 숨겼습니다. 계산·관련 검사 59개, 숨김 WinUI 67개 시나리오·753개 단계를 통과했습니다. 실제 포인터 캡처와 물리 입력 검수는 미실시이며 [숫자 드래그 구현 결과](superpowers/reports/2026-09-10-editor-number-drag.md)에 확인 범위와 실행 명령을 기록했습니다.
+
+최신 옵션 배치: 배경·효과 분류의 옵션과 설명을 상단에서 이미지 오른쪽의 기존 설정 패널로 옮겼습니다. 일반 도구의 상단 자동 줄바꿈은 유지하고 배경·효과 설정은 세로 배치·스크롤과 하단 적용·취소를 사용합니다. 편집기 관련 검사 43개와 숨김 WinUI 63개 시나리오·731개 단계를 통과했습니다. [옵션 패널 통합 결과](superpowers/reports/2026-09-10-editor-effects-panel-options.md)를 참조합니다.
+
+최신 편집기 충돌 수정: 영역 강조·흐림·모자이크·확대의 소수 픽셀 영역 처리와 자르기·중간 구간 제거의 임시 선택 주석 합성에서 재현된 종료를 수정했습니다. 구간 선택 후 방향 변경 시 적용 실패도 재현·수정했습니다. 엔진 532개·Core 편집기 관련 43개 검사, 숨김 WinUI 63개 시나리오·731개 단계가 통과했고 정상 표본 26개의 수정 전후 픽셀이 일치했습니다. 실제 변경·검증 한계는 [충돌 수정 결과](superpowers/reports/2026-09-10-editor-drag-transform-crash-fix-implementation.md), 수정 전 근거는 [드래그·변형 종료 분석](superpowers/reports/2026-09-10-editor-drag-transform-crash-analysis.md)을 참조합니다.
+
+최신 충돌 수정 계획: [드래그·변형 충돌 수정 계획](superpowers/plans/2026-09-10-editor-drag-transform-crash-fix.md)의 미세 효과 영역 유효성 통일, 선택 오버레이와 이미지 합성 분리, 입력 단계별 렌더링·숨김 WinUI·연속 변형 검사와 진단 정리를 완료했습니다. 사용자 요청에 따라 서브에이전트 세 명과 분담했습니다.
+
+캡처 목록 드래그 합성과 네 방향 자동 확장은 현재 개발 수정본과 최신 설치 파일에 포함됩니다. 해당 기능의 [구현 결과와 검증 범위](superpowers/reports/2026-09-11-capture-list-drag-composite.md)를 참조합니다.
+
+현재 개발 폴더의 앱 실행 파일: 충돌 수정·배경 옵션 이동·숫자 드래그 조절·주석 표시 최적화를 포함한 자체 포함 개발 앱은 `artifacts/publish/EzShot-win-x64-portable/EzShot.App.exe`입니다. 기존 게시 폴더와 별도로 Release x64 게시를 완료했습니다. 도구/명령 30개·효과 230개·공통 합성·편집 이력·PNG 출력의 연결 범위는 유지합니다. 실제 한글 입력·모니터 DPI 검수는 미실시이며, 1·1.25·1.5·2배의 좌표 변환과 선택 안내 수치는 숨김 검사로 확인했습니다. 트레이에서 기존 앱을 완전히 종료한 후 최신 경로로 실행해야 합니다. 현재 실행 명령은 [Esc 포커스 수정](superpowers/reports/2026-09-14-editor-escape-focus-fix.md), 최초 연결표와 구현 이력은 [엔진 연결 보고서](superpowers/reports/2026-09-10-sharex-editor-engine-implementation.md)에 있습니다.
+
+별도 앱 빌드 시 `OutputPath`와 `OutDir`을 모두 같은 출력 폴더로 지정하고 대상 프레임워크·런타임의 경로 덧붙이기를 끕니다. `OutDir`만 바꾼 이전 빌드에서는 기본 `bin` 폴더의 XBF도 갱신되는 것을 확인했습니다. 최신 옵션 정정 빌드는 실행 중인 기본 빌드의 DLL·PRI·XBF 해시가 모두 보존됨을 확인했으며 설치 파일은 생성하지 않았습니다.
+
+최신 편집기 구조: ShareX의 편집 상태·도구·이력·효과로 내부를 교체하고 EzShot의 WinUI 통합 결과창을 유지한다. 형광펜·지우개 차이는 ShareX 방식으로 수용한다. 주석 합성은 공통 Skia 합성기로 이식했으며 .NET 10에서 빌드한다. Avalonia 창이나 기존 편집 엔진을 병행하지 않는다. [변경계획서](superpowers/plans/2026-09-10-sharex-editor-engine-ezshot-winui-migration.md)는 `codex/sharex-editor-migration-plan` 브랜치에서 관리한다.
+
+편집기 지침: 선택만 고정·분류별 드롭다운을 유지한다. 기본 및 추가 옵션은 같은 행에서 시작하되 창 너비가 부족하면 이름·입력칸 묶음 단위로 다음 줄에 배치한다. 명시적 요청 시 설치 빌드, 백그라운드 검수, 실행 중 앱 보호, 명시적 요청 시에만 서브에이전트 사용, 계획 파일과 핵심 보고 원칙을 따른다. 실제 엔진 연결표는 구현 보고서에 작성했으며 HTML은 최초 시안으로 보존한다.
+
+최신 편집기 UI: 상단에는 선택과 5개 분류를 표시하고 도구/명령 30개를 중복 없이 제공한다. 그리기는 펜·사각형·원형·직선·화살표 순서이며 텍스트는 주석·삽입에 있다. 각 메뉴는 세로 목록이고 속성·추가 옵션은 너비가 부족하면 자동 줄바꿈한다. 자동 줄바꿈의 관련 검사 43개와 앱 게시를 완료했다. 엔진 연결 시 확인한 무효 옵션 두 개는 제거하고 배경색·선택 주석 순서·한글 인라인 입력·실제 효과 매개변수를 연결했다. [UI 상세계획](superpowers/plans/2026-09-10-sharex-editor-ezshot-ui-plan.md), [최초 비교 HTML](mockups/ezshot-sharex-editor.html), [UI 우선 단계 이력](superpowers/reports/2026-09-10-image-editor-ui-first-implementation.md)을 구분해 참조한다. 이 UI 우선 단계의 설치물은 이력이며 현재 설치 파일은 상단의 최신 배포 기록을 따른다.
+
+최신 GIF 변경: 전체·구간·배속 저장에서 디더링을 꺼 회색 배경의 규칙적인 격자를 제거한다. 관련 자동 검사 68개, 실제 GIF 변환 6건과 Release 빌드를 통과했다. 최신 설치물과 검증 결과는 [GIF 디더링 끄기](superpowers/plans/2026-09-08-gif-dithering-disabled.md)에 기록한다.
+
+최신 녹화 저장 변경: 정상 종료한 시스템 오디오의 실제 기록량이 0이면 영상만 저장한다. 실제 무음 샘플은 유지하며 녹음 오류를 무음으로 처리하지 않는다. 자동 검사 861개와 실제 MP4 변환 9건, Release 빌드를 통과했다. 최신 배포 결과는 [빈 WAV의 영상 전용 저장](superpowers/plans/2026-09-08-empty-system-audio-video-only.md)에 기록한다.
 
 최신 표시 변경: 사용자 후속 요청에 따라 상세 메시지 토글과 진단 영역을 주석 처리해 화면에서 제외했습니다. 표시·복사·자동 노출 코드는 복원 안내와 함께 보관했습니다. 관련 검사 61개와 Release 빌드를 통과했으며 설치 파일·대응 소스 검증 결과는 [상세 진단 UI 주석 보관](superpowers/plans/2026-09-08-scroll-capture-diagnostics-hidden.md)에 기록합니다.
 
@@ -22,6 +64,16 @@
 
 | 구분 | 문서 | 용도 |
 | --- | --- | --- |
+| 최신 숫자 입력 조절 | [숫자 드래그 구현 결과](superpowers/reports/2026-09-10-editor-number-drag.md) | 일반·효과 숫자의 좌우·상하 조절, 직접 입력·범위 유지, 계산·숨김 검사와 최신 실행 파일 |
+| 최신 배경·효과 옵션 배치 | [옵션 패널 통합 결과](superpowers/reports/2026-09-10-editor-effects-panel-options.md) | 오른쪽 설정 패널에 옵션·설명 통합, 기존 검사·숨김 WinUI 검증과 최신 실행 파일 |
+| 최신 이미지 편집기 충돌 수정 | [충돌 수정 결과 보고서](superpowers/reports/2026-09-10-editor-drag-transform-crash-fix-implementation.md) | 6개 도구 충돌·방향 변경 적용 수정, 엔진 532개·UI 관련 43개·숨김 WinUI 63개 시나리오 검증, 최신 실행 파일 |
+| 이미지 편집기 충돌 수정 계획 | [드래그·변형 충돌 수정 계획](superpowers/plans/2026-09-10-editor-drag-transform-crash-fix.md) | 구현 완료. 미세 효과·선택 표시·출력·이력·숨김 WinUI 검사와 완료 기준 |
+| 최신 이미지 편집 엔진 구현 | [엔진 연결 구현 보고서](superpowers/reports/2026-09-10-sharex-editor-engine-implementation.md) | 도구 30개·효과 230개 연결표, 자동 검사·메모리·긴 이미지·별도 실행 앱과 미검수 범위 |
+| 최신 이미지 편집기 UI 구현 | [UI 우선 구현 보고서](superpowers/reports/2026-09-10-image-editor-ui-first-implementation.md) | 도구/명령 30개·속성·효과 설정 화면, 엔진 미연결 범위, 검사·Release·설치물 |
+| 최신 이미지 편집기 교체 계획 | [2026-09-10-sharex-editor-engine-ezshot-winui-migration.md](superpowers/plans/2026-09-10-sharex-editor-engine-ezshot-winui-migration.md) | ShareX 엔진·EzShot WinUI, 렌더링 이식·기능 범위·검증·설치 배포 기준 |
+| 이미지 편집기 UI 계획·예상 화면 | [UI 상세계획](superpowers/plans/2026-09-10-sharex-editor-ezshot-ui-plan.md) · [최초 HTML 시안](mockups/ezshot-sharex-editor.html) | 최신 도구/명령 30개·분류 5개 드롭다운·기본 및 추가 옵션 한 줄, 효과·기록 전환 규칙. HTML은 후속 배치 수정 전 이력 |
+| 최신 GIF 저장·설치물 | [2026-09-08-gif-dithering-disabled.md](superpowers/plans/2026-09-08-gif-dithering-disabled.md) | 전체·트림·배속 저장의 디더링 끔·실제 픽셀 확인·최신 설치물 |
+| 최신 녹화 저장·설치물 | [2026-09-08-empty-system-audio-video-only.md](superpowers/plans/2026-09-08-empty-system-audio-video-only.md) | 빈 오디오 제외·무음 데이터 유지·실제 MP4 변환·최신 설치물 |
 | 최신 진단 표시·설치물 | [2026-09-08-scroll-capture-diagnostics-hidden.md](superpowers/plans/2026-09-08-scroll-capture-diagnostics-hidden.md) | 토글·상세 메시지 주석 보관·복원 위치·최신 설치물 |
 | 이전 진단 토글 | [2026-09-08-scroll-capture-diagnostics-toggle.md](superpowers/plans/2026-09-08-scroll-capture-diagnostics-toggle.md) | 주석 해제 시 복원되는 토글 표시·자동 노출 제어 |
 | 최신 본문 이동·종료 구현 | [2026-09-08-scroll-capture-body-motion-and-end-implementation.md](superpowers/reports/2026-09-08-scroll-capture-body-motion-and-end-implementation.md) | 애니메이션 종료·마지막 짧은 이동·무입력 확인·773개 검사·최신 설치물 |
@@ -52,6 +104,8 @@
 
 | 문서 | 상태 | 내용 |
 | --- | --- | --- |
+| [2026-09-10-editor-drag-transform-crash-fix.md](superpowers/plans/2026-09-10-editor-drag-transform-crash-fix.md) | 구현·검증·앱 게시 완료 | 6개 도구 충돌·구간 제거 방향 변경 수정, 엔진 532개·편집기 관련 43개·숨김 WinUI 63개 시나리오 통과. 설치 파일은 미생성 |
+| [2026-09-10-sharex-editor-engine-ezshot-winui-migration.md](superpowers/plans/2026-09-10-sharex-editor-engine-ezshot-winui-migration.md) | 실제 WinUI 우선 구현·엔진 연결 전 | 새 도구 분류·속성·효과 설정 화면을 먼저 구성. ShareX 편집 엔진 연결은 후속 단계 |
 | [2026-09-08-scroll-capture-multi-region-block-matching.md](superpowers/plans/2026-09-08-scroll-capture-multi-region-block-matching.md) | 구현·737개 자동 검사·Release 빌드 완료, 실제 화면 미검수 | 기본 행 연결 실패의 복수 구간 보완, 고정·변화 블록 국소 제외, 별도 630쌍에서 오연결·행 오차 0 |
 | [2026-09-08-scroll-capture-sharex-migration.md](superpowers/plans/2026-09-08-scroll-capture-sharex-migration.md) | 구현·자동 검사 완료, 사용자 검수 대기 | ShareX 누적 행 매칭·단일 PNG·추정 연결 표시·GPL 및 소스 제공 |
 | [2026-09-08-scroll-capture-strip-matching-single-png.md](superpowers/plans/2026-09-08-scroll-capture-strip-matching-single-png.md) | 하단 변화 중단 수정·회귀 검사 완료, 사용자 재검수 대기 | 최종 PNG 생성을 우선하는 경량 비교·수집 구조. 애니메이션은 촬영 순간 그대로 허용. 이전 엔진 계획의 비교·안정화·중단 후 결과 정책을 대체 |
@@ -166,3 +220,17 @@
 - `2026-07-02-recording-quality-resource-optimization.md` 구현 후, 새 배포 전 점검 보고서를 `docs/superpowers/reports/`에 추가합니다.
 - Windows Graphics Capture 또는 Desktop Duplication으로 실제 캡처 백엔드를 바꾸기 전에는 별도 계획서를 작성합니다.
 - 오래된 계획서는 삭제하지 않고, 이 인덱스의 대체 관계만 갱신합니다.
+
+합성 기능 계획: [캡처 목록 드래그 합성과 자동 캔버스 확장](superpowers/plans/2026-09-11-capture-list-drag-composite.md). 목록 드래그 입력 분리, 네 방향 자동 확장, 원본 해상도·편집 배율 유지 및 단일 실행 취소를 정의합니다. 사용자 요청으로 구현했으며 검증 범위는 대응 구현 보고서를 참조합니다.
+
+편집 보조키 조사: [포토샵 보조키와 EzShot 적용 후보](superpowers/reports/2026-09-11-editor-modifier-keys-research.md). Shift 비율·각도 제한, Alt 중심 기준, 조합 동작과 후속 기능을 조사했습니다. 아직 구현하지 않았습니다.
+
+편집 보조키 구현: [그리기·변형 보조키 적용 결과](superpowers/reports/2026-09-11-editor-modifier-keys-implementation.md). Shift·Alt 조합, 비율·중심 크기 조절, 각도 제한과 방향키 이동을 추가했습니다.
+
+고해상도 편집 성능 검토: [병목 근거와 단계별 개선안](superpowers/reports/2026-09-11-editor-high-resolution-performance-review.md). 원본 전체 합성·표시 복사·효과 재계산·이미지 이력 복제를 검토하고, 원본 출력 품질을 유지하는 표시용 최적화 우선순위를 정리했습니다. 제품 코드 수정 전 검토입니다.
+
+여러 이미지 이동 병목 실측: [선택 상태별 이동 경로와 보간 비용](superpowers/reports/2026-09-11-editor-multi-image-drag-bottleneck.md). 실행 중인 제품 DLL을 이용한 숨김 검사 5조건과 보간 대조 실험에서 전체 재합성·반복 보간의 비용을 확인했습니다. 후속 요청으로 실제 편집창에서도 이미지 1장·4장의 마우스 드래그를 수행하고 원본으로 복원했습니다. 실제 화면 FPS는 미측정이며 제품 코드는 수정하지 않았습니다.
+
+여러 이미지 이동 성능 개선: [계획](superpowers/plans/2026-09-11-editor-multi-image-drag-performance.md)에 따라 공통 이미지 이동 미리보기, 정지 장면 재사용, PNG 왕복 제거, 위치 이력, 내용 버전별 합성 및 BGRA 직접 전달을 구현했습니다. 4K·1080p 이미지 8장의 숨김 반복 이동과 UI 큐 완료 중앙값은 317.670→0.131ms, 내부 확정은 1372.718→339.917ms였고 5개 조건의 최종 픽셀이 일치했습니다. 실제 화면 FPS는 미측정이며 처음 캐시 준비와 놓기 때의 원본 합성 비용은 남습니다. [구현 결과·검증 범위·실행 명령](superpowers/reports/2026-09-11-editor-multi-image-drag-performance.md)을 참조합니다. 설치 파일은 생성하지 않았습니다.
+
+펜·도형 그리기 성능 개선: [개선 후보](superpowers/plans/2026-09-11-editor-drawing-performance.md) 중 사용자가 선택한 1·2번의 [정지 장면 분리·타일 부분 갱신 계획](superpowers/plans/2026-09-11-editor-drawing-preview-partial-update.md)을 구현했습니다. 4K·이미지 8장·펜 1,000점의 숨김 반복 갱신 중앙값은 약 313~317ms에서 0.91~1.16ms로 줄었으며 원본 출력 픽셀이 일치했습니다. 653개 엔진·59개 관련 검사와 109개 숨김 시나리오가 통과했습니다. 실제 FPS는 미측정이며 긴 곡선 계산·이력 복제·최종 원본 합성 비용은 남습니다. [구현 결과·표시 차이·메모리 관측·실행 파일](superpowers/reports/2026-09-11-editor-drawing-performance.md)을 참조합니다. 설치 파일은 생성하지 않았습니다.

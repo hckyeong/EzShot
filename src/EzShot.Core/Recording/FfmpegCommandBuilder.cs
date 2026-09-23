@@ -38,7 +38,7 @@ public static class FfmpegCommandBuilder
             playbackSpeed, includeInputAudio, null, TimeSpan.Zero);
     }
 
-    // GIF의 원본 시간 트림과 배속을 팔레트 및 출력 프레임률 처리 전에 적용합니다.
+    // 원본 시간 트림과 배속을 먼저 적용하고 디더링 없이 GIF를 저장합니다.
     public static string BuildGifFromEncodedInputArgs(
         string inputPath, string outputPath, ScreenRect sourceRect, GifQuality quality,
         RecordingTrimRange trimRange, double playbackSpeed)
@@ -57,7 +57,7 @@ public static class FfmpegCommandBuilder
         var filter = $"{BuildSpeedVideoPrefix(trimRange, playbackSpeed)}fps={quality.Fps}," +
             $"scale={quality.Width}:{quality.Height}:flags=lanczos,format=rgb24,split[s0][s1];" +
             $"[s0]palettegen=max_colors={quality.PaletteColorCount}:reserve_transparent=0[p];" +
-            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle";
+            "[s1][p]paletteuse=dither=none:diff_mode=rectangle";
         return $"-y -i {Quote(inputPath)} -filter_complex {Quote(filter)} -gifflags +offsetting+transdiff {Quote(outputPath)}";
     }
 
@@ -436,6 +436,7 @@ public static class FfmpegCommandBuilder
         return BuildGifArgs(inputPath, outputPath, sourceRect, quality, quality.Fps);
     }
 
+    // 원시 영상의 입력 프레임률을 반영하고 디더링 없는 GIF 변환 명령을 구성합니다.
     public static string BuildGifArgs(
         string inputPath,
         string outputPath,
@@ -455,7 +456,7 @@ public static class FfmpegCommandBuilder
             string.Empty,
             $"{BuildTrimFilterPrefix(null)}fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
             $"[s0]{paletteGenerator}[p];",
-            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
+            "[s1][p]paletteuse=dither=none:diff_mode=rectangle");
 
         return string.Join(' ', new[]
         {
@@ -471,6 +472,7 @@ public static class FfmpegCommandBuilder
         });
     }
 
+    // 원시 영상의 선택 구간을 디더링 없는 GIF로 변환하는 명령을 구성합니다.
     public static string BuildGifArgs(
         string inputPath,
         string outputPath,
@@ -492,7 +494,7 @@ public static class FfmpegCommandBuilder
             string.Empty,
             $"{BuildTrimFilterPrefix(trimRange)}fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
             $"[s0]{paletteGenerator}[p];",
-            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
+            "[s1][p]paletteuse=dither=none:diff_mode=rectangle");
 
         return string.Join(' ', new[]
         {
@@ -508,6 +510,7 @@ public static class FfmpegCommandBuilder
         });
     }
 
+    // 인코딩된 영상의 선택 구간을 디더링 없는 GIF로 변환하는 명령을 구성합니다.
     public static string BuildGifFromEncodedInputArgs(
         string inputPath,
         string outputPath,
@@ -527,7 +530,7 @@ public static class FfmpegCommandBuilder
             string.Empty,
             $"{BuildTrimFilterPrefix(trimRange)}fps={quality.Fps},{scale},format=rgb24,split[s0][s1];",
             $"[s0]{paletteGenerator}[p];",
-            "[s1][p]paletteuse=dither=bayer:diff_mode=rectangle");
+            "[s1][p]paletteuse=dither=none:diff_mode=rectangle");
 
         return string.Join(' ', new[]
         {
