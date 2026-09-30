@@ -29,6 +29,22 @@ public static class FfmpegMediaMetadataParser
         @"^\s*Stream\s+#\d+:\d+.*Audio:.*$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);
 
+    private static readonly Regex SampleAspectRatioRegex = new(
+        @"\bSAR\s+(?<numerator>\d+):(?<denominator>\d+)",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex StreamBoundaryRegex = new(
+        @"^\s*Stream\s+#\d+:\d+", RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);
+
+    private static readonly Regex DisplayRotationRegex = new(
+        @"displaymatrix:\s*rotation of\s*(?<rotation>[+-]?\d+(?:\.\d+)?)\s*degrees",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex LegacyRotationRegex = new(
+        @"^\s*rotate\s*:\s*(?<rotation>[+-]?\d+(?:\.\d+)?)\s*$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);
+
+    // 첫 영상 스트림의 원본 크기와 화면 표시 크기를 함께 해석한다.
     public static FfmpegMediaMetadata Parse(string ffmpegOutput)
     {
         if (string.IsNullOrWhiteSpace(ffmpegOutput))
@@ -42,7 +58,9 @@ public static class FfmpegMediaMetadataParser
         var frameRate = ParseFrameRate(videoLine);
         var hasAudio = AudioStreamRegex.IsMatch(ffmpegOutput);
 
-        return new FfmpegMediaMetadata(duration, width, height, frameRate, hasAudio);
+        var (displayWidth, displayHeight) = ParseDisplaySize(ffmpegOutput, videoLine, width, height);
+        return new FfmpegMediaMetadata(duration, width, height, frameRate, hasAudio)
+        { DisplayWidth = displayWidth, DisplayHeight = displayHeight };
     }
 
     private static TimeSpan ParseDuration(string output)
@@ -101,5 +119,34 @@ public static class FfmpegMediaMetadataParser
 
         var value = double.Parse(match.Groups["fps"].Value, CultureInfo.InvariantCulture);
         return Math.Max(1, (int)Math.Round(value, MidpointRounding.AwayFromZero));
+    }
+    // 픽셀 종횡비와 첫 영상 스트림에만 속하는 회전 메타데이터를 적용한다.
+    private static (double Width, double Height) ParseDisplaySize(string output, string videoLine, int width, int height)
+    {
+        var sar = SampleAspectRatioRegex.Match(videoLine);
+        double displayWidth = width;
+        double displayHeight = height;
+        if (sar.Success)
+        {
+            var numerator = double.Parse(sar.Groups["numerator"].Value, CultureInfo.InvariantCulture);
+            var denominator = double.Parse(sar.Groups["denominator"].Value, CultureInfo.InvariantCulture);
+            // 미지정 픽셀 비율인 0:1 및 0:0은 정사각형 픽셀로 해석한다.
+            if (numerator > 0 && denominator > 0) displayWidth *= numerator / denominator;
+        }
+        var firstStream = VideoStreamLineRegex.Match(output);
+        var nextStream = StreamBoundaryRegex.Match(output, firstStream.Index + firstStream.Length);
+        var streamEnd = nextStream.Success ? nextStream.Index : output.Length;
+        var details = output.Substring(firstStream.Index, streamEnd - firstStream.Index);
+        var rotation = DisplayRotationRegex.Match(details);
+        if (!rotation.Success) rotation = LegacyRotationRegex.Match(details);
+        if (rotation.Success)
+        {
+            var degrees = double.Parse(rotation.Groups["rotation"].Value, CultureInfo.InvariantCulture) % 360;
+            if (Math.Abs(Math.Abs(degrees) - 90) < 1.0 || Math.Abs(Math.Abs(degrees) - 270) < 1.0)
+                (displayWidth, displayHeight) = (displayHeight, displayWidth);
+        }
+        if (!double.IsFinite(displayWidth) || !double.IsFinite(displayHeight) || displayWidth <= 0 || displayHeight <= 0)
+            throw new InvalidOperationException("MP4 메타데이터를 읽을 수 없습니다. 표시 해상도가 유효하지 않습니다.");
+        return (displayWidth, displayHeight);
     }
 }

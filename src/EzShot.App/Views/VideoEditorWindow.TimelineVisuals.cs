@@ -1,3 +1,4 @@
+using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
 using EzShot.Infrastructure.VideoLibrary;
 using Microsoft.UI.Xaml;
@@ -12,6 +13,8 @@ public sealed partial class VideoEditorWindow
     private const int TimelineVisualCacheLimit = 64;
     private readonly Dictionary<Guid, TimelineVisualEntry> _timelineVisualCache = [];
     private Guid[] _timelineVisualWanted = [];
+    private VideoWaveformRequest[] _timelineWaveformWanted = [];
+    private readonly Dictionary<VideoWaveformRequest, VideoWaveformSlice> _timelineWaveforms = [];
     private Guid _timelineVisualProjectId;
     private long _timelineVisualRevision = -1;
     private long _timelineVisualVersion;
@@ -24,6 +27,7 @@ public sealed partial class VideoEditorWindow
     {
         Timeline.AssetThumbnail = GetTimelineThumbnail;
         Timeline.AssetWaveform = GetTimelineWaveform;
+        Timeline.WaveformSlice = request => _timelineWaveforms.GetValueOrDefault(request);
         Timeline.VisibleAssetsChanged += TimelineVisibleAssetsChanged;
         Closed += TimelineVisualsClosed;
     }
@@ -37,12 +41,16 @@ public sealed partial class VideoEditorWindow
         if (_closed || _lifetime.IsCancellationRequested) return;
         var projectId = _editor.Project.ProjectId;
         var wanted = Timeline.VisibleAssetIds.Take(TimelineVisualCacheLimit).ToArray();
+        var waves = Timeline.WaveformRequests.Distinct().Take(TimelineVisualCacheLimit).ToArray();
         if (_timelineVisualProjectId == projectId && _timelineVisualRevision == _revision &&
-            _timelineVisualWanted.SequenceEqual(wanted)) return;
-        if (_timelineVisualProjectId != projectId) _timelineVisualCache.Clear();
+            _timelineVisualWanted.SequenceEqual(wanted) && _timelineWaveformWanted.SequenceEqual(waves)) return;
+        if (_timelineVisualProjectId != projectId) { _timelineVisualCache.Clear(); _timelineWaveforms.Clear(); }
         _timelineVisualProjectId = projectId;
         _timelineVisualRevision = _revision;
         _timelineVisualWanted = wanted;
+        _timelineWaveformWanted = waves;
+        foreach (var key in _timelineWaveforms.Keys.Where(key => !waves.Contains(key)).Take(Math.Max(0, _timelineWaveforms.Count - 128)).ToArray())
+            _timelineWaveforms.Remove(key);
         _timelineVisualVersion++;
         _timelineVisualCancellation?.Cancel();
         foreach (var id in _timelineVisualCache.Keys.Where(id => FindAsset(id) is null).ToArray())
@@ -63,6 +71,7 @@ public sealed partial class VideoEditorWindow
                 var version = _timelineVisualVersion;
                 var projectId = _timelineVisualProjectId;
                 var wanted = _timelineVisualWanted;
+                var waves = _timelineWaveformWanted;
                 processedVersion = version;
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
                 _timelineVisualCancellation = cancellation;
@@ -86,6 +95,25 @@ public sealed partial class VideoEditorWindow
                         }
                         Timeline.RefreshVisuals();
                     }
+                    foreach (var request in waves)
+                    {
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        if (_timelineWaveforms.ContainsKey(request) || FindAsset(request.AssetId) is not { } asset) continue;
+                        VideoWaveformSlice slice;
+                        try
+                        {
+                            using var lease = _library.AcquireLease(asset.Id);
+                            slice = await Task.Run(() => _media.GetWaveformSliceAsync(asset, request, cancellation.Token), cancellation.Token);
+                        }
+                        catch (Exception ex) when (IsTimelineVisualFailure(ex))
+                        {
+                            slice = new(request, [], Failed: true);
+                        }
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        if (_closed || version != _timelineVisualVersion) break;
+                        _timelineWaveforms[request] = slice;
+                        Timeline.RefreshVisuals();
+                    }
                 }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
                 {
@@ -100,7 +128,7 @@ public sealed partial class VideoEditorWindow
         finally { _timelineVisualLoading = false; }
     }
 
-    // 원본 사용권을 유지하며 썸네일 한 장과 고정 256구간 파형을 비동기로 준비합니다.
+    // 원본 사용권을 유지하며 썸네일 한 장을 비동기로 준비합니다.
     private async Task<TimelineVisualEntry> PrepareTimelineVisualAsync(VideoAsset asset, CancellationToken cancellationToken)
     {
         var entry = new TimelineVisualEntry(asset);
@@ -127,17 +155,6 @@ public sealed partial class VideoEditorWindow
             catch (Exception ex) when (IsTimelineVisualFailure(ex))
             {
                 // 이미지 준비 실패는 클립 이름 표시를 유지하고 파형 준비와 편집을 막지 않습니다.
-            }
-            if (asset.AudioKind != VideoAudioKind.None)
-            {
-                try
-                {
-                    entry.Waveform = await Task.Run(() => _media.GetWaveformAsync(asset, 256, cancellationToken), cancellationToken);
-                }
-                catch (Exception ex) when (IsTimelineVisualFailure(ex))
-                {
-                    // 파형 실패는 연결 오디오 안내만 유지하며 원본 재생·출력 경로를 바꾸지 않습니다.
-                }
             }
             return entry;
         }
@@ -180,6 +197,8 @@ public sealed partial class VideoEditorWindow
         Timeline.VisibleAssetsChanged -= TimelineVisibleAssetsChanged;
         Timeline.AssetThumbnail = null;
         Timeline.AssetWaveform = null;
+        Timeline.WaveformSlice = null;
+        _timelineWaveforms.Clear();
     }
 
     private sealed class TimelineVisualEntry

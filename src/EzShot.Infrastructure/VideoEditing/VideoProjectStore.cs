@@ -69,13 +69,41 @@ public sealed class VideoProjectStore
         }
     }
 
-    // 저장된 스냅샷의 형식과 편집 불변 조건을 함께 확인한다.
+    // 이전 형식을 배속은 보존하고 자르기 없는 기본 배치로 현재 형식에 이관한다.
     private static async Task<VideoTimelineProject> ReadAsync(string filePath, CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
             4096, FileOptions.Asynchronous);
         var project = await JsonSerializer.DeserializeAsync<VideoTimelineProject>(stream, Options, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("영상 프로젝트가 비어 있습니다.");
+        if (project.SchemaVersion is 1 or 2)
+        {
+            if (project.Clips.Any(clip => clip is null)) throw new InvalidDataException("빈 클립 항목은 사용할 수 없습니다.");
+            var track = new VideoTimelineTrack(Guid.NewGuid(), "영상 1");
+            var clips = new List<VideoTimelineClip>();
+            var placements = new List<VideoPlacement>();
+            decimal end = 0;
+            foreach (var clip in project.Clips)
+            {
+                if (clip.GapBefore < TimeSpan.Zero || clip.SourceIn < TimeSpan.Zero || clip.SourceOut <= clip.SourceIn)
+                    throw new InvalidDataException("이전 프로젝트의 클립 구간이 유효하지 않습니다.");
+                var start = end + (project.SchemaVersion == 1 ? 0 : clip.GapBefore.Ticks);
+                end = start + (clip.SourceOut - clip.SourceIn).Ticks;
+                if (start > long.MaxValue || end > long.MaxValue) throw new InvalidDataException("이전 프로젝트의 길이가 시간 범위를 벗어납니다.");
+                var placement = new VideoPlacement(Guid.NewGuid(), 0, 0, project.Settings.Width, project.Settings.Height, Stretch: false);
+                placements.Add(placement);
+                clips.Add(clip with { PlaybackSpeed = 1, GapBefore = TimeSpan.Zero, Start = TimeSpan.FromTicks((long)start), TrackId = track.Id, PlacementId = placement.Id });
+            }
+            project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings,
+                clips, project.Playhead, project.PixelsPerSecond, clips.Count == 0 ? [] : [track], placements);
+        }
+        if (project.SchemaVersion is 3 or 4)
+        {
+            if (project.Clips.Any(clip => clip is null)) throw new InvalidDataException("빈 클립 항목은 사용할 수 없습니다.");
+            project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings,
+                project.Clips.Select(clip => project.SchemaVersion == 3 ? clip with { PlaybackSpeed = 1 } : clip).ToArray(), project.Playhead,
+                project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView);
+        }
         VideoTimelineEditor.Validate(project);
         return project;
     }

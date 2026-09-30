@@ -1,4 +1,7 @@
 using EzShot.Core.VideoLibrary;
+using EzShot.App.Services;
+using System.Runtime.InteropServices;
+using SkiaSharp;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Media.Editing;
@@ -23,7 +26,6 @@ public sealed partial class VideoEditorWindow
         if (_trimPreviewWanted == request) return;
         _player.Pause();
         PlayButton.Content = "재생";
-        PreviewSeekSlider.IsEnabled = false;
         _trimPreviewWanted = request;
         if (_trimPreviewSignal.CurrentCount == 0) _trimPreviewSignal.Release();
         if (_trimPreviewLoading) return;
@@ -39,10 +41,9 @@ public sealed partial class VideoEditorWindow
         _trimPreviewCancellation?.Cancel();
         TrimPreviewImage.Source = null;
         TrimPreviewOverlay.Visibility = Visibility.Collapsed;
-        PreviewSeekSlider.IsEnabled = !_closed && _previewReady;
     }
 
-    // 한 작업자만 원본 프록시를 준비하고 최대 한 장의 최신 경계 프레임을 비동기로 표시합니다.
+    // 원본의 최신 트림 경계를 선택 화질로 읽고 취소된 요청의 프레임을 표시하지 않습니다.
     private async Task PrepareTrimPreviewAsync()
     {
         try
@@ -59,37 +60,43 @@ public sealed partial class VideoEditorWindow
                 try
                 {
                     using var assetLease = _library.AcquireLease(asset.Id);
-                    var path = await _media.EnsurePreviewAsync(asset, token);
-                    using var previewLease = _media.AcquirePreviewLease(path);
-                    var file = await StorageFile.GetFileFromPathAsync(path).AsTask(token);
-                    var mediaClip = await MediaClip.CreateFromFileAsync(file).AsTask(token);
-                    var composition = new MediaComposition();
-                    composition.Clips.Add(mediaClip);
-                    VideoTimelineRequest? processed = null;
-                    while (!token.IsCancellationRequested && !_closed && version == _trimPreviewVersion &&
-                           _trimPreviewWanted is { } request && request.Id == initial.Id)
+                    var size = await GetDisplaySizeAsync(asset);
+                    var project = CreateSourcePreviewProject(asset, size.Width, size.Height);
+                    var (width, height) = GetPreviewDimensions(project.CanvasBounds.Width, project.CanvasBounds.Height);
+                    var frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, project,
+                        new Dictionary<Guid, string> { [asset.Id] = asset.VideoPath }, width, height,
+                        new Dictionary<Guid, VideoAsset> { [asset.Id] = asset });
+                    try
                     {
-                        if (processed == request)
+                        VideoTimelineRequest? processed = null;
+                        while (!token.IsCancellationRequested && !_closed && version == _trimPreviewVersion &&
+                               _trimPreviewWanted is { } request && request.Id == initial.Id)
                         {
-                            await _trimPreviewSignal.WaitAsync(token);
-                            continue;
+                            if (processed == request)
+                            {
+                                await _trimPreviewSignal.WaitAsync(token);
+                                continue;
+                            }
+                            processed = request;
+                            var position = TrimPreviewPosition(request, asset, asset.Duration);
+                            var pixels = await frames.RenderFrameAsync(position, token);
+                            if (token.IsCancellationRequested || _closed || version != _trimPreviewVersion ||
+                                _trimPreviewWanted != request) continue;
+                            using var image = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+                            Marshal.Copy(pixels, 0, image.GetPixels(), pixels.Length);
+                            var bitmap = await ToBitmapImageAsync(image, token);
+                            if (token.IsCancellationRequested || _closed || version != _trimPreviewVersion ||
+                                _trimPreviewWanted != request) continue;
+                            TrimPreviewImage.Source = bitmap;
+                            TrimPreviewOverlay.Visibility = Visibility.Visible;
                         }
-                        processed = request;
-                        var position = TrimPreviewPosition(request, asset, mediaClip.OriginalDuration);
-                        // 한 축만 지정해 종횡비를 유지하면서 긴 변을 640픽셀로 제한합니다.
-                        using var stream = await composition.GetThumbnailAsync(position,
-                            asset.Width >= asset.Height ? 640 : 0, asset.Width >= asset.Height ? 0 : 640,
-                            VideoFramePrecision.NearestFrame).AsTask(token);
-                        if (token.IsCancellationRequested || _closed || version != _trimPreviewVersion ||
-                            _trimPreviewWanted != request) continue;
-                        var bitmap = new BitmapImage();
-                        await bitmap.SetSourceAsync(stream).AsTask(token);
-                        if (token.IsCancellationRequested || _closed || version != _trimPreviewVersion ||
-                            _trimPreviewWanted != request) continue;
-                        TrimPreviewImage.Source = bitmap;
-                        TrimPreviewOverlay.Visibility = Visibility.Visible;
+                        if (version == _trimPreviewVersion && _trimPreviewWanted == processed) break;
                     }
-                    if (version == _trimPreviewVersion && _trimPreviewWanted == processed) break;
+                    finally
+                    {
+                        frames.Dispose();
+                        await frames.Completion;
+                    }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                 catch (Exception ex)
@@ -109,7 +116,7 @@ public sealed partial class VideoEditorWindow
         finally { _trimPreviewLoading = false; }
     }
 
-    // 정수 비율로 경계 프레임을 구하고 끝 제외 규칙과 실제 프록시 길이 제한을 적용합니다.
+    // 정수 비율로 경계 프레임을 구하고 끝 제외 규칙과 실제 원본 길이 제한을 적용합니다.
     private static TimeSpan TrimPreviewPosition(VideoTimelineRequest request, VideoAsset asset, TimeSpan duration)
     {
         var frameScale = (decimal)TimeSpan.TicksPerSecond * asset.FrameRateDenominator;

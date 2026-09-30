@@ -50,6 +50,7 @@ public sealed class JsonSettingsStore
         await JsonSerializer.SerializeAsync(stream, Normalize(settings), JsonOptions, cancellationToken);
     }
 
+    // 기존 설정을 보존하면서 표시·녹화 값과 RAM 캐시 비율의 잘못된 값을 기본값으로 맞춥니다.
     private static AppSettings Normalize(AppSettings? settings)
     {
         if (settings is null)
@@ -70,6 +71,9 @@ public sealed class JsonSettingsStore
             CaptureHistoryHotkey = settings.CaptureHistoryHotkey ?? HotkeyGesture.None,
             ShowMainWindowHotkey = settings.ShowMainWindowHotkey ?? HotkeyGesture.None,
             RecordingFrameRate = settings.RecordingFrameRate > 0 ? settings.RecordingFrameRate : 30,
+            VideoPreviewRamPercent = settings.VideoPreviewRamPercent is >= 1 and <= 100 ? settings.VideoPreviewRamPercent : 20,
+            VideoPreviewDivisor = EzShot.Core.VideoEditing.VideoPreviewQuality.Normalize(settings.VideoPreviewDivisor),
+            VideoPreviewFrameRateLimit = EzShot.Core.VideoEditing.VideoPreviewFrameRate.Normalize(settings.VideoPreviewFrameRateLimit),
             RecordingQualityProfile = Enum.IsDefined(settings.RecordingQualityProfile)
                 ? settings.RecordingQualityProfile
                 : RecordingQualityProfile.Standard

@@ -33,4 +33,10 @@ public sealed record AppSettings
     public bool IncludeSystemAudio { get; init; }
 
     public bool StartWithWindows { get; init; }
+
+    public int VideoPreviewRamPercent { get; init; } = 20;
+
+    public int VideoPreviewDivisor { get; init; } = 2;
+
+    public int VideoPreviewFrameRateLimit { get; init; } = 0;
 }

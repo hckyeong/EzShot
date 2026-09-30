@@ -1,5 +1,6 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Windows.Foundation;
 using Windows.Graphics;
 
@@ -12,6 +13,15 @@ public sealed partial class VideoEditorWindow
     private XamlRoot? _videoLayoutRoot;
     private double _videoLayoutScale;
     private RectInt32 _videoLayoutWorkArea;
+    private double _preferredTimelineHeight = 252;
+
+    // 미리보기 아래 손잡이를 끌면 두 패널 사이에서만 높이를 재분배합니다.
+    private void PanelDivider_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_closed || EditorRoot.XamlRoot is null || !double.IsFinite(e.VerticalChange)) return;
+        _preferredTimelineHeight = Math.Clamp(TimelineRow.Height.Value - e.VerticalChange, TimelineRow.MinHeight, TimelineRow.MaxHeight);
+        UpdateVideoLayout();
+    }
 
     // 최초 배치에서 DPI와 작업 영역을 반영하고 이후 화면 변경 알림을 연결합니다.
     private void EditorRoot_Loaded(object sender, RoutedEventArgs e)
@@ -34,10 +44,7 @@ public sealed partial class VideoEditorWindow
     // 왼쪽 뷰포트의 실제 크기가 확정되면 필요한 내부 스크롤 길이를 갱신합니다.
     private void LeftWorkspaceScroll_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVideoLayout();
 
-    // 옵션의 줄 수가 바뀌면 타임라인 최소 높이를 새 측정값으로 맞춥니다.
-    private void TimelineOptions_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVideoLayout();
-
-    // 구분선을 끌어 타임라인 높이를 바꾸면 전체 왼쪽 영역의 스크롤 길이를 맞춥니다.
+    // 타임라인의 실제 배치가 확정되면 미리보기와 공유하는 높이 범위를 갱신합니다.
     private void TimelinePanel_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVideoLayout();
 
     // 모니터 DPI 변경 시 물리 픽셀로 지정하는 창 크기 제한을 갱신합니다.
@@ -58,7 +65,7 @@ public sealed partial class VideoEditorWindow
         _videoLayoutRoot = null;
     }
 
-    // 창 바깥 크기는 화면 안에 제한하고 부족한 내부 공간은 왼쪽 스크롤로 제공합니다.
+    // 도구 모음과 타임라인의 최소 높이를 보장하고 공간이 부족할 때만 왼쪽 스크롤을 제공합니다.
     private void UpdateVideoLayout(bool initialize = false)
     {
         if (_updatingVideoLayout || _closed || EditorRoot.XamlRoot is null || LeftWorkspaceScroll is null) return;
@@ -98,20 +105,19 @@ public sealed partial class VideoEditorWindow
             var viewportWidth = LeftWorkspaceScroll.ViewportWidth > 0 ? LeftWorkspaceScroll.ViewportWidth : LeftWorkspaceScroll.ActualWidth;
             var contentWidth = Math.Max(360, viewportWidth);
             LeftWorkspace.Width = contentWidth;
-            ClipInfo.MaxWidth = Math.Clamp(contentWidth - 120, 80, 280);
-            TimelineOptions.Measure(new Size(contentWidth, double.PositiveInfinity));
             TimelineToolbar.Measure(new Size(contentWidth, double.PositiveInfinity));
             PreviewTabs.Measure(new Size(contentWidth, double.PositiveInfinity));
             PreviewTransport.Measure(new Size(contentWidth, double.PositiveInfinity));
-            var optionsHeight = Math.Max(32, TimelineOptions.DesiredSize.Height);
             var toolbarHeight = Math.Max(32, Math.Max(TimelineToolbar.DesiredSize.Height, TimelineToolbar.ActualHeight));
-            var timelineMinimum = Math.Ceiling(168 + toolbarHeight + optionsHeight + 12);
+            var timelineMinimum = Math.Ceiling(168 + toolbarHeight + 6);
             TimelineRow.MinHeight = timelineMinimum;
-            var timelineHeight = Math.Max(timelineMinimum, TimelineRow.Height.IsAbsolute ? TimelineRow.Height.Value : 252);
-            var requiredHeight = Math.Max(32, PreviewTabs.DesiredSize.Height) + 140 +
-                Math.Max(64, PreviewTransport.DesiredSize.Height) + 8 + timelineHeight + 24;
+            var fixedHeight = Math.Max(32, PreviewTabs.DesiredSize.Height) +
+                Math.Max(64, PreviewTransport.DesiredSize.Height) + LeftWorkspace.RowDefinitions[2].Height.Value + LeftWorkspace.RowSpacing * 4;
             var viewportHeight = LeftWorkspaceScroll.ViewportHeight > 0 ? LeftWorkspaceScroll.ViewportHeight : LeftWorkspaceScroll.ActualHeight;
-            LeftWorkspace.Height = Math.Max(viewportHeight, requiredHeight);
+            var availableHeight = Math.Max(viewportHeight, fixedHeight + CompositionViewport.MinHeight + timelineMinimum);
+            TimelineRow.MaxHeight = Math.Max(timelineMinimum, availableHeight - fixedHeight - CompositionViewport.MinHeight);
+            TimelineRow.Height = new GridLength(Math.Clamp(_preferredTimelineHeight, timelineMinimum, TimelineRow.MaxHeight));
+            LeftWorkspace.Height = availableHeight;
         }
         finally { _updatingVideoLayout = false; }
     }
