@@ -6,6 +6,37 @@ namespace EzShot.Infrastructure.Tests.VideoEditing;
 
 public sealed class VideoProjectStoreTests
 {
+    // 이전 형식은 원본 파일을 수정하지 않고 여백이 없는 현재 편집본으로 읽는다.
+    [Fact]
+    public async Task LegacyProjectLoadsWithoutRewritingAndNewGapsRoundTrip()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "EzShotProjectTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "project.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var clip = new VideoTimelineClip(Guid.NewGuid(), Guid.NewGuid(), TimeSpan.Zero, TimeSpan.FromSeconds(2));
+            var legacy = new VideoTimelineProject(Guid.NewGuid(), 1, new(), [clip], TimeSpan.Zero, 80);
+            var json = JsonSerializer.SerializeToNode(legacy)!;
+            json["Clips"]![0]!.AsObject().Remove("GapBefore");
+            await File.WriteAllTextAsync(path, json.ToJsonString());
+            var original = await File.ReadAllBytesAsync(path);
+            var store = new VideoProjectStore(path);
+            var loaded = (await store.LoadAsync())!;
+            Assert.Equal(VideoTimelineProject.CurrentSchemaVersion, loaded.SchemaVersion);
+            Assert.Equal(TimeSpan.Zero, loaded.Clips[0].GapBefore);
+            Assert.Equal(original, await File.ReadAllBytesAsync(path));
+            var editor = new VideoTimelineEditor(loaded);
+            editor.Move(clip.Id, TimeSpan.FromSeconds(3));
+            await store.SaveAsync(editor.Project);
+            var reopened = (await store.LoadAsync())!;
+            Assert.Equal(TimeSpan.FromSeconds(3), reopened.Clips[0].Start);
+            Assert.Equal(TimeSpan.FromSeconds(5), new VideoTimelineEditor(reopened).Duration);
+            Assert.Equal(original, await File.ReadAllBytesAsync(path + ".bak"));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
     // 직전 정상 스냅샷을 보존하고 손상된 현재 파일에서 복구하는지 확인한다.
     [Fact]
     public async Task SaveAndRecoverBackupPreservesMissingAssetReferences()
@@ -146,6 +177,41 @@ public sealed class VideoProjectStoreTests
             Assert.Equal(original.ProjectId, (await store.LoadAsync())!.ProjectId);
             Assert.False(File.Exists(path));
             Assert.Equal(bytes, await File.ReadAllBytesAsync(path + ".bak"));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+    // 이전 빈 구간을 누적 시작으로 이관하고 화면 객체를 원본 비율 유지로 복구한다.
+    [Fact]
+    public async Task VersionTwoGapsBecomeAbsoluteStartsWithoutChangingSourceFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "EzShotProjectTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "project.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var clips = new VideoTimelineClip[] {
+                new(Guid.NewGuid(), Guid.NewGuid(), TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)),
+                new(Guid.NewGuid(), Guid.NewGuid(), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(2)) };
+            var legacy = new VideoTimelineProject(Guid.NewGuid(), 2, new(640, 480, PlaybackSpeed: 2), clips, TimeSpan.Zero, 80);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(legacy));
+            var bytes = await File.ReadAllBytesAsync(path);
+            var store = new VideoProjectStore(path);
+            var loaded = (await store.LoadAsync())!;
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+            Assert.Equal(new[] { 3d, 7d }, loaded.Clips.Select(c => c.Start.TotalSeconds));
+            Assert.All(loaded.Clips, c => Assert.Equal(TimeSpan.Zero, c.GapBefore));
+            Assert.Single(loaded.Tracks);
+            Assert.Equal(2, loaded.Placements.Count);
+            Assert.All(loaded.Placements, p => { Assert.False(p.Stretch); Assert.Equal(640, p.Width); Assert.Equal(480, p.Height); });
+            Assert.Equal(TimeSpan.FromSeconds(5.5), VideoTimelineLayout.GetDuration(loaded));
+            await store.SaveAsync(loaded);
+            var reopened = (await store.LoadAsync())!;
+            Assert.Equal(loaded.Clips, reopened.Clips);
+            Assert.Equal(loaded.Placements, reopened.Placements);
+            Assert.Equal(loaded.Tracks, reopened.Tracks);
+            using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+            Assert.False(saved.RootElement.TryGetProperty("CanvasBounds", out _));
+            Assert.False(saved.RootElement.TryGetProperty("RawDuration", out _));
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }

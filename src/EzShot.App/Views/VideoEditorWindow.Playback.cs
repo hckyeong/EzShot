@@ -1,5 +1,8 @@
 using EzShot.Core.VideoLibrary;
+using EzShot.Core.VideoEditing;
+using EzShot.App.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Windows.Media.Core;
 using Windows.Media.Editing;
 using Windows.Media.Playback;
@@ -12,15 +15,21 @@ public sealed partial class VideoEditorWindow
     private readonly MediaPlayer _player = new() { AutoPlay = false };
     private Microsoft.UI.Dispatching.DispatcherQueueTimer _previewTimer = null!;
     private CancellationTokenSource? _previewCancellation;
-    private MediaComposition? _composition;
+    private VideoCompositionFrameSource? _frameSource;
+    private readonly VideoPreviewFrameCache _previewFrameCache = new();
+    private VideoPreviewRenderCoordinator? _frameCoordinator;
+    private VideoCompositionPlaybackSource? _playbackSource;
     private MediaSource? _mediaSource;
     private readonly List<IDisposable> _previewLeases = [];
+    private Task _previewReleaseTask = Task.CompletedTask;
+    private Task _sourcePreviewTask = Task.CompletedTask;
+    private Task _programPreviewTask = Task.CompletedTask;
     private int _previewVersion;
     private bool _showingSource;
     private bool _previewReady;
     private TimeSpan _pendingSeek;
     private TimeSpan _sourcePosition;
-    private bool _updatingSeekSlider;
+    private TaskCompletionSource<bool>? _previewCompletion;
 
     // 네이티브 재생기의 이벤트를 UI 큐로 전달하고 표시용 시계만 구성합니다.
     private void InitializePlayer()
@@ -38,15 +47,18 @@ public sealed partial class VideoEditorWindow
     // 이전 미리보기 준비를 취소하고 화면에 현재 준비 상태를 표시합니다.
     private (int Version, CancellationToken Token, CancellationTokenSource Cancellation) BeginPreview(string title)
     {
+        CancelPlacementInteraction();
         CancelTrimPreview();
         _previewCancellation?.Cancel();
+        _previewCompletion?.TrySetCanceled();
+        _previewCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _previewCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _previewVersion++;
+        _previewBuildError = null;
         _player.Pause();
         _player.Source = null;
         ReleasePreviewResources();
         _previewReady = false;
-        PreviewSeekSlider.IsEnabled = false;
         PreviewTitle.Text = title;
         PreviewNoticePanel.Visibility = Visibility.Visible;
         PreviewBusy.IsActive = true;
@@ -54,8 +66,16 @@ public sealed partial class VideoEditorWindow
         return (_previewVersion, _previewCancellation.Token, _previewCancellation);
     }
 
-    // 확정한 구간으로 미디어 조합을 구성하고 재생 위치 주변 디코딩은 재생기에 맡깁니다.
-    private async Task RebuildProgramAsync()
+    // 종료 중에도 아직 준비 단계에 있는 렌더와 사용권 반환까지 추적합니다.
+    private Task RebuildProgramAsync()
+    {
+        var preparation = PrepareProgramPreviewAsync();
+        _programPreviewTask = _programPreviewTask.IsCompleted ? preparation : Task.WhenAll(_programPreviewTask, preparation);
+        return preparation;
+    }
+
+    // 선택한 화질·FPS로 합성하고 원래 출력 시간축의 오디오를 공통 예산 안에서 공급합니다.
+    private async Task PrepareProgramPreviewAsync()
     {
         if (_closed) return;
         if (_showingSource) _sourcePosition = _player.PlaybackSession.Position;
@@ -63,50 +83,59 @@ public sealed partial class VideoEditorWindow
         var request = BeginPreview("편집본");
         var leases = new List<IDisposable>();
         MediaSource? source = null;
+        VideoCompositionFrameSource? frames = null;
+        VideoCompositionPlaybackSource? playback = null;
+        VideoPreviewRenderCoordinator? coordinator = null;
         try
         {
             var project = _editor.Project;
             if (project.Clips.Count == 0)
             {
+                _previewFrameCache.Clear();
+                _previewCompletion?.TrySetResult(true);
                 PreviewBusy.IsActive = false;
                 PreviewNotice.Text = "오른쪽 영상 목록에서 영상을 끌어 놓으세요.";
                 return;
             }
-            var composition = new MediaComposition();
-            var templates = new Dictionary<Guid, MediaClip>();
-            foreach (var clip in project.Clips)
+            var bounds = project.CanvasBounds;
+            var (previewWidth, previewHeight) = GetPreviewDimensions(bounds.Width, bounds.Height);
+            ToolTipService.SetToolTip(PreviewQualityInput, $"미리보기 {previewWidth} × {previewHeight} · 저장 해상도 유지");
+            var paths = new Dictionary<Guid, string>();
+            foreach (var id in project.Clips.Select(c => c.AssetId).Distinct())
             {
                 request.Token.ThrowIfCancellationRequested();
-                if (!templates.TryGetValue(clip.AssetId, out var template))
-                {
-                    var asset = FindAsset(clip.AssetId) ?? throw new FileNotFoundException("편집에 사용한 원본을 찾을 수 없습니다.");
-                    leases.Add(_library.AcquireLease(asset.Id));
-                    var path = await _media.EnsurePreviewAsync(asset, request.Token);
-                    leases.Add(_media.AcquirePreviewLease(path));
-                    template = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(path)).AsTask(request.Token);
-                    templates.Add(asset.Id, template);
-                }
-                var mediaClip = template.Clone();
-                var tolerance = TimeSpan.FromSeconds((double)project.Settings.FrameRateDenominator / project.Settings.FrameRateNumerator);
-                if (clip.SourceOut - mediaClip.OriginalDuration > tolerance || clip.SourceIn >= mediaClip.OriginalDuration)
-                    throw new InvalidDataException("원본의 실제 길이와 편집 구간이 다릅니다. 원본 파일을 확인하세요.");
-                mediaClip.TrimTimeFromStart = clip.SourceIn;
-                mediaClip.TrimTimeFromEnd = mediaClip.OriginalDuration > clip.SourceOut ? mediaClip.OriginalDuration - clip.SourceOut : TimeSpan.Zero;
-                composition.Clips.Add(mediaClip);
+                var asset = FindAsset(id) ?? throw new FileNotFoundException("편집에 사용한 원본을 찾을 수 없습니다.");
+                leases.Add(_library.AcquireLease(asset.Id));
+                paths.Add(id, asset.VideoPath);
+                await GetDisplaySizeAsync(asset);
+            }
+            var assets = project.Clips.Select(c => c.AssetId).Distinct().ToDictionary(id => id, id => FindAsset(id)!);
+            var audioPath = await _media.EnsurePlaybackAudioAsync(project, assets, request.Token);
+            if (audioPath is not null)
+            {
+                leases.Add(_media.AcquirePreviewLease(audioPath));
             }
             request.Token.ThrowIfCancellationRequested();
-            var ratio = Math.Min(1d, Math.Min(1280d / project.Settings.Width, 720d / project.Settings.Height));
-            var stream = composition.GeneratePreviewMediaStreamSource(
-                (int)Math.Max(2, project.Settings.Width * ratio), (int)Math.Max(2, project.Settings.Height * ratio));
-            source = MediaSource.CreateFromMediaStreamSource(stream);
+            project = CreateFrameRatePreviewProject(project);
+            frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, project, paths, previewWidth, previewHeight, assets);
+            leases.Add(await _previewMemoryController.RegisterSessionAsync(checked((long)previewWidth * previewHeight * 4), audioPath is not null, request.Token));
+            coordinator = CreateFrameCoordinator(project, paths, assets, frames, previewWidth, previewHeight);
+            using (await coordinator.GetFrameAsync(project.Playhead, request.Token)) { }
+            playback = new VideoCompositionPlaybackSource(VideoTimelineLayout.GetDuration(project), previewWidth, previewHeight,
+                project.Settings.FrameRateNumerator, project.Settings.FrameRateDenominator, audioPath, coordinator.GetFrameAsync);
+            source = MediaSource.CreateFromMediaStreamSource(playback.Source);
             if (_closed || request.Version != _previewVersion) return;
-            _composition = composition;
+            _frameSource = frames; frames = null;
+            _frameCoordinator = coordinator; coordinator = null;
+            _playbackSource = playback; playback = null;
+            _playbackSource.Failed += PlaybackSource_Failed;
             _mediaSource = source;
             source = null;
             _previewLeases.AddRange(leases);
             leases.Clear();
-            _pendingSeek = TimeSpan.FromTicks(checked((long)(_editor.Project.Playhead.Ticks * project.Settings.PlaybackSpeed)));
+            _pendingSeek = _editor.Project.Playhead;
             _player.Source = _mediaSource;
+            RefreshComposition();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -115,14 +144,30 @@ public sealed partial class VideoEditorWindow
         }
         finally
         {
-            source?.Dispose(); foreach (var lease in leases) lease.Dispose();
+            source?.Dispose(); playback?.Dispose(); coordinator?.Dispose(); frames?.Dispose();
+            await ReleasePlaybackLeasesAsync(playback, frames, leases.ToArray(), coordinator);
             if (ReferenceEquals(_previewCancellation, request.Cancellation)) _previewCancellation = null;
             request.Cancellation.Dispose();
         }
     }
 
-    // 목록 클릭은 원본 미리보기만 바꾸고 편집본과 실행 취소 기록을 보존합니다.
-    private async Task ShowSourceAsync(Guid id)
+    // 프레임 공급 오류는 현재 재생본에 해당할 때만 UI 상태로 전달합니다.
+    private void PlaybackSource_Failed(object? sender, Exception error)
+    {
+        DispatcherQueue.TryEnqueue(() => { if (!_closed && ReferenceEquals(sender, _playbackSource)) PreviewFailed(error.Message); });
+    }
+
+    // 삭제할 때 취소된 원본 준비까지 기다릴 수 있도록 진행 중인 요청을 추적합니다.
+    private Task ShowSourceAsync(Guid id)
+    {
+        if (_deletingAssetId is not null) return Task.CompletedTask;
+        var preparation = PrepareSourcePreviewAsync(id);
+        _sourcePreviewTask = _sourcePreviewTask.IsCompleted ? preparation : Task.WhenAll(_sourcePreviewTask, preparation);
+        return preparation;
+    }
+
+    // 원본을 선택한 해상도·FPS로 읽고 디코더가 종료된 뒤 원본 사용권을 해제합니다.
+    private async Task PrepareSourcePreviewAsync(Guid id)
     {
         var asset = FindAsset(id);
         if (asset is null || _closed) return;
@@ -132,33 +177,62 @@ public sealed partial class VideoEditorWindow
         _sourceAsset = id;
         _showingSource = true;
         var request = BeginPreview($"원본 · {asset.Name}");
-        IDisposable? lease = null;
+        var leases = new List<IDisposable>();
         MediaSource? source = null;
+        VideoCompositionFrameSource? frames = null;
+        VideoCompositionPlaybackSource? playback = null;
+        VideoPreviewRenderCoordinator? coordinator = null;
         try
         {
-            lease = _library.AcquireLease(id);
-            var path = await _media.EnsurePreviewAsync(asset, request.Token);
-            using var preparationLease = _media.AcquirePreviewLease(path);
-            source = MediaSource.CreateFromStorageFile(await StorageFile.GetFileFromPathAsync(path));
+            leases.Add(_library.AcquireLease(id));
+            var size = await GetDisplaySizeAsync(asset);
+            var project = CreateSourcePreviewProject(asset, size.Width, size.Height);
+            var (width, height) = GetPreviewDimensions(project.CanvasBounds.Width, project.CanvasBounds.Height);
+            ToolTipService.SetToolTip(PreviewQualityInput, $"미리보기 {width} × {height} · 원본 해상도 유지");
+            var assets = new Dictionary<Guid, EzShot.Core.VideoLibrary.VideoAsset> { [id] = asset };
+            var audio = await _media.EnsurePlaybackAudioAsync(project, assets, request.Token);
+            if (audio is not null) leases.Add(_media.AcquirePreviewLease(audio));
+            request.Token.ThrowIfCancellationRequested();
+            if (_closed || request.Version != _previewVersion) return;
+            var paths = new Dictionary<Guid, string> { [id] = asset.VideoPath };
+            project = CreateFrameRatePreviewProject(project);
+            frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, project, paths, width, height, assets);
+            leases.Add(await _previewMemoryController.RegisterSessionAsync(checked((long)width * height * 4), audio is not null, request.Token));
+            coordinator = CreateFrameCoordinator(project, paths, assets, frames, width, height);
+            using (await coordinator.GetFrameAsync(oldAsset == id ? _sourcePosition : TimeSpan.Zero, request.Token)) { }
+            playback = new VideoCompositionPlaybackSource(asset.Duration, width, height,
+                project.Settings.FrameRateNumerator, project.Settings.FrameRateDenominator, audio, coordinator.GetFrameAsync);
+            source = MediaSource.CreateFromMediaStreamSource(playback.Source);
             request.Token.ThrowIfCancellationRequested();
             if (_closed || request.Version != _previewVersion) return;
             _mediaSource = source; source = null;
-            _previewLeases.Add(lease); lease = null;
-            _previewLeases.Add(_media.AcquirePreviewLease(path));
+            _frameSource = frames; frames = null;
+            _frameCoordinator = coordinator; coordinator = null;
+            _playbackSource = playback; playback = null;
+            _playbackSource.Failed += PlaybackSource_Failed;
+            _previewLeases.AddRange(leases); leases.Clear();
             _pendingSeek = oldAsset == id ? _sourcePosition : TimeSpan.Zero;
             _player.Source = _mediaSource;
+            RefreshComposition();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (!_closed && request.Version == _previewVersion) PreviewFailed(ex.Message); }
         finally
         {
-            source?.Dispose(); lease?.Dispose();
-            if (ReferenceEquals(_previewCancellation, request.Cancellation)) _previewCancellation = null;
-            request.Cancellation.Dispose();
+            try
+            {
+                source?.Dispose(); playback?.Dispose(); coordinator?.Dispose(); frames?.Dispose();
+                await ReleasePlaybackLeasesAsync(playback, frames, leases.ToArray(), coordinator);
+            }
+            finally
+            {
+                if (ReferenceEquals(_previewCancellation, request.Cancellation)) _previewCancellation = null;
+                request.Cancellation.Dispose();
+            }
         }
     }
 
-    // 미디어가 준비되면 지원 배속을 확인하고 보존한 위치로 이동합니다.
+    // 배속이 반영된 소스를 정상 속도로 열고 출력 시각과 준비된 캐시 구간을 복원합니다.
     private void Player_MediaOpened(MediaPlayer sender, object args)
     {
         var version = Volatile.Read(ref _previewVersion);
@@ -166,19 +240,20 @@ public sealed partial class VideoEditorWindow
         DispatcherQueue.TryEnqueue(() =>
         {
             if (!IsCurrentPlaybackEvent(version, source)) return;
-            var rate = _showingSource ? 1 : _editor.Project.Settings.PlaybackSpeed;
-            if (!_player.PlaybackSession.IsSupportedPlaybackRateRange(rate, rate))
-            {
-                PreviewFailed($"현재 재생기는 {rate}배 미리보기를 지원하지 않습니다. 내보내기는 해당 배속으로 가능합니다.");
-                return;
-            }
-            _player.PlaybackSession.PlaybackRate = rate;
+            _player.PlaybackSession.PlaybackRate = 1;
             _player.PlaybackSession.Position = ClampMediaPosition(_pendingSeek);
             _previewReady = true;
-            PreviewSeekSlider.IsEnabled = _trimPreviewWanted is null;
+            UpdatePreviewCacheIndicator(force: true);
+            _previewCompletion?.TrySetResult(true);
             PreviewBusy.IsActive = false;
             PreviewNoticePanel.Visibility = Visibility.Collapsed;
             UpdateTimeText();
+            RefreshComposition();
+            if (_resumePreviewVersion == version)
+            {
+                _resumePreviewVersion = -1;
+                _player.Play(); PlayButton.Content = "정지";
+            }
         });
     }
 
@@ -203,53 +278,33 @@ public sealed partial class VideoEditorWindow
     private bool IsCurrentPlaybackEvent(int version, IMediaPlaybackSource? source) =>
         !_closed && version == _previewVersion && source is not null && ReferenceEquals(source, _mediaSource);
 
-    // 재생 시계는 위치 표시만 갱신하고 컷 경계를 수동 탐색하지 않습니다.
+    // 재생 위치와 변경된 캐시 표시만 갱신하고 컷 경계를 수동 탐색하지 않습니다.
     private void PreviewTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (!_previewReady || _closed) return;
+        if (_closed) return;
+        UpdatePreviewCacheIndicator();
+        if (!_previewReady) return;
         if (!_showingSource && _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
         {
-            var time = TimeSpan.FromTicks((long)(_player.PlaybackSession.Position.Ticks / _editor.Project.Settings.PlaybackSpeed));
+            var time = _player.PlaybackSession.Position;
             _editor.SetViewState(time > _editor.Duration ? _editor.Duration : time, Timeline.PixelsPerSecond);
             Timeline.SetPlayhead(_editor.Project.Playhead);
+            SyncPlacementSelection();
+            Timeline.SetSelectedPlacementIds(SelectedPlacementIds);
+            DrawCompositionGuides();
         }
         UpdateTimeText();
     }
 
-    // 원본 또는 편집본 시간 체계에 맞게 현재 시간과 전체 길이를 표시합니다.
+    // 별도 탐색 바 없이 원본 또는 편집본의 현재 시간과 전체 길이를 표시합니다.
     private void UpdateTimeText()
     {
         var position = _showingSource ? _player.PlaybackSession.Position : _editor.Project.Playhead;
         var duration = _showingSource ? FindAsset(_sourceAsset ?? Guid.Empty)?.Duration ?? TimeSpan.Zero : _editor.Duration;
         TimeText.Text = $"{VideoTimelineControl.FormatTime(position.TotalSeconds)} / {VideoTimelineControl.FormatTime(duration.TotalSeconds)}";
-        _updatingSeekSlider = true;
-        try
-        {
-            PreviewSeekSlider.Maximum = Math.Max(.001, duration.TotalSeconds);
-            PreviewSeekSlider.Value = Math.Clamp(position.TotalSeconds, 0, PreviewSeekSlider.Maximum);
-        }
-        finally { _updatingSeekSlider = false; }
     }
 
-    // 원본과 편집본에 공통으로 제공하는 탐색 슬라이더를 실제 재생 위치에 연결합니다.
-    private async void PreviewSeekSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_updatingSeekSlider || !_ready || !_previewReady || _closed || _trimPreviewWanted is not null) return;
-        try
-        {
-            _player.Pause();
-            if (_showingSource)
-            {
-                _player.PlaybackSession.Position = ClampMediaPosition(TimeSpan.FromSeconds(e.NewValue));
-                _sourcePosition = _player.PlaybackSession.Position;
-            }
-            else await SeekProgramAsync(TimeSpan.FromSeconds(e.NewValue));
-            PlayButton.Content = "재생";
-        }
-        catch (Exception ex) { ShowOperationError(ex); }
-    }
-
-    // 편집본 탐색은 원본 시간으로 환산하고 이전 미리보기 요청과 충돌하지 않게 합니다.
+    // 편집본과 재생기의 동일한 출력 시간축에서 이전 요청과 충돌 없이 탐색합니다.
     private async Task SeekProgramAsync(TimeSpan position)
     {
         _editor.SetViewState(position < TimeSpan.Zero ? TimeSpan.Zero : position > _editor.Duration ? _editor.Duration : position,
@@ -260,11 +315,16 @@ public sealed partial class VideoEditorWindow
         else
         {
             _player.Pause();
-            _pendingSeek = TimeSpan.FromTicks((long)(_editor.Project.Playhead.Ticks * _editor.Project.Settings.PlaybackSpeed));
+            _pendingSeek = _editor.Project.Playhead;
+            _frameCoordinator?.SetPosition(_pendingSeek);
             if (_previewReady) _player.PlaybackSession.Position = ClampMediaPosition(_pendingSeek);
         }
         PlayButton.Content = "재생";
+        SyncPlacementSelection();
+        Timeline.SetSelectedPlacementIds(SelectedPlacementIds);
+        RefreshClipSpeed();
         UpdateTimeText();
+        RefreshComposition();
     }
 
     // 재생 상태와 마지막 위치를 반영해 재생·일시 정지를 전환합니다.
@@ -272,7 +332,7 @@ public sealed partial class VideoEditorWindow
     {
         if (!_previewReady || _trimPreviewWanted is not null) return;
         if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
-        { _player.Pause(); PlayButton.Content = "재생"; }
+        { _player.Pause(); _frameCoordinator?.SetPosition(_player.PlaybackSession.Position); PlayButton.Content = "재생"; }
         else
         {
             if (_player.PlaybackSession.Position >= _player.PlaybackSession.NaturalDuration - TimeSpan.FromMilliseconds(5))
@@ -313,6 +373,8 @@ public sealed partial class VideoEditorWindow
     // 실패한 미리보기의 재생을 멈추고 원본과 편집 데이터는 유지합니다.
     private void PreviewFailed(string message)
     {
+        _previewBuildError = message;
+        _previewCompletion?.TrySetResult(false);
         _previewReady = false;
         _player.Pause();
         PreviewBusy.IsActive = false;
@@ -320,12 +382,50 @@ public sealed partial class VideoEditorWindow
         PreviewNoticePanel.Visibility = Visibility.Visible;
     }
 
-    // 닫거나 미리보기를 교체할 때 미디어 소스와 원본 사용권을 해제합니다.
+    // 미디어와 캐시 표시를 닫고 원본 삭제가 비동기 사용권 해제까지 기다릴 수 있게 합니다.
     private void ReleasePreviewResources()
     {
+        ResetPreviewCacheIndicator();
+        var playback = _playbackSource;
+        if (playback is not null) playback.Failed -= PlaybackSource_Failed;
+        playback?.Dispose(); _playbackSource = null;
+        var coordinator = _frameCoordinator;
+        coordinator?.Dispose(); _frameCoordinator = null;
+        var frames = _frameSource;
+        frames?.Dispose(); _frameSource = null;
         _mediaSource?.Dispose(); _mediaSource = null;
-        _composition = null;
-        foreach (var lease in _previewLeases) lease.Dispose();
+        var leases = _previewLeases.ToArray();
         _previewLeases.Clear();
+        var release = ReleasePlaybackLeasesAsync(playback, frames, leases, coordinator);
+        _previewReleaseTask = _previewReleaseTask.IsCompleted ? release : Task.WhenAll(_previewReleaseTask, release);
+    }
+
+    // 네이티브 샘플 요청이 반환된 뒤에만 사용하던 디스크 캐시와 원본 보호를 해제합니다.
+    private static async Task ReleasePlaybackLeasesAsync(VideoCompositionPlaybackSource? playback, VideoCompositionFrameSource? frames,
+        IDisposable[] leases, VideoPreviewRenderCoordinator? coordinator = null)
+    {
+        try
+        {
+            if (playback is not null) await playback.Completion.ConfigureAwait(false);
+            if (coordinator is not null) await coordinator.Completion.ConfigureAwait(false);
+            if (frames is not null) await frames.Completion.ConfigureAwait(false);
+        }
+        finally { foreach (var lease in leases) lease.Dispose(); }
+    }
+
+    // 원본 버전과 렌더 계획을 고정하고 창 수명의 캐시를 새 재생기에 연결합니다.
+    private VideoPreviewRenderCoordinator CreateFrameCoordinator(VideoTimelineProject project,
+        IReadOnlyDictionary<Guid, string> paths, IReadOnlyDictionary<Guid, VideoAsset> assets,
+        VideoCompositionFrameSource frames, int width, int height)
+    {
+        var versions = paths.ToDictionary(pair => pair.Key, pair =>
+        {
+            var file = new FileInfo(pair.Value);
+            var asset = assets[pair.Key];
+            if (!file.Exists) throw new FileNotFoundException("미리보기 원본 파일이 없습니다.", file.FullName);
+            return $"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{asset.FrameRateNumerator}/{asset.FrameRateDenominator}";
+        });
+        var plan = new VideoPreviewRenderPlan(project, width, height, _previewQualityDivisor, versions);
+        return new VideoPreviewRenderCoordinator(plan, _previewFrameCache, frames.RenderIntoAsync);
     }
 }

@@ -5,7 +5,7 @@ using EzShot.Core.VideoLibrary;
 
 namespace EzShot.Infrastructure.VideoLibrary;
 
-public sealed class VideoLibraryStore
+public sealed partial class VideoLibraryStore
 {
     private readonly string _root;
     private readonly string _managed;
@@ -635,8 +635,13 @@ public sealed class VideoLibraryStore
     {
         for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
         {
-            if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("원본 보관소에는 파일 시스템 연결 경로를 사용할 수 없습니다.");
+            try
+            {
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("원본 보관소에는 파일 시스템 연결 경로를 사용할 수 없습니다.");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
         }
     }
 

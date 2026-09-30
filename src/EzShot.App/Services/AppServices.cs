@@ -5,6 +5,7 @@ using EzShot.Core.Settings;
 using EzShot.Infrastructure.Recording;
 using EzShot.Infrastructure.Settings;
 using EzShot.Infrastructure.VideoLibrary;
+using EzShot.Infrastructure.VideoEditing;
 using Microsoft.UI.Xaml;
 
 namespace EzShot.App.Services;
@@ -59,15 +60,25 @@ public static class AppServices
 
     private static Task<FfmpegEncoderCapabilities>? _encoderCapabilitiesTask;
 
+    // 캡처 서비스와 편집창을 사용하기 전에 이전 Windows 세션의 임시 작업을 정리한다.
+    public static Task InitializeWindowsSessionAsync() => Task.Run(async () =>
+    {
+        var identity = WindowsBootSession.ReadIdentity();
+        var session = new WindowsSessionWorkspace(VideoWorkspaceDirectory, RecordingTempDirectory, VideoLibrary);
+        await session.InitializeAsync(identity).ConfigureAwait(false);
+    });
+
     public static async Task LoadSettingsAsync()
     {
         CurrentSettings = await SettingsStore.LoadAsync();
     }
 
+    // 디스크 저장이 성공한 뒤에만 현재 설정을 변경하여 실패 시 원래 값을 보존합니다.
     public static async Task SaveSettingsAsync(AppSettings settings)
     {
-        CurrentSettings = settings ?? throw new ArgumentNullException(nameof(settings));
-        await SettingsStore.SaveAsync(CurrentSettings);
+        ArgumentNullException.ThrowIfNull(settings);
+        await SettingsStore.SaveAsync(settings);
+        CurrentSettings = settings;
     }
 
     public static FfmpegScreenRecorder? CreateScreenRecorder()

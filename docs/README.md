@@ -2,7 +2,55 @@
 
 이 문서는 `docs/` 아래의 기존 Markdown 문서를 빠르게 찾기 위한 인덱스입니다. 원본 문서는 보존하고, 현재 기준으로 어떤 문서를 먼저 봐야 하는지만 정리합니다.
 
-영상 목록·타임라인 최신 변경: `codex/video-timeline-editor` 브랜치에서 구현 전 상태를 `a23533d`로 보관하고, 디스크 영상 목록·드래그 삽입·이동·분할·트림·자동 저장·미리보기·MP4/GIF 내보내기를 연결했습니다. 저장 폴더 변경과 원본 삭제 보호도 포함합니다. 개발 실행 경로는 `artifacts/dev/EzShot-video-timeline/EzShot.App.exe`이며 설치 파일은 갱신하지 않았습니다. [구현 결과·검증 범위](superpowers/reports/2026-09-23-video-timeline-implementation.md)와 [계획서](superpowers/plans/2026-09-23-video-library-timeline-cut-editor.md)를 참조합니다.
+영상 삽입 도구 검토: 이미지 편집과 같은 도형·화살표·원·텍스트·배경색 및 모자이크·흐림의 재사용 범위, 시간·클립 연결, 미리보기/출력 일치와 캐시 영향을 [추가 검토서](superpowers/reports/2026-09-30-video-insertion-tools-review.md)에 정리했습니다. 정적 삽입과 프레임별 영역 효과를 구분하고 기존 FFmpeg·SkiaSharp를 활용하는 방향을 권고합니다. 검토 단계이며 제품 코드는 변경하지 않았습니다.
+
+영상 미리보기 FPS 최신 변경: 상단에서 원본·60·30·24·15·10을 선택하거나 1~120을 직접 입력할 수 있습니다. 렌더·캐시·재생기에 동일한 FPS 상한을 적용하고 내보내기 FPS와 영상 길이를 유지합니다. **최신 개발 앱은 `artifacts/dev/EzShot-video-preview-fps/EzShot.App.exe`입니다.** Core 251개·설정 26개·숨김 UI 226단계를 통과했습니다. 설치 파일은 갱신하지 않았습니다. [구현·검증 기록](superpowers/reports/2026-09-29-video-preview-fps.md)을 참조합니다.
+
+영상 RAM 누적 캐시 구현: [상단 RAM 비율 설정·공유 예산·연속 렌더·편집창 종료 해제](superpowers/plans/2026-09-29-video-preview-ram-budget-accumulation.md)를 구현했습니다. 상단 기본 20% 입력·저장, 물리·커밋 여유를 고려한 공통 예산, 위치 이동 후 캐시 보존, 128개를 넘는 연속 렌더와 종료 후 실제 메모리 반환을 지원합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-ram-cache/EzShot.App.exe`였으며 위 최신 개발 앱에도 포함됩니다. Core 241개·설정 18개·숨김 UI 207단계, 약 25.44GiB 캐시 종료 3회와 20회 반복 반환 검사를 통과했습니다. 설치 파일은 변경하지 않았습니다. 대량 종료의 수집 지연과 검증 범위는 [구현 보고서](superpowers/reports/2026-09-29-video-preview-ram-budget-implementation.md)를 따릅니다.
+
+영상 캐시 표시 이전 변경: 시간 눈금 아래에 렌더 완료되어 메모리에 남은 프레임 구간을 초록색 바로 표시합니다. 퇴거·편집·화질 변경을 반영하며 캐시 표시 갱신은 클립·파형 전체를 다시 그리지 않습니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-cache-indicator/EzShot.App.exe`였으며 위 최신 개발 앱에도 포함됩니다. Release 빌드, 영상 Core 202개와 숨김 편집기 205단계를 통과했습니다. 설치 파일은 갱신하지 않았습니다. [구현·검증 기록](superpowers/reports/2026-09-29-video-preview-cache-indicator.md)을 참조합니다.
+
+영상 캔버스 자르기 변경: 기존 타임라인 자르기를 **컷**으로 바꾸고 별도 **자르기** 토글을 추가했습니다. 켜진 상태의 테두리 조절은 영상 배율을 유지하며 원본 영역만 자릅니다. 원본 범위 복원·실행 취소·자동 저장·내보내기를 지원합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-canvas-crop/EzShot.App.exe`였으며 위 최신 개발 앱에도 포함됩니다. Release 빌드, Core 198개와 후속 자르기 전용 22개, Infrastructure 86개, 숨김 편집기 195단계를 통과했습니다. 실제 미리보기 네 화질과 내보내기 두 배율의 원본 영역 픽셀을 대조했습니다. 설치 파일은 갱신하지 않았습니다. [구현·검증 기록](superpowers/reports/2026-09-29-video-canvas-crop.md)을 참조합니다.
+
+영상 편집 UI 정리: 긴 재생 위치 바, 전체 배속·복원 버튼·구간 입력·하단 옵션 줄을 제거하고 선택 클립 배속 입력을 도구 모음으로 이동했습니다. 후속 요청으로 분할·삭제 버튼도 제거했으며 Ctrl+K·Delete 단축키는 유지합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-toolbar-minimal/EzShot.App.exe`였고 위 최신 자르기 빌드에도 포함됩니다. [변경·검증 기록](superpowers/reports/2026-09-29-video-toolbar-cleanup.md)을 참조합니다.
+
+영상 미리보기 구현: [백그라운드 렌더·메모리 캐시 계획](superpowers/plans/2026-09-29-video-preview-background-frame-cache.md)을 구현했습니다. 비동기 파이프, 바이트 제한 LRU, 주변 구간 선행 렌더·중복 요청 통합, 부분 무효화·버퍼 수명 관리를 적용했습니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-preview-cache/EzShot.App.exe`였으며 위 최신 UI 빌드에도 포함됩니다. 기존 문제 영상의 1/1 재생 세 번 모두 초기 2초 이후 버퍼링 0회였고 Core 177개·숨김 편집기 186단계·고해상도 원본 42조건을 확인했습니다. 설치 파일은 갱신하지 않았습니다. 메모리 예산·측정 조건·남은 한계는 [구현 보고서](superpowers/reports/2026-09-29-video-preview-background-frame-cache-implementation.md)를 따릅니다.
+
+영상 목록 삭제 이전 변경: 목록에서 선택 후 Delete를 누르면 확인창·휴지통 없이 앱 보관 영상과 연결 오디오를 영구 정리합니다. 외부 파일은 목록에서만 제거하고 현재 편집·실행 취소/다시 실행·보관 프로젝트·출력에 필요한 원본은 보호합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-list-delete/EzShot.App.exe`였습니다. 저장소 검사 31개와 숨김 앱 186단계를 통과했으며 설치 파일은 갱신하지 않았습니다. [동작·검증 기록](superpowers/reports/2026-09-29-video-library-delete-shortcut.md)을 참조합니다. 이 변경은 위 최신 미리보기 개발 앱에도 포함되어 있습니다.
+
+영상 편집 최신 구현: 클립별 배속·같은 트랙 뒤쪽 자동 이동, 1/1·1/2·1/4·1/8 미리보기, 캔버스 복수 선택·그룹 이동/크기 조절, 상세 파형·기본 접힘·음소거 수평선을 적용했습니다. **최신 개발 앱은 `artifacts/dev/EzShot-video-enhancements/EzShot.App.exe`입니다.** 설치 파일은 갱신하지 않았습니다. 관련 검사 278개·숨김 앱 180단계와 실제 디코더 24조합 측정 결과는 [구현 보고서](superpowers/reports/2026-09-29-video-editor-enhancements.md)를 참조합니다.
+
+설계와 변경 범위는 [클립별 배속 계획](superpowers/plans/2026-09-29-video-per-clip-speed.md), [미리보기·복수 선택·파형 계획](superpowers/plans/2026-09-29-video-preview-selection-waveform.md)에 기록했습니다. 구현 검증에서 확인한 음향 경계 오차를 줄이기 위해 개별×전체 실효 배속을 한 번 적용한 뒤 혼합하는 방식으로 오디오 설계를 보완했습니다.
+
+영상 크기 조절 최신 변경: 각 변 중앙 핸들은 비율 유지·Shift와 관계없이 너비 또는 높이만 조절합니다. 모서리와 중앙 핸들 모두 주변 영상의 경계·중심 스냅과 Ctrl 임시 해제, Alt 중심 조절을 지원합니다. 개발 앱은 `artifacts/dev/EzShot-video-resize-handles/EzShot.App.exe`이며 설치 파일은 갱신하지 않았습니다. 단위 검사 116개·숨김 앱 147단계와 범위는 [손잡이·크기 스냅 보고서](superpowers/reports/2026-09-28-video-resize-handles-snapping.md)를 참조합니다.
+
+자르기 가이드 최신 변경: C 자르기에서 클립·오디오·빈 구간을 포함한 타임라인 전체에 마우스를 올리면 전체 높이의 가이드선이 표시됩니다. 재생 시각 스냅을 유지하고 타임라인 밖에서는 숨깁니다. 개발 앱은 `artifacts/dev/EzShot-video-cut-guide/EzShot.App.exe`이며 설치 파일은 갱신하지 않았습니다. 숨김 앱 143단계와 배치 확인 결과는 [가이드선 보고서](superpowers/reports/2026-09-28-video-cut-guide-hover.md)를 참조합니다.
+
+클립 위아래 이동 최신 변경: 영상·연결 오디오를 기존 트랙으로 옮기거나 트랙 사이 경계에 놓아 별도 트랙으로 분리할 수 있습니다. 목적 트랙의 빈 구간 안내, 분할 조각의 독립 배치, 자동 저장·실행 취소를 지원합니다. 개발 앱은 `artifacts/dev/EzShot-video-track-move/EzShot.App.exe`이며 설치 파일은 갱신하지 않았습니다. 단위 검사 86개·숨김 앱 141단계와 검증 범위는 [트랙 이동 보고서](superpowers/reports/2026-09-28-video-track-move.md)를 참조합니다.
+
+첫 캡처 자동 배치 최신 변경: 캡처 완료 시 타임라인이 비어 있으면 방금 캡처한 전체 영상을 0초에 배치하고 편집본을 표시합니다. 기존 클립이 있으면 현재 편집을 유지하고 목록에만 추가합니다. 이 변경을 포함한 최신 설치 파일은 `artifacts/installer/EzShotSetup.exe`, 대응 소스는 `artifacts/installer/EzShot-Source.zip`입니다. 개발 앱은 `artifacts/dev/EzShot-video-first-capture/EzShot.App.exe`입니다. 숨김 검사 130단계와 동작 범위는 [기능 보고서](superpowers/reports/2026-09-28-video-first-capture-auto-insert.md), 최신 설치 식별·검증은 [설치 보고서](superpowers/reports/2026-09-28-installer-first-capture.md)를 참조합니다. 실제 설치는 실행하지 않았습니다.
+
+2026-09-28 앞선 설치 빌드: 미리보기·타임라인 높이 조절, 재생 선·자르기 시간 스냅, 영상 편집 기본 단축키까지 설치 EXE에 포함했습니다. 당시 설치 구성 검사 28개와 숨김 영상 편집기 검사 125단계를 통과했습니다. 아래 설치 미갱신 설명은 각 작업 당시의 기록이며, [앞선 설치 보고서](superpowers/reports/2026-09-28-installer-current-build.md)의 파일은 위 첫 캡처 자동 배치 설치본으로 갱신됐습니다.
+
+영상 단축키 최신 변경: Space 재생·일시정지, C 자르기, V 선택, Ctrl+K 분할, Ctrl+Z 실행 취소, Ctrl+Shift+Z 다시 실행을 자식 컨트롤보다 먼저 처리합니다. 입력칸·메뉴의 자체 키는 보호하고 도움말에 키 조합을 표시합니다. 개발 EXE는 `artifacts/dev/EzShot-video-shortcuts/EzShot.App.exe`이며 설치 파일은 갱신하지 않았습니다. 숨김 앱 125단계 검증과 범위는 [기본 단축키 보고서](superpowers/reports/2026-09-27-video-default-shortcuts.md)를 참조합니다.
+
+시간 스냅 최신 변경: 재생 선의 클릭·드래그를 모든 트랙의 실제 클립 경계에 맞추고, C 자르기는 현재 시각에 붙은 예정선과 정확한 시각 분할을 제공합니다. 기존 스냅 버튼으로 함께 전환합니다. 개발 EXE는 `artifacts/dev/EzShot-video-time-snap/EzShot.App.exe`이며 아래 설치 파일에는 이번 변경이 포함되지 않습니다. 단위 57개·숨김 앱 122단계 검증은 [재생 선·자르기 스냅 보고서](superpowers/reports/2026-09-27-video-playhead-razor-snapping.md)를 참조합니다.
+
+미리보기·타임라인 높이 조절 최신 변경: 미리보기 바로 아래 손잡이를 위아래로 끌어 두 패널의 높이를 나눕니다. 최소 높이와 기존 배율·편집 상태를 유지하며, 작은 창에서는 필요한 만큼만 스크롤합니다. 개발 EXE는 `artifacts/dev/EzShot-video-panel-height/EzShot.App.exe`이고 아래 설치 파일에는 이번 변경이 포함되지 않습니다. 숨김 앱 119단계 검증과 배치 캡처는 [높이 조절 보고서](superpowers/reports/2026-09-25-video-panel-height.md)를 참조합니다.
+
+2026-09-25 설치 빌드 완료: 현재까지의 영상·이미지 편집 및 Windows 세션 정리 변경을 설치 EXE로 묶었습니다. 최신 배포 경로는 `artifacts/installer/EzShotSetup.exe`, 실행 앱은 `artifacts/publish/EzShot-win-x64-portable/EzShot.App.exe`입니다. 이전 빌드 69개 폴더를 정리했으며 아래 개발 EXE 경로와 설치 미갱신 설명은 각 작업 당시의 이력입니다. 이미지 반복 창 생성 검사의 메모리 부족 재현을 포함한 검증 범위와 이전 빌드 정리는 [설치 빌드 보고서](superpowers/reports/2026-09-25-installer-build-cleanup.md)를 따릅니다.
+
+Windows 세션 정리 최신 변경: Windows 종료·재시작 뒤 첫 EzShot 실행에서 영상 목록·자동 저장 편집·앱 관리 녹화본·캐시를 정리합니다. 같은 Windows에서의 영상 작업은 유지하며 외부 원본·직접 저장 결과·설정은 보존합니다. 최초 적용은 기존 작업을 유지하고 다음 부팅부터 정리합니다. **최신 개발 EXE는 `artifacts/dev/EzShot-windows-session/EzShot.App.exe`입니다.** 이미지 목록은 기존 메모리 전용 동작을 유지합니다. 이전 문서의 재부팅 후 영구 보관 정책보다 이 기준이 우선합니다. [동작·검증 기록](superpowers/reports/2026-09-25-windows-session-workspace.md)을 참조합니다.
+
+영상 화면 이동 최신 변경: 캔버스 바깥 여백을 왼쪽 버튼으로 드래그하면 보기 위치만 이동합니다. 영상 좌표·크기·배율·선택은 유지하며 모서리 손잡이가 우선합니다. **최신 개발 EXE는 `artifacts/dev/EzShot-video-canvas-pan/EzShot.App.exe`입니다.** 아래 빌드 경로는 이전 단계입니다. [동작·검증 기록](superpowers/reports/2026-09-25-video-canvas-background-pan.md)을 참조합니다.
+
+영상 편집 UI 최신 변경: X·Y·너비·높이·크기 입력을 제거하고 비율 유지·원본 크기를 화면 맞춤 옆 상단 줄로 옮겼습니다. 재생 버튼 줄과 12 DIP 간격을 확보했습니다. **최신 개발 EXE는 `artifacts/dev/EzShot-video-toolbar/EzShot.App.exe`입니다.** 아래 빌드는 이전 단계이며 설치 파일은 갱신하지 않았습니다. [변경·검증 기록](superpowers/reports/2026-09-25-video-editor-toolbar.md)을 참조합니다.
+
+영상 영역 정렬 스냅 최신 변경: 영상 이동 시 다른 활성 영상과 캔버스의 가장자리·중심에 가볍게 붙고 안내선을 표시합니다. 화면 기준 6 DIP 흡착·10 DIP 해제, Ctrl 임시 해제와 Shift 축 고정을 적용했습니다. **최신 개발 EXE는 `artifacts/dev/EzShot-video-spatial-snap/EzShot.App.exe`입니다.** [구현·검증 기록](superpowers/reports/2026-09-25-video-placement-snapping.md)을 참조합니다. 아래 다중 트랙 빌드 경로는 이전 단계이며 설치 파일은 갱신하지 않았습니다.
+
+다중 영상 합성 최신 구현: [동시 재생·자동 캔버스·영상 크기 조절 계획](superpowers/plans/2026-09-23-video-multitrack-auto-canvas.md)을 서브에이전트 3명과 분담해 구현했습니다. 새 영상마다 독립 트랙을 추가하고, 화면 드롭·이동·모서리/수치 크기 조절·전체 바운드 자동 확장과 축소·순서·음소거를 제공합니다. 공통 시계의 FFmpeg 미리보기와 원본 기반 MP4/GIF 출력을 연결했습니다. 관련 단위 검사 104개, 숨김 앱 109단계, 실제 재생 픽셀 12조합, 출력·오디오 42조건이 통과했습니다. **최신 개발 EXE는 `artifacts/dev/EzShot-video-multitrack/EzShot.App.exe`이며 설치 파일은 갱신하지 않았습니다.** 상세 결과와 미검수 범위는 [다중 트랙 구현 보고서](superpowers/reports/2026-09-23-video-multitrack-implementation.md)를 따릅니다.
+
+영상 목록·단일 타임라인 이전 단계: `codex/video-timeline-editor` 브랜치에서 구현 전 상태를 `a23533d`로 보관하고 디스크 영상 목록·이동·분할·트림·자동 저장·MP4/GIF 출력을 연결했습니다. 소스별 색상·빈 구간·양끝 스냅·시간 눈금 가독성을 이후에 추가했습니다. 당시 관련 단위 검사 62개, 숨김 제품 검사 112단계와 눈금 배치 22조건을 확인했으며 당시 개발 경로는 `artifacts/dev/EzShot-video-ruler/EzShot.App.exe`였습니다. 현재 실행본은 위 다중 트랙 경로를 사용합니다. [이전 구현 결과](superpowers/reports/2026-09-23-video-timeline-implementation.md)와 [초기 계획](superpowers/plans/2026-09-23-video-library-timeline-cut-editor.md)을 보존합니다.
 
 영상 목록·저장 구조 후속 검토: [2026-09-23 검토서](superpowers/reports/2026-09-23-video-library-storage-review.md)에 현재 디스크 임시 녹화 구조, 원본 보관소·목록·타임라인의 분리, 재생 위치 중심 메모리 제한과 오디오·삭제 정책 변경 지점을 기록했습니다. 구체적인 UI·동작과 구현 순서는 위 최신 계획서를 따릅니다.
 

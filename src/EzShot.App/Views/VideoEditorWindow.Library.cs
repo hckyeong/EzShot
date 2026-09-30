@@ -20,6 +20,7 @@ public sealed partial class VideoEditorWindow
 {
     private readonly SemaphoreSlim _thumbnailGate = new(1, 1);
     private readonly Queue<VideoAssetListItem> _thumbnailLru = new();
+    private Guid? _deletingAssetId;
 
     // 원본 식별자로 라이브러리의 최신 메타데이터를 조회합니다.
     private VideoAsset? FindAsset(Guid id) => _library.Assets.FirstOrDefault(asset => asset.Id == id);
@@ -35,26 +36,28 @@ public sealed partial class VideoEditorWindow
         VideoList.SelectedItem = _items.FirstOrDefault(item => item.Asset.Id == selected);
     }
 
-    // 실제 클릭으로 완료한 목록 항목만 원본 미리보기로 엽니다.
+    // 원본 정리 중에는 새 미리보기를 시작하지 않고 실제 클릭한 항목만 엽니다.
     private async void VideoList_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (_ready && e.ClickedItem is VideoAssetListItem item) await ShowSourceAsync(item.Asset.Id);
+        if (_ready && !_workspaceBusy && !_closing && e.ClickedItem is VideoAssetListItem item) await ShowSourceAsync(item.Asset.Id);
     }
 
-    // 영상 파일을 복사하지 않고 식별자만 드래그 데이터로 전달합니다.
+    // 원본 정리 중 드래그를 막고 나머지는 식별자만 전달합니다.
     private void VideoList_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {
-        if (!_ready || e.Items.Count != 1 || e.Items[0] is not VideoAssetListItem item || !VideoLibraryStore.IsAvailable(item.Asset))
+        if (!_ready || _workspaceBusy || _closing || e.Items.Count != 1 || e.Items[0] is not VideoAssetListItem item || !VideoLibraryStore.IsAvailable(item.Asset))
         { e.Cancel = true; return; }
         e.Data.SetText($"EzShot.VideoAsset:{item.Asset.Id:D}");
         e.Data.RequestedOperation = DataPackageOperation.Copy;
+        _draggedAsset = item.Asset.Id;
         Timeline.BeginAssetDrag(item.Asset.Id, item.Asset.Duration);
     }
 
     // 목록 드래그가 끝나면 남아 있는 임시 위치 표시를 제거합니다.
-    private void VideoList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) => Timeline.CancelInteraction();
+    private void VideoList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    { _draggedAsset = null; Timeline.CancelInteraction(); }
 
-    // 가상화된 목록에서 실제 표시하는 항목만 썸네일을 준비합니다.
+    // 가상화된 목록의 표시 항목만 준비하고 삭제 중인 원본은 다시 열지 않습니다.
     private async void VideoList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.InRecycleQueue || args.Item is not VideoAssetListItem item || item.Thumbnail is not null || item.Loading) return;
@@ -64,7 +67,7 @@ public sealed partial class VideoEditorWindow
             await _thumbnailGate.WaitAsync(_lifetime.Token);
             try
             {
-                if (_closed || sender.ContainerFromItem(item) is null) return;
+                if (_closed || _deletingAssetId == item.Asset.Id || FindAsset(item.Asset.Id) is null || sender.ContainerFromItem(item) is null) return;
                 using var lease = _library.AcquireLease(item.Asset.Id);
                 var path = await _media.EnsureThumbnailAsync(item.Asset, _lifetime.Token);
                 var bitmap = new BitmapImage { DecodePixelWidth = 144 };
@@ -128,10 +131,14 @@ public sealed partial class VideoEditorWindow
         return asset;
     }
 
-    // 참조한 원본을 보호하면서 명시적으로 요청한 목록 항목만 삭제합니다.
-    private async void DeleteAsset_Click(object sender, RoutedEventArgs e)
+    // 목록 메뉴도 Delete 키와 같은 원본 정리 경로를 사용합니다.
+    private async void DeleteAsset_Click(object sender, RoutedEventArgs e) => await DeleteSelectedAssetAsync();
+
+    // 사용 중인 원본은 보호하고 선택한 앱 보관 영상·오디오를 휴지통 없이 정리합니다.
+    private async Task DeleteSelectedAssetAsync()
     {
-        if (!_ready || _workspaceBusy || _closing || VideoList.SelectedItem is not VideoAssetListItem item) return;
+        if (!_ready || _closed || _workspaceBusy || _closing || _dialogOpen || Timeline.IsInteracting ||
+            _draggedAsset is not null || VideoList.SelectedItem is not VideoAssetListItem item) return;
         _workspaceBusy = true;
         try
         {
@@ -145,20 +152,31 @@ public sealed partial class VideoEditorWindow
                 }
             if (references.Contains(item.Asset.Id))
             {
-                await ShowDialogAsync("사용 중인 원본", "현재 편집·실행 취소 기록 또는 보관한 프로젝트에서 사용 중입니다. 원본은 삭제하지 않았습니다.");
+                StatusText.Text = "현재 편집·실행 취소 기록 또는 보관한 프로젝트에서 사용 중인 원본은 삭제할 수 없습니다.";
                 return;
             }
-            var message = item.Asset.Ownership == VideoAssetOwnership.Managed
-                ? "앱 보관소의 영상과 연결 오디오를 삭제합니다. 이 작업은 되돌릴 수 없습니다."
-                : "목록에서 제거합니다. 외부 원본 파일은 유지됩니다.";
-            if (await ShowDialogAsync("선택 원본 삭제", message, "삭제") != ContentDialogResult.Primary) return;
-            if (_showingSource && _sourceAsset == item.Asset.Id)
-            { _sourceAsset = null; await RebuildProgramAsync(); }
-            await _library.DeleteAsync(item.Asset.Id, references, _lifetime.Token);
+            _deletingAssetId = item.Asset.Id;
+            if (_sourceAsset == item.Asset.Id)
+            {
+                _sourceAsset = null;
+                _sourcePosition = TimeSpan.Zero;
+                if (_showingSource) await RebuildProgramAsync();
+            }
+            await _sourcePreviewTask;
+            await _previewReleaseTask;
+            await _thumbnailGate.WaitAsync(_lifetime.Token);
+            try { await _library.DeleteAsync(item.Asset.Id, references, _lifetime.Token); }
+            finally { _thumbnailGate.Release(); }
+            var index = VideoList.SelectedIndex;
+            item.Thumbnail = null;
             ReloadAssetList();
+            VideoList.SelectedIndex = Math.Min(index, _items.Count - 1);
+            StatusText.Text = item.Asset.Ownership == VideoAssetOwnership.Managed
+                ? $"{item.Asset.Name}: 보관 영상과 연결 오디오를 영구 삭제했습니다."
+                : $"{item.Asset.Name}: 목록에서 제거했습니다. 외부 원본 파일은 유지됩니다.";
         }
         catch (Exception ex) { ShowOperationError(ex); }
-        finally { _workspaceBusy = false; }
+        finally { _deletingAssetId = null; _workspaceBusy = false; }
     }
 
     // 기존 편집본을 별도 파일로 보관한 뒤 빈 작업을 생성합니다.
@@ -215,55 +233,31 @@ public sealed partial class VideoEditorWindow
         finally { _workspaceBusy = false; }
     }
 
-    // 작은 클립에서도 원본 시작·끝을 숫자로 정확하게 입력할 수 있게 합니다.
-    private async void EditClipRange_Click(object sender, RoutedEventArgs e)
-    {
-        if (!_ready || _closed || _closing || _workspaceBusy || _dialogOpen) return;
-        var clip = _editor.Project.Clips.FirstOrDefault(clip => clip.Id == _selectedClip);
-        if (clip is null || FindAsset(clip.AssetId) is not { } asset) return;
-        var start = new NumberBox { Header = "원본 시작 (초)", Value = clip.SourceIn.TotalSeconds, Minimum = 0, Maximum = asset.Duration.TotalSeconds,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden };
-        var end = new NumberBox { Header = "원본 끝 (초)", Value = clip.SourceOut.TotalSeconds, Minimum = 0, Maximum = asset.Duration.TotalSeconds,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden };
-        var panel = new StackPanel { Spacing = 12 };
-        NumberBoxDragBehavior.Attach(start); NumberBoxDragBehavior.Attach(end);
-        panel.Children.Add(start); panel.Children.Add(end);
-        try
-        {
-            if (await ShowDialogAsync("클립 구간", panel, "적용") == ContentDialogResult.Primary)
-                await RunEditAsync(() => _editor.Trim(clip.Id, TimeSpan.FromSeconds(start.Value), TimeSpan.FromSeconds(end.Value), asset.Duration));
-        }
-        catch (Exception ex) { ShowOperationError(ex); }
-    }
-
-    // 출력 화면의 크기와 유리수 프레임률을 프로젝트에 저장합니다.
+    // 자동 해상도와 모서리·변 중앙 조절 차이를 안내하고 유리수 프레임률만 저장합니다.
     private async void ProjectSettings_Click(object sender, RoutedEventArgs e)
     {
         if (!_ready || _closed || _closing || _workspaceBusy || _dialogOpen) return;
         var settings = _editor.Project.Settings;
-        var width = new NumberBox { Header = "가로 (px)", Value = settings.Width, Minimum = 2, Maximum = 16384, SmallChange = 2 };
-        var height = new NumberBox { Header = "세로 (px)", Value = settings.Height, Minimum = 2, Maximum = 16384, SmallChange = 2 };
         var frameRate = new ComboBox { Header = "프로젝트 프레임률", HorizontalAlignment = HorizontalAlignment.Stretch };
         frameRate.Items.Add($"유지 ({(double)settings.FrameRateNumerator / settings.FrameRateDenominator:0.###} fps)");
         foreach (var text in new[] { "24", "25", "29.97 (30000/1001)", "30", "50", "59.94 (60000/1001)", "60" }) frameRate.Items.Add(text);
         frameRate.SelectedIndex = 0;
-        NumberBoxDragBehavior.Attach(width); NumberBoxDragBehavior.Attach(height);
         var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(width); panel.Children.Add(height); panel.Children.Add(frameRate);
-        panel.Children.Add(new TextBlock { Text = "다른 크기의 영상은 비율을 유지하며 빈 공간을 채웁니다.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = $"자동 해상도: {_editor.Project.CanvasBounds.Width} × {_editor.Project.CanvasBounds.Height} px", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(frameRate);
+        panel.Children.Add(new TextBlock { Text = "모든 영상의 위치·크기에 맞춰 캔버스가 자동으로 확대·축소됩니다. 모서리는 비율 유지 설정을 따르고, 변 중앙 손잡이는 너비 또는 높이만 조절합니다. 크기 조절 중 주변 영상에 정렬되며 Ctrl로 스냅을 해제할 수 있습니다.", TextWrapping = TextWrapping.Wrap });
         try
         {
-            if (await ShowDialogAsync("영상 크기·프레임률", panel, "적용") != ContentDialogResult.Primary) return;
+            if (await ShowDialogAsync("자동 해상도·프레임률", panel, "적용") != ContentDialogResult.Primary) return;
             var rates = new[] { (settings.FrameRateNumerator, settings.FrameRateDenominator), (24, 1), (25, 1), (30000, 1001), (30, 1), (50, 1), (60000, 1001), (60, 1) };
             var rate = rates[frameRate.SelectedIndex];
-            var newSettings = settings with { Width = checked((int)width.Value / 2 * 2), Height = checked((int)height.Value / 2 * 2),
-                FrameRateNumerator = rate.Item1, FrameRateDenominator = rate.Item2 };
+            var newSettings = settings with { FrameRateNumerator = rate.Item1, FrameRateDenominator = rate.Item2 };
             await RunEditAsync(() => _editor.SetSettings(newSettings));
         }
         catch (Exception ex) { ShowOperationError(ex); }
     }
 
-    // 포커스가 목록 내부에 있는지 확인해 Delete가 원본에 전달되지 않게 합니다.
+    // 목록 내부 포커스를 구분해 원본 삭제와 타임라인 클립 삭제를 분리합니다.
     private static bool IsInside(DependencyObject? child, DependencyObject parent)
     {
         while (child is not null)

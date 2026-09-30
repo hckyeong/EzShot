@@ -28,7 +28,8 @@ public sealed class VideoTimelineBoundaryTests
         var settings = new VideoProjectSettings(FrameRateNumerator: numerator, FrameRateDenominator: denominator, PlaybackSpeed: speed);
         var sourceDuration = TimeSpan.FromHours(1);
         var original = new VideoTimelineClip(Guid.NewGuid(), Guid.NewGuid(), TimeSpan.Zero, sourceDuration);
-        var initial = new VideoTimelineProject(Guid.NewGuid(), 1, settings, [original], TimeSpan.Zero, 80);
+        var initial = VideoTimelineTestProject.Sequential(settings, [original]);
+        original = initial.Clips[0];
         var editor = new VideoTimelineEditor(initial);
         var frameTicks = (decimal)TimeSpan.TicksPerSecond * denominator / numerator;
         var expectedSourceTicks = (decimal)sourceDuration.Ticks;
@@ -41,7 +42,7 @@ public sealed class VideoTimelineBoundaryTests
             if (editor.Split(TimeSpan.FromTicks(center))) changes++;
 
             var movable = editor.Project.Clips[i % editor.Project.Clips.Count];
-            var target = i % 2 == 0 ? TimeSpan.Zero : editor.Duration;
+            var target = editor.Duration;
             if (editor.Move(movable.Id, target)) changes++;
 
             var trimmable = editor.Project.Clips.MaxBy(c => (c.SourceOut - c.SourceIn).Ticks)!;
@@ -51,7 +52,7 @@ public sealed class VideoTimelineBoundaryTests
             expectedSourceTicks -= trimTicks;
             changes++;
             AssertProjectBounds(editor, sourceDuration);
-            Assert.Equal((long)decimal.Round(expectedSourceTicks / (decimal)speed), editor.Duration.Ticks);
+            Assert.Equal(expectedSourceTicks, editor.Project.Clips.Sum(clip => (decimal)(clip.SourceOut - clip.SourceIn).Ticks));
         }
         var finalClips = editor.Project.Clips.ToArray();
         for (var i = 0; i < changes; i++) Assert.True(editor.Undo());
@@ -140,8 +141,9 @@ public sealed class VideoTimelineBoundaryTests
     {
         var asset = Guid.NewGuid();
         var clips = Enumerable.Range(0, count).Select(_ => new VideoTimelineClip(Guid.NewGuid(), asset, TimeSpan.Zero, TimeSpan.FromSeconds(10))).ToArray();
-        var project = new VideoTimelineProject(Guid.NewGuid(), 1, new(), clips, TimeSpan.Zero, 80);
+        var project = VideoTimelineTestProject.Sequential(new(), clips);
         var editor = new VideoTimelineEditor(project);
+        clips = project.Clips.ToArray();
         var byteCount = JsonSerializer.SerializeToUtf8Bytes(project).Length;
         editor.Move(clips[0].Id, editor.Duration);
         editor.Undo();
@@ -158,10 +160,10 @@ public sealed class VideoTimelineBoundaryTests
         Array.Sort(samples);
         output.WriteLine($"측정 클립={count}, JSON바이트={byteCount}, 이동+취소중앙값ms={samples[50]:F4}, p95ms={samples[94]:F4}, 반복당할당바이트={allocation / samples.Length}");
         Assert.Equal(clips, editor.Project.Clips);
-        Assert.InRange(byteCount, 1, count * 300 + 500);
+        Assert.InRange(byteCount, 1, count * 650 + 1000);
     }
 
-    // 모든 원본 범위·식별자·프레임 최솟값과 누적 경계의 일치를 확인한다.
+    // 원본 범위·최소 길이와 빈 구간을 포함한 누적 경계의 일치를 확인한다.
     private static void AssertProjectBounds(VideoTimelineEditor editor, TimeSpan sourceDuration)
     {
         var project = editor.Project;
@@ -175,11 +177,12 @@ public sealed class VideoTimelineBoundaryTests
             Assert.InRange(clip.SourceIn, TimeSpan.Zero, sourceDuration);
             Assert.InRange(clip.SourceOut, clip.SourceIn + TimeSpan.FromTicks(1), sourceDuration);
             Assert.True((clip.SourceOut - clip.SourceIn).Ticks >= minimum);
-            sourceTicks += (clip.SourceOut - clip.SourceIn).Ticks;
+            Assert.True(clip.GapBefore >= TimeSpan.Zero);
+            sourceTicks += (decimal)clip.GapBefore.Ticks + (clip.SourceOut - clip.SourceIn).Ticks;
         }
-        var last = project.Clips[^1];
-        var lastStart = (long)decimal.Round((sourceTicks - (last.SourceOut - last.SourceIn).Ticks) / (decimal)project.Settings.PlaybackSpeed);
-        Assert.Equal(TimeSpan.FromTicks(lastStart), editor.GetClipStart(last.Id));
-        Assert.Equal((long)decimal.Round(sourceTicks / (decimal)project.Settings.PlaybackSpeed), editor.Duration.Ticks);
+        var rawEnd = project.Clips.Max(c => (decimal)c.Start.Ticks + (c.SourceOut - c.SourceIn).Ticks);
+        foreach (var clip in project.Clips)
+            Assert.Equal((long)decimal.Round(clip.Start.Ticks / (decimal)project.Settings.PlaybackSpeed), editor.GetClipStart(clip.Id).Ticks);
+        Assert.Equal((long)decimal.Round(rawEnd / (decimal)project.Settings.PlaybackSpeed), editor.Duration.Ticks);
     }
 }

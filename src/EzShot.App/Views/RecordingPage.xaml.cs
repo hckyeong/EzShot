@@ -450,7 +450,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    // 정상 녹화와 유효 오디오를 보관소에 등록한 후에만 임시 파일을 정리합니다.
+    // 정상 녹화와 오디오를 등록한 뒤 임시 파일을 정리하고 빈 타임라인에는 첫 캡처를 배치합니다.
     private async Task StopRecordingAsync()
     {
         if (_isBusy || _recordingSession is null)
@@ -503,8 +503,8 @@ public sealed partial class RecordingPage : Page
             });
             AppServices.RecordingStore.DeleteIfExists(segment.VideoPath);
             DeleteSystemAudioIfExists(systemAudioPath);
-            await VideoEditorWindow.ShowAsync(asset.Id);
-            SetStatus("영상 목록에 보관했습니다. 타임라인으로 끌어 놓아 편집하세요.");
+            await VideoEditorWindow.ShowAsync(asset.Id, insertIntoEmptyTimeline: true);
+            SetStatus("영상 목록에 보관했습니다. 영상 편집창에서 편집할 수 있습니다.");
         }
         catch (Exception ex)
         {

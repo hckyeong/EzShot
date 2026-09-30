@@ -5,4 +5,8 @@ public sealed record FfmpegMediaMetadata(
     int Width,
     int Height,
     int FrameRate,
-    bool HasAudio);
+    bool HasAudio)
+{
+    public double DisplayWidth { get; init; } = Width;
+    public double DisplayHeight { get; init; } = Height;
+}

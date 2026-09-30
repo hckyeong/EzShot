@@ -30,7 +30,7 @@
 
 기본 작업 경로는 `%LOCALAPPDATA%\EzShot\VideoEditor`다. `MediaLibrary`에는 원본 목록과 기본 관리 파일, `current-project.json`에는 현재 타임라인, `Projects`에는 새 편집 전에 보관한 프로젝트, `Cache`에는 재생용 자료를 저장한다. 별도 디스크를 선택하면 그 폴더의 `EzShotRecordings/<카탈로그 ID>` 아래에 다음 캡처부터 보관한다. 카탈로그와 이전 관리 루트 기록은 기존 작업 경로에 남는다.
 
-클립에는 원본 식별자와 사용 구간만 저장한다. 원본 영상 전체를 메모리에 적재하지 않는다. 같은 원본을 여러 번 넣어도 파일을 중복 복사하지 않는다. 미리보기는 선택하거나 편집본에서 사용하는 원본부터 최대 1280×720 프록시를 만들고, 원본 FPS와 오디오 시간차를 반영한다. 네이티브 `MediaComposition`/`MediaPlayerElement`가 재생을 담당한다.
+클립에는 원본 식별자, 사용 구간과 앞 빈 구간의 길이를 저장한다. 원본 영상 전체를 메모리에 적재하지 않는다. 같은 원본을 여러 번 넣어도 파일을 중복 복사하지 않는다. 미리보기는 선택하거나 편집본에서 사용하는 원본부터 최대 1280×720 프록시를 만들고, 원본 FPS와 오디오 시간차를 반영한다. 네이티브 `MediaComposition`/`MediaPlayerElement`가 재생을 담당한다.
 
 완료된 프록시 캐시는 2GiB를 기준으로 오래된 항목부터 정리한다. 현재 사용 중인 파일과 단일 최신 파일이 한도를 넘는 경우는 사용권을 우선하며, 해제 후 다시 정리한다. 이 값은 프로세스 RAM의 상한이 아니다. 작은 썸네일·파형만 별도로 보관한다. 긴 원본은 처음 선택할 때 프록시 변환을 기다려야 한다.
 
@@ -73,12 +73,53 @@
 
 ## 개발 실행
 
-개발 실행 파일: `E:\DEV\DEV_RND\EzShot\artifacts\dev\EzShot-video-timeline\EzShot.App.exe`.
+최신 개발 실행 파일: `E:\DEV\DEV_RND\EzShot\artifacts\dev\EzShot-video-ruler\EzShot.App.exe`. 이전 영상 편집 빌드는 기존 폴더에 보존한다.
 
 기존 EzShot이 실행 중이면 트레이에서 종료한 뒤 다음 명령을 실행한다. 단일 실행 인스턴스 정책 때문에 기존 앱이 켜진 채로 실행하면 새 코드가 동작한다고 보장할 수 없다.
 
 ```powershell
-Start-Process 'E:\DEV\DEV_RND\EzShot\artifacts\dev\EzShot-video-timeline\EzShot.App.exe'
+Start-Process 'E:\DEV\DEV_RND\EzShot\artifacts\dev\EzShot-video-ruler\EzShot.App.exe'
 ```
 
 설치 파일은 이번 작업에서 만들지 않는다. 창 크기 제한 API의 근거는 [Microsoft AppWindow 문서](https://learn.microsoft.com/en-us/windows/apps/develop/ui/manage-app-windows), 미디어 자원 해제 지침은 [Microsoft MediaPlayer 문서](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer)다. WinUI의 닫힌 창 이벤트 참조 문제는 [공식 수정 PR #11734](https://github.com/microsoft/microsoft-ui-xaml/pull/11734)에서도 설명한다. 이번 수정은 실제 제품의 복합 구독 해제 대조 검사에 근거하며 Windows App SDK 버전은 변경하지 않았다.
+
+## 소스별 타임라인 색상 후속 변경
+
+각 소스의 영상·연결 오디오에 같은 배경색을 적용한다. 색은 편집창에서 원본 식별자별로 재사용하므로 분할·재삽입·이동·실행 취소 중에도 같은 소스는 같은 색을 유지한다. 선택은 영상·오디오 테두리로 표시하고 배경색을 덮어쓰지 않는다. 드래그 중 삽입 미리보기에도 영상·오디오 한 쌍의 소스 색을 적용한다. 파형은 밝은 중립색으로 바꿔 모든 배경에서 읽을 수 있게 했다.
+
+실행 중이던 `EzShot-video-timeline` 빌드는 변경하지 않고 `EzShot-video-colors`에 Release x64 자체 포함 앱을 별도 게시했다. `artifacts/validation/video-editor-colors/`의 기존 숨김 검사 106단계와 종료 자원 검사가 통과했고, 제품 파일 566개 해시가 전후 일치했다. 저장된 `video-editor-layout.png`에서 서로 다른 세 원본의 색, 영상·오디오 쌍, 같은 원본의 분할 구간 색 및 선택 테두리를 확인했다. 사용자 창·마우스·포커스를 변경하지 않았다.
+
+## 빈 구간 배치 후속 변경
+
+사용자의 후속 요청에 따라 클립을 떨어뜨려 놓으면 실제 빈 구간을 저장한다. 선두·중간 여백을 지원하고, 끝보다 오른쪽으로 끌 때도 놓은 시각을 유지하며 시간축을 늘린다. 영상·연결 오디오는 함께 움직인다. 소스별 색상은 그대로 유지한다.
+
+- 이동·삭제는 이웃 클립의 위치와 빈자리를 유지한다. 정확히 제자리인 이동만 변경하지 않으며 기존 자기 구간 안에서 조금 움직이는 것도 허용한다.
+- 빈 공간이 충분하면 새 클립만 배치한다. 부족하거나 기존 클립 위에 넣으면 분할·삽입하고 겹치는 뒤 클립만 밀어낸다.
+- 트림은 이웃 위치를 고정하며 원본과 앞뒤 여백 범위 안에서 늘릴 수 있다. 줄이면 빈자리가 남는다. 마지막 클립 뒤의 여백만 따로 저장하지는 않는다.
+- 스냅은 이동·삽입 클립의 양끝과 이웃 경계·재생 헤드에 화면 기준 8 DIP로 적용한다. 이동 중 자기 클립은 스냅 대상에서 제외한다. 기존 스냅 버튼으로 끌 수 있다.
+- `GapBefore`는 전체 배속 적용 전 시간이다. 편집·화면·미리보기·출력은 빈 구간을 포함한 누적 시간축을 사용한다.
+- 프로젝트 스키마를 2로 올렸다. 기존 1은 여백 0으로 읽고 읽는 것만으로 원본 JSON을 덮어쓰지 않는다. 이후 저장은 2로 기록한다. 구버전 앱은 2를 지원하지 않으므로 새 작업을 구버전으로 열어 여백이 유실되는 편집을 차단한다.
+
+미리보기에는 같은 `MediaComposition` 안에 검은색 클립을 넣는다. 출력은 FFmpeg `color`와 필요할 때 `anullsrc`를 사용해 FFV1·PCM NUT 구간을 만들고 기존 순차 연결 경로로 MP4/GIF를 생성한다. 빈 구간용 가짜 라이브러리 원본이나 영구 영상 파일은 만들지 않는다. [Microsoft 단색 클립](https://learn.microsoft.com/en-us/uwp/api/windows.media.editing.mediaclip.createfromcolor), [FFmpeg 필터](https://ffmpeg.org/ffmpeg-filters.html).
+
+### 빈 구간 검증 결과
+
+- Core 영상 편집 검사 36개 통과. 빈 구간 삽입·이동·삭제·트림·분할·전체 배속·이력 복원과 기존 대량 경계 검사를 포함한다.
+- Infrastructure 영상 편집 검사 26개 통과. 기존 프로젝트 읽기 시 파일 보존, 새 여백 저장·복원, 원본 백업 보존, 누적 출력 프레임과 검은 무음 구간 명령을 확인했다.
+- Release x64 자체 포함 개발 빌드를 `artifacts/dev/EzShot-video-gaps/`에 게시했다. 기존 실행 앱과 설치 파일은 변경하지 않았다.
+- `artifacts/validation/video-editor-gaps/results.json`: 숨김 검사 112단계 통과. `execution.json`의 종료 코드 0, 제품 DLL·PRI·XBF 566개 해시가 검사 전후 일치했다.
+- 실제 컨트롤의 좌표 판정기로 양끝 스냅과 끝을 넘는 배치를 확인했다. 실제 편집 명령·자동 저장·재개에 여백이 유지되고, 네이티브 조합의 빈 시각 썸네일이 검은색임을 확인했다.
+- 전체 배속 1.37, 4개 클립, 약 5.664초의 중간 빈 구간을 포함한 약 15.883초 편집본을 실제 MP4·GIF로 출력했다. 15fps·50% 크기 출력에서 빈 구간 검은 픽셀, 다음 클립의 색상 복귀, MP4 길이 오차 0.1초 미만과 빈 구간 PCM 표본의 무음을 검사했다.
+- 창 열기·닫기 20회 후 10초 유휴·검사 측 GC에서 닫힌 창 생존 0개, 미디어 오류 0건이었다. 정적 XAML 캡처에서 색상 쌍과 빈 구간 배치를 확인했다.
+
+검사 표본은 별도 보관소와 숨김 창에서 실행했다. 실제 물리 마우스 드래그·키보드·모니터별 DPI·청감은 미검수이며, XAML 캡처의 DirectComposition 영상 표면은 시각 검수 근거로 삼지 않았다. 제품에 임시 디버그 코드나 강제 GC를 추가하지 않았다.
+
+## 시간 눈금 가독성 후속 변경
+
+기존 눈금은 글자 폭 90 DIP에 비해 눈금 간격이 45 DIP까지 좁아져 겹쳤다. 배율에 따라 0.1·0.2·0.5·1·2·5·10·15·30초 및 분·시간 단위 중 최소 100 DIP 간격을 선택하도록 바꿨다. 기본 표시는 `00:05`처럼 분·초로 줄이고 초 미만 배율에만 소수점 한 자리를 표시한다. 한 시간 이상은 총 시간을 붙여 `24:00:00`도 구분한다. 재생 위치와 편집 안내의 밀리초 표시는 유지한다.
+
+실제 글자 폭을 측정해 표시 사이 16 DIP 여백을 확보하고, 가장자리에서 일부만 보이는 글자는 생략한다. 글자 크기는 11에서 12로 조정했다. 클립 시간·스냅·저장·출력 계산은 변경하지 않았다. [Microsoft UIElement.Measure 문서](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.uielement.measure?view=windows-app-sdk-1.8)를 참고했다.
+
+`artifacts/validation/video-ruler-review-02/`에서 실제 제품의 숨김 편집창으로 0.05~1600 DIP/초의 18개 배율과 58·3598·86398·90000초의 스크롤 위치를 확인했다. 22조건 모두 글자 간격과 화면 오른쪽 범위를 만족했고, 저장한 PNG에서 기본·최대·최소 배율과 분·시간 경계를 확인했다. `execution.json`은 종료 코드 0이며 제품 DLL·PRI·XBF 566개의 해시가 검사 전후 일치한다. 검수용 임시 프로젝트는 `artifacts/`에만 두고 제품에 검사 분기를 넣지 않았다.
+
+첫 숨김 검수는 자료 준비 전에 초기 배치를 강제해 실패했으며 이전 빌드에서도 같은 예외가 재현됐다. 기존 검수와 같은 비동기 자료 준비 순서로 맞춘 후 통과했다. 실제 사용자 포커스·마우스·실행 앱은 변경하지 않았고 모니터별 DPI 전환은 미검수다. Release x64 자체 포함 앱을 `artifacts/dev/EzShot-video-ruler/`에 게시했으며 설치 파일은 만들지 않았다.

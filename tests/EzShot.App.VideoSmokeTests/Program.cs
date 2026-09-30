@@ -7,11 +7,13 @@ using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
 using EzShot.Infrastructure.VideoEditing;
 using EzShot.Infrastructure.VideoLibrary;
+using EzShot.Infrastructure.Recording;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
+using Windows.Media.Editing;
 using Windows.Media.Playback;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -22,6 +24,7 @@ internal static class Program
     internal static string Report = "", Workspace = "", Samples = "", Stage = "초기화";
     internal static bool Failed;
     internal static bool LifetimeOnly;
+    internal static bool EmptyWorkspaceOnly;
 
     // 별도 작업 폴더에서 실제 제품의 숨김 WinUI 검사를 시작합니다.
     [STAThread]
@@ -29,6 +32,7 @@ internal static class Program
     {
         if (args.Length is < 3 or > 4) return 2;
         LifetimeOnly = args.Contains("--lifetime-only");
+        EmptyWorkspaceOnly = args.Contains("--empty-workspace-only");
         Report = Path.GetFullPath(args[0]); Workspace = Path.GetFullPath(args[1]); Samples = Path.GetFullPath(args[2]);
         try
         {
@@ -72,17 +76,24 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
     // 제품 자원을 그대로 사용하며 미처리 예외를 검사 실패로 기록합니다.
     public VideoSmokeApplication() => UnhandledException += (_, args) => Program.Failure(args.Exception);
 
-    // 별도 보관소에서 편집 흐름과 반복 창 수명을 검사합니다.
+    // 별도 보관소에서 목록 삭제·첫 캡처·편집 흐름·반복 창 수명을 검사합니다.
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         var lifetime = new Window();
         lifetime.AppWindow.Hide();
         try
         {
+            if (Program.EmptyWorkspaceOnly)
+            {
+                await EmptyWorkspaceAsync();
+                return;
+            }
             if (!Program.LifetimeOnly)
             {
                 var assets = await SeedAsync();
-                await EditingAsync(assets);
+                await VideoLibraryDeleteAsync(assets);
+                await FirstCaptureAsync(assets);
+                await MultitrackAsync(assets);
                 await BusyWorkspaceAsync(assets);
             }
             for (var index = 0; index < 20; index++)
@@ -100,6 +111,7 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
             Check(WindowReferences.All(reference => !reference.TryGetTarget(out _)), "닫힌 편집창이 마지막 닫기 10초 후에도 회수되지 않았습니다.");
             Record("이벤트 합계", new { opened = _opened, seekCompleted = _seeks, ended = _ended, errors = MediaErrors.ToArray() });
             Check(MediaErrors.Count == 0, "미디어 오류 이벤트가 발생했습니다.");
+            if (!Program.LifetimeOnly) await WindowsSessionAsync();
         }
         catch (Exception error) { Program.Failure(error); }
         finally { Program.Save(true); lifetime.Close(); Exit(); }
@@ -138,6 +150,8 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         player.MediaFailed += (_, error) => { lock (MediaErrors) MediaErrors.Add(error.ErrorMessage); };
         await window.InitializeAsync().WaitAsync(Timeout);
         var root = (FrameworkElement)window.Content;
+        // 빈 보관소는 파일 읽기가 즉시 끝나므로 XAML 루트가 연결된 뒤 측정합니다.
+        await UntilAsync(() => root.XamlRoot is not null, window);
         root.Measure(new Windows.Foundation.Size(1200, 800));
         root.Arrange(new Windows.Foundation.Rect(0, 0, 1200, 800));
         root.UpdateLayout();
@@ -191,8 +205,8 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
             await ButtonEditAsync(window, "Redo_Click", 3);
             await ButtonEditAsync(window, "Undo_Click", 4);
             Check(Get<VideoTimelineProject>(timeline, "_project").Clips.SequenceEqual(Editor(window).Project.Clips), "타임라인 표시와 편집본이 다릅니다.");
-            Get<TextBox>(window, "SpeedInput").Text = "1.37";
-            await InvokeTask(window, "ApplySpeedAsync");
+            // 전체 배속 UI 없이 기존 프로젝트에 저장된 배속의 재생 호환성을 확인합니다.
+            await InvokeTask(window, "CommitChangeAsync", Editor(window).SetSettings(Editor(window).Project.Settings with { PlaybackSpeed = 1.37 }));
             await UntilAsync(() => Get<bool>(window, "_previewReady") && Math.Abs(Player(window).PlaybackSession.PlaybackRate - 1.37) < .00001, window);
             foreach (var seconds in new[] { .25, 2.1, 4.1 }) await SeekAsync(window, TimeSpan.FromSeconds(seconds));
             var ended = _ended;
@@ -203,12 +217,134 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
             Check(saved is not null && saved.Clips.SequenceEqual(Editor(window).Project.Clips), "자동 저장된 클립이 다릅니다.");
             Check(assets.All(a => File.Exists(a.VideoPath)), "편집 도중 원본이 삭제됐습니다.");
             await TrimPreviewAsync(window, assets);
+            await GapEditingAsync(window);
             await ProtectUnusedOriginalAsync(window, assets[1]);
             await SaveFailureAsync(window);
             await CaptureLayoutAsync(window);
             Record("편집 흐름 완료", new { clips = saved!.Clips.Count, speed = saved.Settings.PlaybackSpeed, opened = _opened, seeks = _seeks });
         }
         finally { await CloseAsync(window); }
+    }
+
+    // 실제 편집·저장·미리보기·출력 경로에서 떨어진 클립 사이의 빈 구간을 확인합니다.
+    private static async Task GapEditingAsync(VideoEditorWindow window)
+    {
+        Program.Stage = "빈 구간 배치";
+        var editor = Editor(window);
+        var moving = editor.Project.Clips[^1];
+        var previousStarts = editor.Project.Clips.ToDictionary(clip => clip.Id, clip => editor.GetClipStart(clip.Id));
+        await RequestAsync(window, "move", moving.Id, editor.Duration + TimeSpan.FromSeconds(2), 4);
+        moving = editor.Project.Clips.Single(clip => clip.Id == moving.Id);
+        Check(moving.GapBefore > TimeSpan.Zero, "끝을 넘겨 배치한 클립 앞에 빈 구간이 없습니다.");
+        Check(editor.Project.Clips.Where(clip => clip.Id != moving.Id).All(clip => editor.GetClipStart(clip.Id) == previousStarts[clip.Id]),
+            "빈 공간으로 이동하면서 다른 클립의 위치가 변경됐습니다.");
+        var speed = editor.Project.Settings.PlaybackSpeed;
+        var start = editor.GetClipStart(moving.Id).TotalSeconds;
+        var middle = TimeSpan.FromSeconds(start - moving.GapBefore.TotalSeconds / speed / 2);
+        var timeline = Get<VideoTimelineControl>(window, "Timeline");
+        var hit = ((VideoTimelineClip? Clip, double Start))Invoke(timeline, "HitClip", middle.TotalSeconds)!;
+        Check(hit.Clip is null, "빈 구간에서 클립이 선택됐습니다.");
+        var saved = await new VideoProjectStore(Path.Combine(Program.Workspace, "current-project.json")).LoadAsync();
+        Check(saved is not null && saved.Clips.SequenceEqual(editor.Project.Clips), "빈 구간이 저장되지 않았습니다.");
+        CheckGapSnapping(timeline, editor, moving);
+
+        Program.Stage = "빈 구간 실제 미리보기";
+        var composition = Get<MediaComposition>(window, "_composition");
+        var expectedRawSeconds = editor.Project.Clips.Sum(clip => clip.GapBefore.TotalSeconds + (clip.SourceOut - clip.SourceIn).TotalSeconds);
+        Check(Math.Abs(composition.Duration.TotalSeconds - expectedRawSeconds) < .002, "미리보기 합성 길이에서 빈 구간이 빠졌습니다.");
+        using (var thumbnail = await composition.GetThumbnailAsync(TimeSpan.FromSeconds(middle.TotalSeconds * speed), 64, 36,
+            VideoFramePrecision.NearestFrame).AsTask().WaitAsync(Timeout))
+        {
+            var decoder = await BitmapDecoder.CreateAsync(thumbnail);
+            var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,
+                new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            var bytes = data.DetachPixelData();
+            Check(bytes.Length > 0 && Enumerable.Range(0, bytes.Length / 4).All(index =>
+                bytes[index * 4] < 5 && bytes[index * 4 + 1] < 5 && bytes[index * 4 + 2] < 5), "빈 구간 미리보기가 검은색이 아닙니다.");
+        }
+        await SeekAsync(window, middle);
+        Record("빈 구간 저장·검은 미리보기", new { middle = middle.TotalSeconds, gapSeconds = moving.GapBefore.TotalSeconds / speed });
+
+        foreach (var format in new[] { VideoTimelineExportFormat.Mp4, VideoTimelineExportFormat.Gif })
+        {
+            Program.Stage = "빈 구간 실제 출력 " + format;
+            var output = Path.Combine(Path.GetDirectoryName(Program.Report)!, format == VideoTimelineExportFormat.Mp4 ? "gap-output.mp4" : "gap-output.gif");
+            await ((Task)Invoke(window, "ExportSnapshotAsync", output,
+                new VideoTimelineExportOptions { Format = format, Scale = .5, FrameRate = 15 })!).WaitAsync(TimeSpan.FromMinutes(2));
+            Check(File.Exists(output) && Get<TextBlock>(window, "StatusText").Text.StartsWith("내보내기 완료:", StringComparison.Ordinal),
+                "빈 구간 출력 실패: " + Get<TextBlock>(window, "StatusText").Text);
+            var black = await DecodeSampleAsync(output, middle.TotalSeconds, false);
+            var content = await DecodeSampleAsync(output, start + .3, false);
+            Check(black.Length == 3 && black.All(value => value < 5), "출력 파일의 빈 구간이 검은색이 아닙니다.");
+            Check(content.Length == 3 && content.Any(value => value > 30), "빈 구간 뒤 영상이 복원되지 않았습니다.");
+            if (format == VideoTimelineExportFormat.Mp4)
+            {
+                var audio = await DecodeSampleAsync(output, middle.TotalSeconds, true);
+                Check(audio.Length > 0 && audio.Length % 4 == 0 && Enumerable.Range(0, audio.Length / 4)
+                    .All(index => Math.Abs(BitConverter.ToSingle(audio, index * 4)) < .001), "빈 구간 출력 오디오가 무음이 아닙니다.");
+                var metadata = await new FfmpegMediaMetadataProbe(Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe"))
+                    .ReadAsync(output, CancellationToken.None);
+                Check(Math.Abs(metadata.Duration.TotalSeconds - editor.Duration.TotalSeconds) < .1, "출력 영상 길이에 빈 구간이 반영되지 않았습니다.");
+            }
+            Record("빈 구간 출력 픽셀·길이·무음", new { format = format.ToString(), output, bytes = new FileInfo(output).Length });
+        }
+        timeline.SetZoom(Math.Max(.05, (timeline.VisibleWidth - 120) / editor.Duration.TotalSeconds), 0);
+    }
+
+    // 포인터 좌표 상태를 입력해 양끝 스냅과 기존 끝을 넘는 배치를 실제 컨트롤에서 확인합니다.
+    private static void CheckGapSnapping(VideoTimelineControl timeline, VideoTimelineEditor editor, VideoTimelineClip moving)
+    {
+        var scroll = Get<ScrollViewer>(timeline, "_scroll");
+        var duration = (moving.SourceOut - moving.SourceIn).TotalSeconds / editor.Project.Settings.PlaybackSpeed;
+        var boundary = editor.GetClipStart(moving.Id).TotalSeconds;
+        // 검사 좌표만 바꾸고 실제 드래그 위치 판정기를 호출합니다.
+        double Target(double seconds)
+        {
+            timeline.GetType().GetField("_pointerPoint", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(timeline,
+                new Windows.Foundation.Point(seconds * timeline.PixelsPerSecond - scroll.HorizontalOffset, 60));
+            Invoke(timeline, "UpdateDragTarget");
+            return Get<double>(timeline, "_target");
+        }
+        var originalSnap = timeline.SnapEnabled;
+        try
+        {
+            timeline.GetType().GetField("_assetDrag", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(timeline, moving.AssetId);
+            timeline.GetType().GetField("_assetDuration", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(timeline, moving.SourceOut - moving.SourceIn);
+            timeline.GetType().GetField("_dragging", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(timeline, true);
+            timeline.SnapEnabled = true;
+            var offset = 2 / timeline.PixelsPerSecond;
+            Check(Math.Abs(Target(boundary + offset) - boundary) < .00001, "클립 시작 경계 스냅이 적용되지 않았습니다.");
+            Check(Math.Abs(Target(boundary - duration + offset) - (boundary - duration)) < .00001, "클립 끝 경계 스냅이 적용되지 않았습니다.");
+            timeline.SnapEnabled = false;
+            var beyond = editor.Duration.TotalSeconds + 5;
+            Check(Math.Abs(Target(beyond) - beyond) < .00001, "기존 타임라인 끝에서 드래그 위치가 잘렸습니다.");
+            Check(Get<Canvas>(timeline, "_canvas").Width >= (beyond + duration) * timeline.PixelsPerSecond,
+                "끝을 넘긴 드래그 구간까지 스크롤 영역이 확장되지 않았습니다.");
+            Record("양끝 스냅·끝 이후 자유 배치", new { boundary, duration, beyond });
+        }
+        finally { timeline.SnapEnabled = originalSnap; timeline.CancelInteraction(); }
+    }
+
+    // 숨김 FFmpeg 자식 프로세스로 제한된 영상 픽셀 또는 오디오 표본만 디코딩합니다.
+    private static async Task<byte[]> DecodeSampleAsync(string path, double seconds, bool audio)
+    {
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe"))
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var value in new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-ss",
+            seconds.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture), "-i", path }) start.ArgumentList.Add(value);
+        foreach (var value in audio ? new[] { "-t", "0.1", "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1" }
+            : new[] { "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1" }) start.ArgumentList.Add(value);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("표본 디코더를 시작하지 못했습니다.");
+        try
+        {
+            using var stream = new MemoryStream();
+            var output = process.StandardOutput.BaseStream.CopyToAsync(stream);
+            var error = process.StandardError.ReadToEndAsync();
+            await Task.WhenAll(process.WaitForExitAsync(), output, error).WaitAsync(Timeout);
+            Check(process.ExitCode == 0, "표본 디코딩 실패: " + await error);
+            return stream.ToArray();
+        }
+        finally { if (!process.HasExited) process.Kill(true); }
     }
 
     // 시작·끝 경계 요청과 취소가 편집 상태를 보존하고 확정만 한 번 저장하는지 확인합니다.
@@ -549,7 +685,7 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         var watch = Stopwatch.StartNew();
         await InvokeTask(window, "SeekProgramAsync", position);
         await UntilAsync(() => _seeks > seeks, window);
-        var expected = position.TotalSeconds * Editor(window).Project.Settings.PlaybackSpeed;
+        var expected = position.TotalSeconds;
         var actual = Player(window).PlaybackSession.Position.TotalSeconds;
         Check(Math.Abs(actual - expected) <= .05, "재생기의 탐색 위치 매핑이 다릅니다.");
         Record("탐색 완료", new { requested = position.TotalSeconds, expected, actual, milliseconds = watch.Elapsed.TotalMilliseconds });
@@ -603,7 +739,7 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         while (!predicate())
         {
             CheckFocus();
-            if (watch.Elapsed > Timeout) throw new TimeoutException($"{Program.Stage}: {Get<TextBlock>(window, "StatusText").Text} / {Get<TextBlock>(window, "PreviewNotice").Text}");
+            if (watch.Elapsed > Timeout) throw new TimeoutException($"{Program.Stage}: {Get<TextBlock>(window, "StatusText").Text} / {Get<TextBlock>(window, "PreviewNotice").Text} / 준비={Get<bool>(window, "_previewReady")}, 편집={Get<long>(window, "_revision")}, 저장={Get<long>(window, "_savedRevision")}");
             await Task.Delay(25);
         }
         CheckFocus();

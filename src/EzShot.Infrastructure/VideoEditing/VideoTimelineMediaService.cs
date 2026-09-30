@@ -21,7 +21,7 @@ public sealed record VideoTimelineExportOptions
     public int PaletteSize { get; init; } = 256;
 }
 
-public sealed class VideoTimelineMediaService
+public sealed partial class VideoTimelineMediaService
 {
     public const long PreviewCacheLimitBytes = 2L * 1024 * 1024 * 1024;
     private const int WaveformBucketCount = 1024;
@@ -76,7 +76,7 @@ public sealed class VideoTimelineMediaService
             var duration = TimeSpan.FromSeconds((double)frames * asset.FrameRateDenominator / asset.FrameRateNumerator);
             var arguments = BuildSegmentArguments(asset, clip, width, height, asset.FrameRateNumerator,
                 asset.FrameRateDenominator, 1, frames, duration, asset.AudioKind != VideoAudioKind.None,
-                pending, lossless: false);
+                pending, lossless: false, naturalSize: true);
             await _run(arguments, duration, null, cancellationToken).ConfigureAwait(false);
             await ValidateOutputAsync(pending, cancellationToken).ConfigureAwait(false);
             if (!string.Equals(key, BuildPreviewKey(asset), StringComparison.Ordinal))
@@ -184,7 +184,7 @@ public sealed class VideoTimelineMediaService
         lock (_cacheLock)
         {
             if (!Directory.Exists(_cacheRoot) || (File.GetAttributes(_cacheRoot) & FileAttributes.ReparsePoint) != 0) return;
-            var files = Directory.EnumerateFiles(_cacheRoot, "*.mp4", SearchOption.TopDirectoryOnly)
+            var files = Directory.EnumerateFiles(_cacheRoot, "*", SearchOption.TopDirectoryOnly)
                 .Where(IsPreviewCacheFile).Select(path => new FileInfo(path)).OrderBy(file => file.LastWriteTimeUtc).ToArray();
             // 사용권 해제 후에도 가장 최근의 단일 대용량 프록시는 다시 생성하지 않도록 유지한다.
             if (string.IsNullOrEmpty(protectedPath)) protectedPath = files.LastOrDefault()?.FullName ?? string.Empty;
@@ -206,24 +206,25 @@ public sealed class VideoTimelineMediaService
         }
     }
 
-    // 캐시가 소유한 완성 프록시 파일 이름과 직접 상위 폴더를 검사한다.
+    // 캐시가 소유한 완성 영상·혼합 오디오 파일 이름과 직접 상위 폴더를 검사한다.
     private bool IsPreviewCacheFile(string path)
     {
         var full = Path.GetFullPath(path);
         var name = Path.GetFileNameWithoutExtension(full);
         return string.Equals(Path.GetDirectoryName(full), _cacheRoot, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(Path.GetExtension(full), ".mp4", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(Path.GetExtension(full), ".mp4", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(Path.GetExtension(full), ".wav", StringComparison.OrdinalIgnoreCase)) &&
             name.Length == 64 && name.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
     }
 
     // 예상 프록시 공간이 부족하면 이전 캐시를 회수하고 명확한 디스크 부족 오류를 반환한다.
-    private void PreparePreviewSpace(string target, TimeSpan duration)
+    private void PreparePreviewSpace(string target, TimeSpan duration, long bytesPerSecond = 530_000)
     {
         TrimPreviewCache(target);
-        var estimate = checked((long)Math.Ceiling(duration.TotalSeconds * 530_000) + 16 * 1024 * 1024);
+        var estimate = checked((long)Math.Ceiling(duration.TotalSeconds * bytesPerSecond) + 16 * 1024 * 1024);
         var drive = new DriveInfo(Path.GetPathRoot(_cacheRoot)!);
         if (drive.AvailableFreeSpace >= estimate) return;
-        var cacheBytes = Directory.EnumerateFiles(_cacheRoot, "*.mp4").Where(IsPreviewCacheFile).Sum(path => new FileInfo(path).Length);
+        var cacheBytes = Directory.EnumerateFiles(_cacheRoot, "*").Where(IsPreviewCacheFile).Sum(path => new FileInfo(path).Length);
         var deficit = estimate - drive.AvailableFreeSpace;
         TrimPreviewCache(target, Math.Max(0, cacheBytes - deficit));
         if (drive.AvailableFreeSpace < estimate)
@@ -313,103 +314,19 @@ public sealed class VideoTimelineMediaService
         return peaks;
     }
 
-    // 클립을 순차 무손실 정규화한 다음 최종 파일을 한 번 인코딩하여 원자적으로 저장한다.
+    // 동시 영상과 빈 구간을 합성하고 최종 파일을 한 번 인코딩하여 원자적으로 저장한다.
     public async Task ExportAsync(VideoTimelineProject project, IReadOnlyDictionary<Guid, VideoAsset> assets,
         string outputPath, VideoTimelineExportOptions options, IProgress<FfmpegProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ValidateExport(project, assets, outputPath, options);
-        cancellationToken.ThrowIfCancellationRequested();
-        var target = Path.GetFullPath(outputPath);
-        var parent = Path.GetDirectoryName(target)!;
-        Directory.CreateDirectory(parent);
-        var job = Path.Combine(parent, ".ezshot-export-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(job);
-        try
-        {
-            var fpsNumerator = options.FrameRate ?? project.Settings.FrameRateNumerator;
-            var fpsDenominator = options.FrameRate.HasValue ? 1 : project.Settings.FrameRateDenominator;
-            var width = EvenDimension(project.Settings.Width * options.Scale);
-            var height = EvenDimension(project.Settings.Height * options.Scale);
-            var counts = CalculateSegmentFrameCounts(project, fpsNumerator, fpsDenominator);
-            var totalFrames = counts.Sum();
-            if (totalFrames == 0) throw new InvalidOperationException("출력할 영상 프레임이 없습니다.");
-            var totalDuration = TimeSpan.FromSeconds((double)totalFrames * fpsDenominator / fpsNumerator);
-            var hasAudio = project.Clips.Where((_, index) => counts[index] > 0)
-                .Any(clip => assets[clip.AssetId].AudioKind != VideoAudioKind.None);
-            var segments = new List<string>();
-            long processedFrames = 0;
-            for (var i = 0; i < project.Clips.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (counts[i] == 0) continue;
-                var clip = project.Clips[i];
-                var name = "segment-" + i.ToString("D6", CultureInfo.InvariantCulture) + ".nut";
-                var duration = TimeSpan.FromSeconds((double)counts[i] * fpsDenominator / fpsNumerator);
-                var stageProgress = new StageProgress(progress, totalDuration,
-                    70d * processedFrames / totalFrames, 70d * counts[i] / totalFrames);
-                await _run(BuildSegmentArguments(assets[clip.AssetId], clip, width, height, fpsNumerator,
-                    fpsDenominator, project.Settings.PlaybackSpeed, counts[i], duration, hasAudio,
-                    Path.Combine(job, name), lossless: true), duration, stageProgress, cancellationToken).ConfigureAwait(false);
-                segments.Add("file " + name);
-                processedFrames += counts[i];
-            }
-            var list = Path.Combine(job, "segments.txt");
-            await File.WriteAllLinesAsync(list, segments, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
-            var pending = Path.Combine(job, options.Format == VideoTimelineExportFormat.Mp4 ? "result.mp4" : "result.gif");
-            if (options.Format == VideoTimelineExportFormat.Mp4)
-            {
-                var args = CommonArguments();
-                args.AddRange(["-f", "concat", "-safe", "1", "-i", list, "-map", "0:v:0", "-c:v", "h264_mf",
-                    "-b:v", options.VideoBitrate.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p"]);
-                if (hasAudio) args.AddRange(["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"]);
-                else args.Add("-an");
-                args.AddRange(["-movflags", "+faststart", "-t", Number(totalDuration.TotalSeconds), pending]);
-                await _run(args, totalDuration, new StageProgress(progress, totalDuration, 70, 29), cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                var palette = Path.Combine(job, "palette.png");
-                var firstPass = CommonArguments();
-                firstPass.AddRange(["-f", "concat", "-safe", "1", "-i", list, "-vf",
-                    "palettegen=max_colors=" + options.PaletteSize.ToString(CultureInfo.InvariantCulture),
-                    "-an", "-frames:v", "1", "-update", "1", palette]);
-                await _run(firstPass, totalDuration, new StageProgress(progress, totalDuration, 70, 10), cancellationToken).ConfigureAwait(false);
-                var secondPass = CommonArguments();
-                secondPass.AddRange(["-f", "concat", "-safe", "1", "-i", list, "-i", palette,
-                    "-lavfi", "[0:v][1:v]paletteuse=dither=none", "-an", "-loop", "0", pending]);
-                await _run(secondPass, totalDuration, new StageProgress(progress, totalDuration, 80, 19), cancellationToken).ConfigureAwait(false);
-            }
-            await ValidateOutputAsync(pending, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (File.Exists(target)) File.Replace(pending, target, null);
-            else File.Move(pending, target);
-            progress?.Report(new FfmpegProgress(totalDuration, 100));
-        }
-        finally { DeleteJobDirectory(job, parent); }
-    }
-
-    // 누적 프레임 경계를 반올림하여 작은 클립마다 발생하는 시간 오차의 누적을 막는다.
-    internal static long[] CalculateSegmentFrameCounts(VideoTimelineProject project, int numerator, int denominator)
-    {
-        var result = new long[project.Clips.Count];
-        decimal ticks = 0;
-        long previous = 0;
-        for (var i = 0; i < project.Clips.Count; i++)
-        {
-            ticks += project.Clips[i].SourceOut.Ticks - project.Clips[i].SourceIn.Ticks;
-            var end = checked((long)decimal.Round(ticks * numerator / denominator / TimeSpan.TicksPerSecond /
-                (decimal)project.Settings.PlaybackSpeed, 0, MidpointRounding.AwayFromZero));
-            result[i] = end - previous;
-            previous = end;
-        }
-        return result;
+        await ExportCompositionAsync(project, assets, outputPath, options, progress, cancellationToken).ConfigureAwait(false);
     }
 
     // 영상 크기·시간·오디오를 동일한 규격으로 맞추는 구간 명령을 생성한다.
     internal static IReadOnlyList<string> BuildSegmentArguments(VideoAsset asset, VideoTimelineClip clip,
         int width, int height, int fpsNumerator, int fpsDenominator, double speed, long frames,
-        TimeSpan duration, bool hasAudio, string output, bool lossless)
+        TimeSpan duration, bool hasAudio, string output, bool lossless, bool naturalSize = false)
     {
         var args = CommonArguments();
         args.AddRange(["-i", asset.VideoPath]);
@@ -417,11 +334,13 @@ public sealed class VideoTimelineMediaService
         var seconds = Number(duration.TotalSeconds);
         // 시작 직전 프레임을 버리지 않아 서로 다른 프레임률의 짧은 구간도 빈 영상이 되지 않게 한다.
         // fps는 음수 시각의 선행 프레임을 순차 소비하고 출력 시각 0부터만 내보내므로 메모리는 고정적이다.
+        var sizing = naturalSize
+            ? "scale=w='max(2,trunc(iw*sar*min(1,min(1280/(iw*sar),720/ih))/2)*2)':h='max(2,trunc(ih*min(1,min(1280/(iw*sar),720/ih))/2)*2)'"
+            : "scale=" + width + ":" + height + ":force_original_aspect_ratio=decrease,pad=" + width + ":" + height + ":(ow-iw)/2:(oh-ih)/2";
         var video = "[0:v:0]setpts=PTS-STARTPTS,trim=end=" + Number(clip.SourceOut.TotalSeconds) +
             ",setpts=(PTS-" + Number(clip.SourceIn.TotalSeconds) + "/TB)/" + Number(speed) +
             ",tpad=stop_mode=clone:stop_duration=" + seconds + ",fps=" + fpsNumerator + "/" + fpsDenominator +
-            ":start_time=0,trim=end_frame=" + frames + ",setpts=PTS-STARTPTS,scale=" + width + ":" + height +
-            ":force_original_aspect_ratio=decrease,pad=" + width + ":" + height + ":(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v]";
+            ":start_time=0,trim=end_frame=" + frames + ",setpts=PTS-STARTPTS," + sizing + ",setsar=1,format=yuv420p[v]";
         var graph = video;
         if (hasAudio)
         {
@@ -475,6 +394,9 @@ public sealed class VideoTimelineMediaService
             options.FrameRate is <= 0 or > 240 || options.VideoBitrate <= 0 || options.PaletteSize < 4 || options.PaletteSize > 256 ||
             project.Settings.Width * options.Scale > 8192 || project.Settings.Height * options.Scale > 8192)
             throw new ArgumentException("영상 내보내기 설정이 올바르지 않습니다.");
+        var width = EvenDimension(project.Settings.Width * options.Scale);
+        var height = EvenDimension(project.Settings.Height * options.Scale);
+        ValidateCanvasSize(width, height, options.Format);
         var output = Path.GetFullPath(outputPath);
         foreach (var asset in assets.Values)
         {
@@ -492,12 +414,22 @@ public sealed class VideoTimelineMediaService
         }
     }
 
+    // 실측한 Media Foundation H.264 크기와 최대 매크로블록 수를 출력 전에 검증한다.
+    public static void ValidateCanvasSize(int width, int height, VideoTimelineExportFormat format = VideoTimelineExportFormat.Mp4)
+    {
+        if (!Enum.IsDefined(format) || width <= 0 || height <= 0 || width > 8192 || height > 8192)
+            throw new ArgumentException("영상 캔버스의 가로·세로는 1~8192픽셀이어야 합니다.");
+        if (format == VideoTimelineExportFormat.Mp4 &&
+            (width < 34 || height < 34 || (long)((width + 15) / 16) * ((height + 15) / 16) > 139264))
+            throw new ArgumentException("MP4 캔버스는 가로·세로 34픽셀 이상이어야 하며 H.264 최대 프레임 크기를 초과할 수 없습니다. 영상 크기나 배치를 조정하세요.");
+    }
+
     // 원본 파일 상태와 오디오·프레임 설정을 포함한 미리보기 캐시 키를 계산한다.
     internal static string BuildPreviewKey(VideoAsset asset)
     {
         var video = new FileInfo(asset.VideoPath);
         if (!video.Exists) throw new FileNotFoundException("미리보기 원본이 없습니다.", asset.VideoPath);
-        var fingerprint = $"preview-v1|{video.FullName}|{video.Length}|{video.LastWriteTimeUtc.Ticks}|{asset.Duration.Ticks}|{asset.Width}|{asset.Height}|{asset.FrameRateNumerator}/{asset.FrameRateDenominator}|{asset.AudioKind}|{asset.AudioOffset.Ticks}";
+        var fingerprint = $"preview-v2|{video.FullName}|{video.Length}|{video.LastWriteTimeUtc.Ticks}|{asset.Duration.Ticks}|{asset.Width}|{asset.Height}|{asset.FrameRateNumerator}/{asset.FrameRateDenominator}|{asset.AudioKind}|{asset.AudioOffset.Ticks}";
         if (asset.AudioPath is not null)
         {
             var audio = new FileInfo(asset.AudioPath);
