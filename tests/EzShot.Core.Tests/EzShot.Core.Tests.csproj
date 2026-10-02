@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\EzShot.Core\EzShot.Core.csproj" />
+    <Compile Include="..\..\src\EzShot.App\Services\StartupRegistrationService.cs" Link="App\StartupRegistrationService.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewMemoryBudget.cs" Link="App\VideoPreviewMemoryBudget.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewMemoryController.cs" Link="App\VideoPreviewMemoryController.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewMemoryStatus.cs" Link="App\VideoPreviewMemoryStatus.cs" />

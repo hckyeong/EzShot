@@ -4,7 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     FontFamily="{StaticResource AppFontFamily}">
-    <ScrollViewer>
+    <ScrollViewer x:Name="SettingsContentScrollViewer">
         <StackPanel
             MaxWidth="720"
             Padding="32"
@@ -66,6 +66,10 @@
                         x:Name="StartWithWindowsToggleSwitch"
                         Header="Windows 시작 시 실행"
                         Toggled="StartWithWindowsToggleSwitch_Toggled" />
+                    <TextBlock
+                        x:Name="StartupRegistrationStatusText"
+                        TextWrapping="Wrap"
+                        Style="{StaticResource CaptionTextBlockStyle}" />
                 </StackPanel>
             </StackPanel>
 

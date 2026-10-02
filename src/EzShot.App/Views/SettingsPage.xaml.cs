@@ -12,6 +12,7 @@ public sealed partial class SettingsPage : Page
     private readonly WindowsPrintScreenShortcutService _printScreenShortcut = new();
     private AppSettings _settings;
     private bool _isLoading;
+    private bool _isSavingStartup;
 
     public SettingsPage()
     {
@@ -20,15 +21,23 @@ public sealed partial class SettingsPage : Page
         LoadSettingsToControls();
     }
 
+    // 중첩된 컨트롤 갱신 중에도 토글 이벤트로 설정이나 등록값을 쓰지 않습니다.
     private void LoadSettingsToControls()
     {
+        var wasLoading = _isLoading;
         _isLoading = true;
-        SelectFrameRate(_settings.RecordingFrameRate);
-        SelectRecordingQualityProfile(_settings.RecordingQualityProfile);
-        IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
-        StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
-        RefreshHotkeyButtons();
-        _isLoading = false;
+        try
+        {
+            SelectFrameRate(_settings.RecordingFrameRate);
+            SelectRecordingQualityProfile(_settings.RecordingQualityProfile);
+            IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
+            StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
+            RefreshHotkeyButtons();
+        }
+        finally
+        {
+            _isLoading = wasLoading;
+        }
     }
 
     private async void RecordingFrameRateComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -72,26 +81,37 @@ public sealed partial class SettingsPage : Page
         await SaveSettingsAsync(_settings with { IncludeSystemAudio = includeSystemAudio });
     }
 
+    // 등록·삭제 검증과 설정 저장이 끝날 때까지 중복 입력을 막고 결과를 토글 옆에 표시합니다.
     private async void StartWithWindowsToggleSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_isLoading)
+        if (_isLoading || _isSavingStartup)
         {
             return;
         }
 
         var startWithWindows = StartWithWindowsToggleSwitch.IsOn;
+        _isSavingStartup = true;
+        SettingsContentScrollViewer.IsEnabled = false;
 
         try
         {
-            _startupRegistration.SetRegistered(startWithWindows);
-            await SaveSettingsAsync(_settings with { StartWithWindows = startWithWindows });
+            var updatedSettings = _settings with { StartWithWindows = startWithWindows };
+            await _startupRegistration.SetRegisteredAsync(startWithWindows,
+                () => AppServices.SaveSettingsAsync(updatedSettings));
+            _settings = updatedSettings;
+            StartupRegistrationStatusText.Text = startWithWindows
+                ? $"등록 완료: {Environment.ProcessPath}"
+                : "Windows 시작프로그램 등록을 해제했습니다.";
         }
         catch (Exception ex)
         {
-            _isLoading = true;
-            StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
-            _isLoading = false;
-            SettingsStatusText.Text = $"시작프로그램 설정에 실패했습니다. {ex.Message}";
+            LoadSettingsToControls();
+            StartupRegistrationStatusText.Text = $"시작프로그램 설정에 실패했습니다. {ex.Message}";
+        }
+        finally
+        {
+            SettingsContentScrollViewer.IsEnabled = true;
+            _isSavingStartup = false;
         }
     }
 
@@ -181,15 +201,12 @@ public sealed partial class SettingsPage : Page
         await SaveSettingsAsync(updatedSettings);
     }
 
+    // 저장에 성공한 설정만 반영하고 컨트롤 갱신으로 추가 저장이 발생하지 않도록 합니다.
     private async Task SaveSettingsAsync(AppSettings settings)
     {
-        _settings = settings;
         await AppServices.SaveSettingsAsync(settings);
-        RefreshHotkeyButtons();
-        SelectFrameRate(_settings.RecordingFrameRate);
-        SelectRecordingQualityProfile(_settings.RecordingQualityProfile);
-        IncludeSystemAudioToggleSwitch.IsOn = _settings.IncludeSystemAudio;
-        StartWithWindowsToggleSwitch.IsOn = _settings.StartWithWindows;
+        _settings = settings;
+        LoadSettingsToControls();
         var registrationFailures = (AppServices.MainWindow as EzShot.App.MainWindow)?.RefreshGlobalHotkeys()
             ?? Array.Empty<HotkeyRegistrationFailure>();
         SetHotkeyRegistrationStatus(registrationFailures);
@@ -209,43 +226,57 @@ public sealed partial class SettingsPage : Page
         ShowMainWindowHotkeyButton.Content = _settings.ShowMainWindowHotkey.DisplayText;
     }
 
+    // 상위 로딩 상태를 보존하면서 프레임률 선택만 갱신합니다.
     private void SelectFrameRate(int frameRate)
     {
+        var wasLoading = _isLoading;
         _isLoading = true;
-        for (var index = 0; index < RecordingFrameRateComboBox.Items.Count; index++)
+        try
         {
-            if (RecordingFrameRateComboBox.Items[index] is ComboBoxItem item
-                && int.TryParse(item.Content?.ToString(), out var itemFrameRate)
-                && itemFrameRate == frameRate)
+            for (var index = 0; index < RecordingFrameRateComboBox.Items.Count; index++)
             {
-                RecordingFrameRateComboBox.SelectedIndex = index;
-                _isLoading = false;
-                return;
+                if (RecordingFrameRateComboBox.Items[index] is ComboBoxItem item
+                    && int.TryParse(item.Content?.ToString(), out var itemFrameRate)
+                    && itemFrameRate == frameRate)
+                {
+                    RecordingFrameRateComboBox.SelectedIndex = index;
+                    return;
+                }
             }
-        }
 
-        RecordingFrameRateComboBox.SelectedIndex = 2;
-        _isLoading = false;
+            RecordingFrameRateComboBox.SelectedIndex = 2;
+        }
+        finally
+        {
+            _isLoading = wasLoading;
+        }
     }
 
+    // 상위 로딩 상태를 보존하면서 인코딩 프로필 선택만 갱신합니다.
     private void SelectRecordingQualityProfile(RecordingQualityProfile profile)
     {
+        var wasLoading = _isLoading;
         _isLoading = true;
-        for (var index = 0; index < RecordingQualityProfileComboBox.Items.Count; index++)
+        try
         {
-            if (RecordingQualityProfileComboBox.Items[index] is ComboBoxItem item
-                && item.Tag is string tag
-                && TryParseRecordingQualityProfile(tag, out var itemProfile)
-                && itemProfile == profile)
+            for (var index = 0; index < RecordingQualityProfileComboBox.Items.Count; index++)
             {
-                RecordingQualityProfileComboBox.SelectedIndex = index;
-                _isLoading = false;
-                return;
+                if (RecordingQualityProfileComboBox.Items[index] is ComboBoxItem item
+                    && item.Tag is string tag
+                    && TryParseRecordingQualityProfile(tag, out var itemProfile)
+                    && itemProfile == profile)
+                {
+                    RecordingQualityProfileComboBox.SelectedIndex = index;
+                    return;
+                }
             }
-        }
 
-        RecordingQualityProfileComboBox.SelectedIndex = 0;
-        _isLoading = false;
+            RecordingQualityProfileComboBox.SelectedIndex = 0;
+        }
+        finally
+        {
+            _isLoading = wasLoading;
+        }
     }
 
     private static bool TryParseRecordingQualityProfile(string tag, out RecordingQualityProfile profile)
