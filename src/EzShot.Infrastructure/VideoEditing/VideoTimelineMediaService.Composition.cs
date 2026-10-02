@@ -11,6 +11,35 @@ public sealed partial class VideoTimelineMediaService
 {
     private const int CompositionBatchSize = 4;
     internal sealed record CompositionInterval(long StartFrame, long Frames, IReadOnlyList<VideoTimelineClip> Clips);
+    internal sealed record CompositionLayerBatch(IReadOnlyList<VideoTimelineClip> Clips, Guid? EffectTrackId = null);
+
+    // 공통 레이어 순서를 유지하며 효과 경계와 네 영상 제한에서 합성 작업을 나눕니다.
+    internal static IReadOnlyList<CompositionLayerBatch> BuildCompositionLayerBatches(VideoTimelineProject project,
+        CompositionInterval interval, int numerator, int denominator)
+    {
+        var result = new List<CompositionLayerBatch>();
+        var pending = new List<VideoTimelineClip>();
+        var effectTracks = project.EffectTracks.Where(t => t.IsVisible).Select(t => t.Id).ToHashSet();
+        foreach (var layer in project.LayerOrder)
+        {
+            if (effectTracks.Contains(layer) && project.Effects.Any(e => e.TrackId == layer && e.IsVisible && e.Style.Opacity > 0 &&
+                VideoEffectTiming.GetBoundaryFrame(e.Start, numerator, denominator) <= interval.StartFrame &&
+                VideoEffectTiming.GetBoundaryFrame(e.End, numerator, denominator) > interval.StartFrame))
+            {
+                if (pending.Count > 0) { result.Add(new(pending.ToArray())); pending.Clear(); }
+                if (result.Count == 0) result.Add(new([]));
+                result.Add(new([], layer));
+            }
+            foreach (var clip in interval.Clips.Where(c => c.TrackId == layer))
+            {
+                pending.Add(clip);
+                if (pending.Count == CompositionBatchSize) { result.Add(new(pending.ToArray())); pending.Clear(); }
+            }
+        }
+        if (pending.Count > 0) result.Add(new(pending.ToArray()));
+        if (result.Count == 0) result.Add(new([]));
+        return result;
+    }
 
     // 모든 클립 경계를 같은 출력 프레임 격자에 맞춘 뒤 동시에 활성인 구간으로 나눈다.
     internal static IReadOnlyList<CompositionInterval> CalculateCompositionIntervals(VideoTimelineProject project, int numerator, int denominator)
@@ -18,8 +47,10 @@ public sealed partial class VideoTimelineMediaService
         var ranges = project.Clips.Select(clip => (Clip: clip,
             Start: QuantizeCompositionTime(VideoTimelineLayout.GetClipStart(project, clip), numerator, denominator),
             End: QuantizeCompositionTime(VideoTimelineLayout.GetClipEnd(project, clip), numerator, denominator))).ToArray();
-        var boundaries = ranges.SelectMany(range => new[] { range.Start, range.End }).Append(0L).Distinct().Order().ToArray();
-        var order = project.Tracks.Select((track, index) => (track.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index);
+        var boundaries = ranges.SelectMany(range => new[] { range.Start, range.End })
+            .Concat(project.Effects.SelectMany(effect => new[] { VideoEffectTiming.GetBoundaryFrame(effect.Start, numerator, denominator), VideoEffectTiming.GetBoundaryFrame(effect.End, numerator, denominator) }))
+            .Append(QuantizeCompositionTime(VideoTimelineLayout.GetDuration(project), numerator, denominator)).Append(0L).Distinct().Order().ToArray();
+        var order = project.LayerOrder.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index);
         var result = new List<CompositionInterval>();
         for (var index = 1; index < boundaries.Length; index++)
         {
@@ -195,6 +226,8 @@ public sealed partial class VideoTimelineMediaService
         var job = Path.Combine(parent, ".ezshot-export-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(job);
         IDisposable? audioLease = null;
+        using var effects = project.Effects.Count == 0 ? null : new VideoEffectResources(_effectRasterizer ??
+            throw new InvalidOperationException("효과 도형 렌더러가 연결되지 않았습니다."));
         try
         {
             var numerator = options.FrameRate ?? project.Settings.FrameRateNumerator;
@@ -213,17 +246,32 @@ public sealed partial class VideoTimelineMediaService
             for (var index = 0; index < timeline.Count; index++)
             {
                 var interval = timeline[index];
+                effects?.BeginBatch();
                 var intervalDuration = TimeSpan.FromSeconds((double)interval.Frames * denominator / numerator);
                 string? previous = null;
-                for (var batch = 0; batch < Math.Max(1, interval.Clips.Count); batch += CompositionBatchSize)
+                var batches = BuildCompositionLayerBatches(project, interval, numerator, denominator);
+                for (var batch = 0; batch < batches.Count; batch++)
                 {
+                    var operation = batches[batch];
                     var output = Path.Combine(job, $"segment-{index:D6}-{batch:D6}.nut");
-                    var args = BuildCompositionVideoBatch(project, assets, interval, interval.Clips.Skip(batch).Take(CompositionBatchSize).ToArray(),
+                    IReadOnlyList<string> args;
+                    if (operation.EffectTrackId is { } effectTrack)
+                    {
+                        var effectArgs = CommonArguments();
+                        effectArgs.AddRange(["-i", previous!]);
+                        var graph = new StringBuilder();
+                        var label = VideoEffectFilter.Append(graph, effectArgs, "0:v", project, interval.StartFrame, interval.Frames,
+                            width, height, numerator, denominator, 1, effects!, options.Scale, options.Scale, effectTrack);
+                        graph.Append('[').Append(label).Append("]format=yuv444p[v]");
+                        effectArgs.AddRange(["-filter_complex", graph.ToString(), "-map", "[v]", "-an", "-c:v", "ffv1", "-threads:v", "1",
+                            "-pix_fmt", "yuv444p", "-frames:v", interval.Frames.ToString(CultureInfo.InvariantCulture), output]);
+                        args = effectArgs;
+                    }
+                    else args = BuildCompositionVideoBatch(project, assets, interval, operation.Clips,
                         previous, width, height, numerator, denominator, options.Scale, output);
-                    var batches = Math.Max(1, Math.Ceiling(interval.Clips.Count / (double)CompositionBatchSize));
-                    var portion = 70d * interval.Frames / totalFrames / batches;
+                    var portion = 70d * interval.Frames / totalFrames / batches.Count;
                     await _run(args, intervalDuration, new StageProgress(progress, duration,
-                        70d * processed / totalFrames + batch / CompositionBatchSize * portion, portion), token).ConfigureAwait(false);
+                        70d * processed / totalFrames + batch * portion, portion), token).ConfigureAwait(false);
                     if (previous is not null) File.Delete(previous);
                     previous = output;
                 }
@@ -279,7 +327,7 @@ public sealed partial class VideoTimelineMediaService
         var input = 0;
         var seconds = (double)interval.Frames * denominator / numerator;
         if (previous is null)
-            graph.Append($"color=c=black:s={width}x{height}:r={numerator}/{denominator},format=yuv444p,trim=end_frame={interval.Frames},setpts=PTS-STARTPTS[b0];");
+            graph.Append($"color=c={VideoEffectFilter.Background(project.BackgroundColor)}:s={width}x{height}:r={numerator}/{denominator},format=yuv444p,trim=end_frame={interval.Frames},setpts=PTS-STARTPTS[b0];");
         else
         {
             args.AddRange(["-i", previous]);

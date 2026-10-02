@@ -1,4 +1,4 @@
-﻿using EzShot.Core.VideoEditing;
+using EzShot.Core.VideoEditing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Shapes;
@@ -107,6 +107,7 @@ public sealed partial class VideoEditorWindow
     private bool SelectAllPlacements(DependencyObject? focused)
     {
         if (!_canvasSelectionFocus || _showingSource || (!ReferenceEquals(focused, EditorRoot) && !IsInside(focused, CompositionViewport))) return false;
+        CancelEffectInteraction(); _selectedEffectId = null; _effectTool = null;
         _selectedPlacementIds.Clear();
         var active = VideoTimelineLayout.GetActiveClips(_editor.Project, _editor.Project.Playhead).ToArray();
         _selectedPlacementIds.UnionWith(active.Select(c => c.PlacementId));
@@ -130,7 +131,7 @@ public sealed partial class VideoEditorWindow
         var project = _editor.Project;
         var candidate = new VideoTimelineProject(project.ProjectId, project.SchemaVersion, project.Settings, project.Clips,
             project.Playhead, project.PixelsPerSecond, project.Tracks,
-            project.Placements.Select(p => replacements.GetValueOrDefault(p.Id, p)).ToArray(), project.CompositionView);
+            project.Placements.Select(p => replacements.GetValueOrDefault(p.Id, p)).ToArray(), project.CompositionView, project.Effects, project.EffectTracks, project.BackgroundColor, project.RetainedCanvasBounds, project.LayerOrder);
         EzShot.Infrastructure.VideoEditing.VideoTimelineMediaService.ValidateCanvasSize(candidate.CanvasBounds.Width, candidate.CanvasBounds.Height);
     }
 }

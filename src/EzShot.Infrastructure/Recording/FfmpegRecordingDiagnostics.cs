@@ -13,4 +13,13 @@ public sealed record FfmpegRecordingDiagnostics(
     int Width,
     int Height,
     int ExitCode,
-    string StderrTail);
+    string StderrTail)
+{
+    public string? Stage { get; init; }
+    public bool? UseHardwareEncoding { get; init; }
+    public string? Container { get; init; }
+    public bool? HasOutputFrames { get; init; }
+    public bool? UsedRememberedEncoder { get; init; }
+    public bool? IsRetry { get; init; }
+    public string? FfmpegIdentity { get; init; }
+}

@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
@@ -78,6 +79,7 @@ public sealed class TrayService : IDisposable
         ShowWindow();
     }
 
+    // 직접 창을 파괴하지 않고 종료 이벤트를 거쳐 진행 중 녹화의 정리를 기다립니다.
     private void RequestExit()
     {
         RunOnUiThread(() =>
@@ -89,9 +91,17 @@ public sealed class TrayService : IDisposable
 
             _isExitRequested = true;
             _notifyIcon.Visible = false;
-            _window.Close();
+            RequestWindowClose(_window);
         });
     }
+
+    // 현재 앱 창에 종료 메시지를 보내 AppWindow.Closing의 취소·대기 처리를 허용합니다.
+    internal static void RequestWindowClose(Window window) =>
+        SendMessage(WinRT.Interop.WindowNative.GetWindowHandle(window), 0x0010, nint.Zero, nint.Zero);
+
+    // 사용자 입력을 바꾸지 않고 소유 창에만 종료 메시지를 전달합니다.
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
 
     private void RunOnUiThread(DispatcherQueueHandler action)
     {

@@ -29,6 +29,22 @@ internal sealed class NumberBoxDragBehavior
         Behaviors.GetValue(input, static control => new NumberBoxDragBehavior(control));
     }
 
+    // 동적으로 만든 속성 입력을 제거할 때 캡처와 모든 이벤트 참조를 해제합니다.
+    internal static void Detach(NumberBox input)
+    {
+        if (!Behaviors.TryGetValue(input, out var behavior)) return;
+        behavior.Stop();
+        input.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(behavior.OnPressed));
+        input.RemoveHandler(UIElement.PointerMovedEvent, new PointerEventHandler(behavior.OnMoved));
+        input.RemoveHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(behavior.OnReleased));
+        input.RemoveHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(behavior.OnCanceled));
+        input.RemoveHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(behavior.OnCaptureLost));
+        input.PreviewKeyDown -= behavior.OnPreviewKeyDown;
+        input.Unloaded -= behavior.OnUnloaded;
+        input.IsEnabledChanged -= behavior.OnEnabledChanged;
+        Behaviors.Remove(input);
+    }
+
     // 입력칸 수명 안에서만 포인터·취소·비활성화 이벤트를 연결합니다.
     private NumberBoxDragBehavior(NumberBox input)
     {

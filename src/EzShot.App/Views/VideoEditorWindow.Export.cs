@@ -15,7 +15,7 @@ public sealed partial class VideoEditorWindow
     // 기존 저장 옵션에 해당하는 형식·크기·FPS·품질을 선택하고 편집본을 출력합니다.
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
-        if (!_ready || _closed || _closing || _workspaceBusy || _exportCancellation is not null || _editor.Project.Clips.Count == 0 || _dialogOpen) return;
+        if (!_ready || _closed || _closing || _workspaceBusy || _exportCancellation is not null || !_editor.Project.HasContent || _dialogOpen) return;
         try
         {
             var format = new ComboBox { Header = "파일 형식", HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -94,7 +94,7 @@ public sealed partial class VideoEditorWindow
             {
                 CancelExportButton.Visibility = Visibility.Collapsed;
                 ExportProgress.Visibility = Visibility.Collapsed;
-                ExportButton.IsEnabled = _editor.Project.Clips.Count > 0;
+                ExportButton.IsEnabled = _editor.Project.HasContent;
             }
         }
     }

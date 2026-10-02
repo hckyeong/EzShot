@@ -1,4 +1,4 @@
-﻿using EzShot.Core.VideoEditing;
+using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
 using EzShot.Infrastructure.Recording;
 using Microsoft.UI.Input;
@@ -23,7 +23,6 @@ public sealed partial class VideoEditorWindow
     private readonly Dictionary<Guid, (double Width, double Height)> _displaySizes = [];
     private readonly List<(Image Image, VideoPlacement Bounds, bool Selected)> _frozenLayers = [];
     private bool _compositionInitialized;
-    private CancellationTokenSource? _placementCancellation;
     private PlacementGesture? _placementGesture;
     private Point? _panStart;
     private VideoCompositionView? _panView;
@@ -105,10 +104,11 @@ public sealed partial class VideoEditorWindow
         else
         {
             PlayerElement.Stretch = Stretch.Fill;
-            PositionVisual(PlayerElement, bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            if (_panStart is null || InteractionSurface.Visibility == Visibility.Visible)
+                PositionVisual(PlayerElement, bounds.X, bounds.Y, bounds.Width, bounds.Height);
         }
-        CompositionZoomText.Text = $"{project.CompositionView.Zoom * 100:0.#}%";
-        CanvasSizeText.Text = project.Clips.Count == 0 ? "빈 캔버스" : $"캔버스 {bounds.Width} × {bounds.Height} px";
+        CanvasSizeText.Text = !project.HasContent ? "빈 캔버스" : $"캔버스 {bounds.Width} × {bounds.Height} px";
+        RefreshInteractionTransform();
         foreach (var layer in _frozenLayers)
         {
             if (layer.Selected && _placementGesture is { IsCropping: true } cropGesture)
@@ -121,28 +121,30 @@ public sealed partial class VideoEditorWindow
             PositionVisual(layer.Image, placement.X, placement.Y, placement.Width, placement.Height);
         }
         DrawCompositionGuides();
+        RefreshEffectGuides();
         RefreshPlacementOptions();
     }
 
     // 선택선·손잡이·정렬선을 표시하고 자르기는 별도 색상과 원본 전체 경계로 구분합니다.
     private void DrawCompositionGuides()
     {
-        CompositionGuides.Children.Clear();
-        if (_showingSource) return;
-        var project = _editor.Project;
-        var bounds = project.CanvasBounds;
-        if (_placementGesture is { } gesture)
+        BeginGuideUpdate(CompositionGuides); _compositionGuideIndex = 0;
+        try
         {
-            var preview = new VideoTimelineProject(project.ProjectId, project.SchemaVersion, project.Settings, project.Clips,
-                project.Playhead, project.PixelsPerSecond, project.Tracks,
-                project.Placements.Select(p => gesture.Currents.FirstOrDefault(c => c.Id == p.Id) ?? p).ToArray(), project.CompositionView);
-            bounds = preview.CanvasBounds;
+        if (_showingSource) return;
+        var project = HasActiveCanvasInteraction ? _interactionPresentedProject ?? _editor.Project : _editor.Project;
+        var bounds = project.CanvasBounds;
+        if (_placementGesture is not null)
+        {
             CanvasSizeText.Text = $"예상 {bounds.Width} × {bounds.Height} px";
         }
         if (bounds.Width > 0) AddGuide(bounds.X, bounds.Y, bounds.Width, bounds.Height, false);
         PositionVisual(CompositionFrozenBackdrop, bounds.X, bounds.Y, bounds.Width, bounds.Height);
-        DrawPlacementMarquee();
-        var selected = _placementGesture?.Current ?? SelectionBounds();
+        UpdatePlacementMarqueeGuide();
+        var members = project.Placements.Where(p => _selectedPlacementIds.Contains(p.Id)).ToArray();
+        var selected = members.Length == 0 ? null : members.Length == 1
+            ? (_cropMode ? CropContentBounds(members[0]) : members[0])
+            : VideoPlacementGroupTransform.GetBounds(members, _groupPreserveAspect);
         if (selected is null || !VideoTimelineLayout.GetActiveClips(project, project.Playhead).Any(c => c.PlacementId == selected.Id)) return;
         if (_cropMode && selected.Crop is not null)
         {
@@ -151,12 +153,12 @@ public sealed partial class VideoEditorWindow
         }
         if (HasMultiplePlacementSelection)
         {
-            foreach (var member in _placementGesture?.Currents ?? SelectedPlacements())
+            foreach (var member in members)
             {
-                var outline = new Rectangle { Stroke = new SolidColorBrush(Microsoft.UI.Colors.DeepSkyBlue),
-                    StrokeThickness = 1, IsHitTestVisible = false, Tag = "PlacementMemberOutline" };
+                var outline = GuideShape<Rectangle>(CompositionGuides, "member:" + member.Id);
+                GuideStroke(outline, Microsoft.UI.Colors.DeepSkyBlue);
+                outline.StrokeThickness = 1; outline.Tag = "PlacementMemberOutline";
                 PositionVisual(outline, member.X, member.Y, member.Width, member.Height);
-                CompositionGuides.Children.Add(outline);
             }
         }
         AddGuide(selected.X, selected.Y, selected.Width, selected.Height, true);
@@ -164,15 +166,19 @@ public sealed partial class VideoEditorWindow
         {
             var (x, y) = VideoPlacementResize.GetHandlePosition(selected, index);
             var point = WorldToScreen(x, y);
-            var handle = new Rectangle { Width = 9, Height = 9, Fill = new SolidColorBrush(Microsoft.UI.Colors.White), Stroke = new SolidColorBrush(_cropMode ? Microsoft.UI.Colors.Orange : Microsoft.UI.Colors.DeepSkyBlue), StrokeThickness = 1, Tag = "PlacementResizeHandle" };
+            var handle = GuideShape<Rectangle>(CompositionGuides, "handle:" + index);
+            handle.Width = 9; handle.Height = 9; handle.Fill ??= new SolidColorBrush(Microsoft.UI.Colors.White);
+            GuideStroke(handle, _cropMode ? Microsoft.UI.Colors.Orange : Microsoft.UI.Colors.DeepSkyBlue);
+            handle.StrokeThickness = 1; handle.Tag = "PlacementResizeHandle";
             Canvas.SetLeft(handle, point.X - 4.5); Canvas.SetTop(handle, point.Y - 4.5);
-            CompositionGuides.Children.Add(handle);
         }
         if (_placementGesture?.SnapResult is { } snap)
         {
             if (snap.VerticalGuide is { } vertical) AddSnapGuide(vertical, true);
             if (snap.HorizontalGuide is { } horizontal) AddSnapGuide(horizontal, false);
         }
+        }
+        finally { EndGuideUpdate(CompositionGuides); }
     }
 
     // 화면 배율과 무관하게 얇은 점선으로 현재 흡착된 기준을 표시합니다.
@@ -180,21 +186,20 @@ public sealed partial class VideoEditorWindow
     {
         var start = vertical ? WorldToScreen(guide.Position, guide.Start) : WorldToScreen(guide.Start, guide.Position);
         var end = vertical ? WorldToScreen(guide.Position, guide.End) : WorldToScreen(guide.End, guide.Position);
-        CompositionGuides.Children.Add(new Line
-        {
-            X1 = start.X, Y1 = start.Y, X2 = end.X, Y2 = end.Y,
-            Stroke = new SolidColorBrush(Microsoft.UI.Colors.DeepSkyBlue), StrokeThickness = 1,
-            StrokeDashArray = new DoubleCollection { 4, 3 }, IsHitTestVisible = false,
-            Tag = "PlacementSnapGuide"
-        });
+        var line = GuideShape<Line>(CompositionGuides, vertical ? "snap:vertical" : "snap:horizontal");
+        line.X1 = start.X; line.Y1 = start.Y; line.X2 = end.X; line.Y2 = end.Y;
+        GuideStroke(line, Microsoft.UI.Colors.DeepSkyBlue); line.StrokeThickness = 1;
+        if (line.StrokeDashArray is null || line.StrokeDashArray.Count == 0) line.StrokeDashArray = new DoubleCollection { 4, 3 };
+        line.Tag = "PlacementSnapGuide";
     }
 
     // 캔버스 경계와 선택 사각형을 표시하고 자르기 선택은 주황색으로 구분합니다.
     private void AddGuide(double x, double y, double width, double height, bool selected)
     {
-        var rectangle = new Rectangle { Stroke = new SolidColorBrush(selected ? (_cropMode ? Microsoft.UI.Colors.Orange : Microsoft.UI.Colors.DeepSkyBlue) : Windows.UI.Color.FromArgb(255, 110, 110, 110)), StrokeThickness = selected ? 2 : 1 };
+        var rectangle = GuideShape<Rectangle>(CompositionGuides, selected ? "selection" : "bounds:" + _compositionGuideIndex++);
+        GuideStroke(rectangle, selected ? (_cropMode ? Microsoft.UI.Colors.Orange : Microsoft.UI.Colors.DeepSkyBlue) : Windows.UI.Color.FromArgb(255, 110, 110, 110));
+        rectangle.StrokeThickness = selected ? 2 : 1;
         PositionVisual(rectangle, x, y, width, height);
-        CompositionGuides.Children.Add(rectangle);
     }
 
     // 선택 영상의 비율 옵션과 자르기 사용 가능 여부를 동기화합니다.
@@ -222,7 +227,7 @@ public sealed partial class VideoEditorWindow
         var project = _editor.Project;
         var candidate = new VideoTimelineProject(project.ProjectId, project.SchemaVersion, project.Settings, project.Clips,
             project.Playhead, project.PixelsPerSecond, project.Tracks,
-            project.Placements.Select(p => p.Id == placement.Id ? placement : p).ToArray(), project.CompositionView);
+            project.Placements.Select(p => p.Id == placement.Id ? placement : p).ToArray(), project.CompositionView, project.Effects, project.EffectTracks, project.BackgroundColor, project.RetainedCanvasBounds, project.LayerOrder);
         EzShot.Infrastructure.VideoEditing.VideoTimelineMediaService.ValidateCanvasSize(candidate.CanvasBounds.Width, candidate.CanvasBounds.Height);
     }
 
@@ -269,7 +274,7 @@ public sealed partial class VideoEditorWindow
     // 드래그 중에는 배율을 유지하고 평소에는 포인터 아래 세계 좌표를 고정해 확대합니다.
     private void ZoomComposition(double factor, Point anchor)
     {
-        if (_placementGesture is not null || _panStart is not null || _marqueeStart is not null) return;
+        if (_placementGesture is not null || _effectGesture is not null || _effectTextBox is not null || _panStart is not null || _marqueeStart is not null) return;
         var world = ScreenToWorld(anchor);
         var zoom = Math.Clamp(_editor.Project.CompositionView.Zoom * factor, .01, 8);
         _editor.SetCompositionView(new(zoom, anchor.X - world.X * zoom, anchor.Y - world.Y * zoom));
@@ -279,7 +284,7 @@ public sealed partial class VideoEditorWindow
     private async void Composition_PointerWheelChanged(object sender, PointerRoutedEventArgs args)
     {
         if (_showingSource) return;
-        if (_panStart is not null || _placementGesture is not null || _marqueeStart is not null) { args.Handled = true; return; }
+        if (_panStart is not null || _placementGesture is not null || _effectGesture is not null || _effectTextBox is not null || _effectEyedropper is not null || _marqueeStart is not null) { args.Handled = true; return; }
         var point = args.GetCurrentPoint(CompositionViewport);
         ZoomComposition(point.Properties.MouseWheelDelta > 0 ? 1.1 : 1 / 1.1, point.Position);
         args.Handled = true;
@@ -297,11 +302,15 @@ public sealed partial class VideoEditorWindow
     {
         if (!_ready || _closed || _closing || _workspaceBusy || _dialogOpen) return;
         var point = args.GetCurrentPoint(CompositionViewport);
+        if ((point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed) && TrySampleEffectColor(point.Position, point.Properties.IsRightButtonPressed)) { args.Handled = true; return; }
+        if (_effectTextBox is not null) return;
         if (point.Properties.IsLeftButtonPressed || point.Properties.IsMiddleButtonPressed)
         { _canvasSelectionFocus = true; EditorRoot.Focus(FocusState.Pointer); }
         if (_showingSource) return;
         if (_placementReleasePending) CancelPlacementInteraction();
         if (_placementGesture is not null || _panStart is not null || _marqueeStart is not null) return;
+        if (point.Properties.IsLeftButtonPressed && BeginEffectGesture(point.Position))
+        { CompositionViewport.CapturePointer(args.Pointer); args.Handled = true; return; }
         if ((!IsModifierDown(VirtualKey.Shift) || point.Properties.IsMiddleButtonPressed) && TryBeginCompositionPan(point.Position, point.Properties.IsLeftButtonPressed, point.Properties.IsMiddleButtonPressed))
         {
             CompositionViewport.CapturePointer(args.Pointer); args.Handled = true; return;
@@ -335,11 +344,12 @@ public sealed partial class VideoEditorWindow
             RefreshEditor();
         }
         if (SelectionBounds() is not { } selected) return;
-        _player.Pause(); PlayButton.Content = "재생";
+        BeginCanvasInteraction();
         CompositionViewport.CapturePointer(args.Pointer);
         _placementGesture = CreatePlacementGesture(selected, point.Position, handle);
         args.Handled = true;
         var gesture = _placementGesture;
+        _placementPrepared = true;
         try
         {
             StatusText.Text = "이동할 영상 프레임을 준비하는 중입니다.";
@@ -353,7 +363,6 @@ public sealed partial class VideoEditorWindow
                 await ApplyPlacementsAsync(placements);
                 return;
             }
-            CompositionFrozenBackdrop.Visibility = CompositionFrozen.Visibility = Visibility.Visible; PlayerElement.Visibility = Visibility.Collapsed;
             RefreshComposition();
             StatusText.Text = gesture.IsCropping ? "자르기: 영상 크기 유지 · 원본 범위까지 복원 · Ctrl: 스냅 해제 · Alt: 중심 기준" :
                 "이동·크기 조절 시 정렬 · 변 중앙: 한 축 조절 · Ctrl: 스냅 해제 · Shift: 모서리 비율·이동 축 고정 · Alt: 중심 기준";
@@ -376,6 +385,8 @@ public sealed partial class VideoEditorWindow
         }
         _panStart = point;
         _panView = _editor.Project.CompositionView;
+        var session = BeginCanvasInteraction(panOnly: true);
+        session.Work = PreparePanFrameAsync(session);
         return true;
     }
 
@@ -426,6 +437,8 @@ public sealed partial class VideoEditorWindow
     {
         if (_placementReleasePending) return;
         var point = args.GetCurrentPoint(CompositionViewport).Position;
+        if (_effectGesture is not null)
+        { UpdateEffectGesture(point, IsModifierDown(VirtualKey.Shift), IsModifierDown(VirtualKey.Menu)); args.Handled = true; return; }
         if (_marqueeStart is not null) { UpdatePlacementMarquee(point); args.Handled = true; return; }
         if (UpdateCompositionPan(point))
         {
@@ -464,6 +477,7 @@ public sealed partial class VideoEditorWindow
         gesture.Current = next;
         gesture.Currents = currents;
         gesture.SnapResult = snap;
+        QueueEffectDraft(CreateEffectPreviewProject(placements: _editor.Project.Placements.Select(p => currents.FirstOrDefault(c => c.Id == p.Id) ?? p).ToArray()));
         if (_placementPrepared) RefreshComposition();
         else DrawCompositionGuides();
     }
@@ -482,6 +496,11 @@ public sealed partial class VideoEditorWindow
     // 마우스를 놓으면 화면 이동을 저장하거나 준비 완료된 영상 배치를 한 번 확정합니다.
     private async void Composition_PointerReleased(object sender, PointerRoutedEventArgs args)
     {
+        if (_effectGesture is not null)
+        {
+            UpdateEffectGesture(args.GetCurrentPoint(CompositionViewport).Position, IsModifierDown(VirtualKey.Shift), IsModifierDown(VirtualKey.Menu));
+            await CompleteEffectGestureAsync(); args.Handled = true; return;
+        }
         if (_marqueeStart is not null)
         {
             UpdatePlacementMarquee(args.GetCurrentPoint(CompositionViewport).Position);
@@ -496,6 +515,7 @@ public sealed partial class VideoEditorWindow
         {
             UpdateCompositionPan(args.GetCurrentPoint(CompositionViewport).Position);
             _panStart = null; _panView = null;
+            ClearEffectDraft();
             CompositionViewport.ReleasePointerCaptures(); args.Handled = true;
             await SaveCompositionViewAsync(); return;
         }
@@ -507,16 +527,19 @@ public sealed partial class VideoEditorWindow
             return;
         }
         var next = _placementPrepared ? _placementGesture?.Currents : null;
-        CancelPlacementInteraction();
-        if (next is null) return;
-        try { await ApplyPlacementsAsync(next); } catch (Exception error) { ShowOperationError(error); RefreshComposition(); }
+        if (next is null) { CancelPlacementInteraction(); return; }
+        if (_canvasInteraction is { } finishing) finishing.Committing = true;
+        _placementGesture = null; _placementPrepared = false;
+        CompositionViewport.ReleasePointerCaptures();
+        try { await CommitCanvasInteractionAsync(() => ApplyPlacementsAsync(next)); }
+        catch (Exception error) { ShowOperationError(error); RefreshComposition(); }
         args.Handled = true;
     }
     // 포인터 취소는 저장이나 실행 취소 항목을 만들지 않습니다.
-    private void Composition_PointerCanceled(object sender, PointerRoutedEventArgs args) => CancelPlacementInteraction();
+    private void Composition_PointerCanceled(object sender, PointerRoutedEventArgs args) { CancelEffectInteraction(); CancelPlacementInteraction(); }
     // 정상 놓기 뒤 준비를 기다리는 동안의 캡처 해제만 유지하고 외부 상실은 취소합니다.
     private void Composition_PointerCaptureLost(object sender, PointerRoutedEventArgs args)
-    { if (!_placementReleasePending) CancelPlacementInteraction(); }
+    { if (_canvasInteraction is { Committing: true }) return; if (_effectGesture is not null) CancelEffectInteraction(); if (!_placementReleasePending) CancelPlacementInteraction(); }
     // 선택 영상의 Shift 클릭만 해제하고 실제 드래그는 기존 축 고정 변형으로 확정합니다.
     private bool TryCompleteShiftPlacementClick(Point point)
     {
@@ -538,12 +561,13 @@ public sealed partial class VideoEditorWindow
         }
         _marqueeStart = _marqueeEnd = null; _marqueeOriginal = null;
         if (_panView is not null) _editor.SetCompositionView(_panView);
-        _placementCancellation?.Cancel(); _placementGesture = null; _placementPrepared = false;
+        _placementGesture = null; _placementPrepared = false;
         _placementReleasePending = false;
         _shiftPlacementToggle = null; _shiftPlacementDragged = false;
         _panStart = null; _panView = null;
         _frozenLayers.Clear(); CompositionFrozen.Children.Clear(); CompositionFrozenBackdrop.Visibility = CompositionFrozen.Visibility = Visibility.Collapsed;
-        PlayerElement.Visibility = Visibility.Visible;
+        if (_effectGesture is null && _canvasInteraction is not { Committing: true }) ClearEffectDraft();
+        if (_canvasInteraction is null) PlayerElement.Visibility = Visibility.Visible;
         CompositionViewport.ReleasePointerCaptures();
         if (restoreMarquee) RefreshEditor();
         else RefreshComposition();
@@ -571,23 +595,31 @@ public sealed partial class VideoEditorWindow
         catch (Exception error) { ShowOperationError(error); }
     }
 
-    // 원본 표시 크기를 확인한 뒤 트랙·객체·캔버스를 한 번에 추가합니다.
-    private async Task InsertVideoAsync(Guid assetId, TimeSpan time, int? trackIndex = null, double? x = null, double? y = null)
+    // 원본 크기를 검증하고 현재 재생 위치를 유지하며 지정한 트랙·시각에 단일 이력으로 추가합니다.
+    private async Task InsertVideoAsync(Guid assetId, TimeSpan time, int? trackIndex = null, double? x = null, double? y = null, int? layerIndex = null, Guid? targetTrackId = null)
     {
         var editing = _editor;
         var asset = FindAsset(assetId) ?? throw new FileNotFoundException("목록에서 원본을 찾을 수 없습니다.");
         var size = await GetDisplaySizeAsync(asset);
         if (_closed || _closing || _workspaceBusy || !ReferenceEquals(editing, _editor)) return;
+        CancelEffectInteraction(); CancelEffectEyedropper(); _selectedEffectId = null; _effectTool = null;
         var first = _editor.Project.Clips.Count == 0;
         var candidate = new VideoTimelineEditor(_editor.Project);
-        candidate.Insert(asset.Id, asset.Duration, time, size.Width, size.Height, first ? 0 : x, first ? 0 : y, trackIndex, asset.Name);
+        if (targetTrackId is { } candidateTrack)
+            candidate.InsertIntoTrack(asset.Id, asset.Duration, time, candidateTrack, size.Width, size.Height, x, y);
+        else if (layerIndex is { } candidateLayer)
+            candidate.InsertAtLayer(asset.Id, asset.Duration, time, size.Width, size.Height, candidateLayer, first ? 0 : x, first ? 0 : y, asset.Name);
+        else candidate.Insert(asset.Id, asset.Duration, time, size.Width, size.Height, first ? 0 : x, first ? 0 : y, trackIndex, asset.Name);
         EzShot.Infrastructure.VideoEditing.VideoTimelineMediaService.ValidateCanvasSize(candidate.Project.CanvasBounds.Width, candidate.Project.CanvasBounds.Height);
-        if (first && !_editor.CanUndo && !_editor.CanRedo)
+        if (first && !_editor.Project.HasContent && !_editor.CanUndo && !_editor.CanRedo)
             _editor = new(VideoTimelineProject.Create(new(asset.Width, asset.Height, asset.FrameRateNumerator, asset.FrameRateDenominator)));
-        var changed = _editor.Insert(asset.Id, asset.Duration, time, size.Width, size.Height, first ? 0 : x, first ? 0 : y, trackIndex, asset.Name);
+        var changed = targetTrackId is { } insertionTrack
+            ? _editor.InsertIntoTrack(asset.Id, asset.Duration, time, insertionTrack, size.Width, size.Height, x, y)
+            : layerIndex is { } insertionLayer
+            ? _editor.InsertAtLayer(asset.Id, asset.Duration, time, size.Width, size.Height, insertionLayer, first ? 0 : x, first ? 0 : y, asset.Name)
+            : _editor.Insert(asset.Id, asset.Duration, time, size.Width, size.Height, first ? 0 : x, first ? 0 : y, trackIndex, asset.Name);
         _selectedClip = _editor.Project.Clips[^1].Id;
         SyncPlacementSelection(true);
-        _editor.SetViewState(time, Timeline.PixelsPerSecond);
         if (first)
         {
             RefreshEditor();

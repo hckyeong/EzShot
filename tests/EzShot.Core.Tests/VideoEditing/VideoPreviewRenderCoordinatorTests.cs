@@ -6,6 +6,97 @@ namespace EzShot.Core.Tests.VideoEditing;
 
 public sealed class VideoPreviewRenderCoordinatorTests
 {
+    // 초기 보류를 임대로 인계하면 중첩 임대가 모두 반환될 때까지 선택 렌더가 시작되지 않는다.
+    [Fact]
+    public async Task InitialAndNestedInteractionPausesResumeOnlyAfterLastRelease()
+    {
+        using var cache = new VideoPreviewFrameCache(new(80));
+        var renderer = new ControlledRenderer();
+        using var coordinator = new VideoPreviewRenderCoordinator(Plan(), cache, renderer.RenderAsync, startPaused: true);
+        coordinator.SetPosition(TimeSpan.Zero);
+        using var first = coordinator.AcquireInteractionPause();
+        using var second = coordinator.AcquireInteractionPause();
+        coordinator.ReleaseInitialInteractionPause();
+        coordinator.ReleaseInitialInteractionPause();
+        first.Dispose(); first.Dispose();
+        using var quiet = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => renderer.NextAsync(quiet.Token));
+        second.Dispose();
+        var resumed = await renderer.NextAsync();
+        Assert.False(resumed.Token.IsCancellationRequested);
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    // 진행 중 선택 렌더는 조작 시작으로 취소되지만 보류 중 필수 현재 프레임은 공급된다.
+    [Fact]
+    public async Task InteractionPauseCancelsPrefetchAndAllowsMandatoryFrame()
+    {
+        using var cache = new VideoPreviewFrameCache(new(80));
+        var renderer = new ControlledRenderer(); var plan = Plan();
+        using var coordinator = new VideoPreviewRenderCoordinator(plan, cache, renderer.RenderAsync);
+        coordinator.SetPosition(TimeSpan.Zero);
+        var optional = await renderer.NextAsync();
+        using var pause = coordinator.AcquireInteractionPause();
+        await coordinator.WaitForInteractionPauseAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(optional.Token.IsCancellationRequested);
+        var requested = coordinator.GetFrameAsync(plan.PositionAt(20), CancellationToken.None);
+        var mandatory = await renderer.NextAsync();
+        Assert.Equal(20, plan.FrameIndex(mandatory.Position));
+        mandatory.Finish.TrySetResult();
+        using var lease = await requested.WaitAsync(TimeSpan.FromSeconds(3));
+        using var quiet = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => renderer.NextAsync(quiet.Token));
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    // 조작 시작 전에 필수 요청으로 승격된 선택 렌더는 취소하지 않는다.
+    [Fact]
+    public async Task InteractionPausePreservesAlreadyPromotedMandatoryFrame()
+    {
+        using var cache = new VideoPreviewFrameCache(new(80));
+        var renderer = new ControlledRenderer();
+        using var coordinator = new VideoPreviewRenderCoordinator(Plan(), cache, renderer.RenderAsync);
+        coordinator.SetPosition(TimeSpan.Zero);
+        var call = await renderer.NextAsync();
+        var requested = coordinator.GetFrameAsync(TimeSpan.Zero, CancellationToken.None);
+        using var pause = coordinator.AcquireInteractionPause();
+        Assert.False(call.Token.IsCancellationRequested);
+        call.Finish.TrySetResult();
+        using var lease = await requested.WaitAsync(TimeSpan.FromSeconds(3));
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    // 선택 렌더 취소가 끝나기 전에 합류한 필수 요청은 보류 중에도 다시 공급한다.
+    [Fact]
+    public async Task InteractionPauseRetriesMandatoryPromotionDuringCancellation()
+    {
+        using var cache = new VideoPreviewFrameCache(new(80));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        // 취소 반환을 제어하여 조작 보류와 필수 승격의 경합을 재현한다.
+        async Task RenderAsync(TimeSpan position, Memory<byte> pixels, CancellationToken token)
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                entered.TrySetResult();
+                await finish.Task;
+                token.ThrowIfCancellationRequested();
+            }
+            pixels.Span.Fill(17);
+        }
+        using var coordinator = new VideoPreviewRenderCoordinator(Plan(), cache, RenderAsync);
+        coordinator.SetPosition(TimeSpan.Zero);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        using var pause = coordinator.AcquireInteractionPause();
+        var requested = coordinator.GetFrameAsync(TimeSpan.Zero, CancellationToken.None);
+        finish.TrySetResult();
+        using var lease = await requested.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(17, lease.Pixels.Span[0]);
+        Assert.Equal(2, calls);
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
     // 같은 프레임을 동시에 요청해도 렌더는 한 번이며 임대 배열은 공유한다.
     [Fact]
     public async Task ConcurrentRequestsRenderOneFrame()

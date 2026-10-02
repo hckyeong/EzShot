@@ -27,24 +27,27 @@ public sealed partial class VideoTimelineMediaService
     private const int WaveformBucketCount = 1024;
     private readonly string _ffmpegPath;
     private readonly string _cacheRoot;
+    private readonly VideoEffectRasterizer? _effectRasterizer;
     private readonly SemaphoreSlim _previewGate = new(1, 1);
     private readonly object _cacheLock = new();
     private readonly Dictionary<string, int> _previewLeases = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<IReadOnlyList<string>, TimeSpan, IProgress<FfmpegProgress>?, CancellationToken, Task> _run;
 
     // FFmpeg 실행 파일과 디스크 미리보기 캐시의 위치를 지정한다.
-    public VideoTimelineMediaService(string ffmpegPath, string cacheRoot)
-        : this(ffmpegPath, cacheRoot, null) { }
+    public VideoTimelineMediaService(string ffmpegPath, string cacheRoot, VideoEffectRasterizer? effectRasterizer = null)
+        : this(ffmpegPath, cacheRoot, null, effectRasterizer) { }
 
     // 실제 파일 생성 없이 명령과 실패 처리를 검증할 실행기를 주입한다.
     internal VideoTimelineMediaService(string ffmpegPath, string cacheRoot,
-        Func<IReadOnlyList<string>, TimeSpan, IProgress<FfmpegProgress>?, CancellationToken, Task>? runner)
+        Func<IReadOnlyList<string>, TimeSpan, IProgress<FfmpegProgress>?, CancellationToken, Task>? runner,
+        VideoEffectRasterizer? effectRasterizer = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ffmpegPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheRoot);
         _ffmpegPath = Path.GetFullPath(ffmpegPath);
         _cacheRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheRoot));
         _run = runner ?? RunProcessAsync;
+        _effectRasterizer = effectRasterizer;
     }
 
     // 원본 프레임률과 별도 오디오 지연을 유지한 최대 720p 미리보기를 디스크에 만든다.
@@ -320,6 +323,8 @@ public sealed partial class VideoTimelineMediaService
         CancellationToken cancellationToken = default)
     {
         ValidateExport(project, assets, outputPath, options);
+        if (project.Effects.Count > 0 && _effectRasterizer is null)
+            throw new InvalidOperationException("효과 도형 렌더러가 연결되지 않았습니다.");
         await ExportCompositionAsync(project, assets, outputPath, options, progress, cancellationToken).ConfigureAwait(false);
     }
 
@@ -389,7 +394,7 @@ public sealed partial class VideoTimelineMediaService
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         VideoTimelineEditor.Validate(project);
-        if (project.Clips.Count == 0) throw new ArgumentException("내보낼 클립이 없습니다.");
+        if (!project.HasContent) throw new ArgumentException("내보낼 영상 또는 효과가 없습니다.");
         if (!Enum.IsDefined(options.Format) || !double.IsFinite(options.Scale) || options.Scale <= 0 || options.Scale > 4 ||
             options.FrameRate is <= 0 or > 240 || options.VideoBitrate <= 0 || options.PaletteSize < 4 || options.PaletteSize > 256 ||
             project.Settings.Width * options.Scale > 8192 || project.Settings.Height * options.Scale > 8192)

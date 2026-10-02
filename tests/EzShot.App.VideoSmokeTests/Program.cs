@@ -81,6 +81,7 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
     {
         var lifetime = new Window();
         lifetime.AppWindow.Hide();
+        PreventTestWindowActivation(lifetime);
         try
         {
             if (Program.EmptyWorkspaceOnly)
@@ -141,13 +142,17 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         var window = new VideoEditorWindow(Program.Workspace);
         WindowReferences.Add(new WeakReference<Window>(window));
         window.AppWindow.Hide();
+        PreventTestWindowActivation(window);
         var player = Get<MediaPlayer>(window, "_player");
         player.IsMuted = true;
-        // 네이티브 플레이어 이벤트를 계수하되 UI 상태를 변경하지 않습니다.
+        // 네이티브 이벤트를 계수하고 빈 오류 메시지도 단계·오류 코드로 식별하며 UI 상태는 변경하지 않습니다.
         player.MediaOpened += (_, _) => Interlocked.Increment(ref _opened);
         player.PlaybackSession.SeekCompleted += (_, _) => Interlocked.Increment(ref _seeks);
         player.MediaEnded += (_, _) => Interlocked.Increment(ref _ended);
-        player.MediaFailed += (_, error) => { lock (MediaErrors) MediaErrors.Add(error.ErrorMessage); };
+        player.MediaFailed += (_, error) =>
+        {
+            lock (MediaErrors) MediaErrors.Add($"{Program.Stage} · {error.Error} · 0x{error.ExtendedErrorCode?.HResult:X8} · {error.ErrorMessage}");
+        };
         await window.InitializeAsync().WaitAsync(Timeout);
         var root = (FrameworkElement)window.Content;
         // 빈 보관소는 파일 읽기가 즉시 끝나므로 XAML 루트가 연결된 뒤 측정합니다.
@@ -778,6 +783,19 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
     private static void Record(string stage, object evidence) { Program.Results.Add(new { stage, pass = true, evidence }); Program.Save(false); }
     // 검사 프로세스가 사용자의 전경 포커스를 가져오지 않았는지 읽기 전용으로 확인합니다.
     private static void CheckFocus() { GetWindowThreadProcessId(GetForegroundWindow(), out var process); Check(process != Environment.ProcessId, "검사 창이 사용자 전경 포커스를 가져왔습니다."); }
+    // 숨김 검사 창의 네이티브 입력을 막아 제품의 텍스트 포커스 요청도 전경을 활성화하지 못하게 합니다.
+    private static void PreventTestWindowActivation(Window window)
+    {
+        var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        EnableWindow(handle, false);
+        Check(!IsWindowEnabled(handle), "숨김 검사 창의 네이티브 입력을 차단하지 못했습니다.");
+    }
+    // 검사 프로세스 소유 창의 네이티브 입력만 비활성화합니다.
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enabled);
+    // 네이티브 입력 차단 적용 여부를 확인합니다.
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(nint window);
     // 현재 전경 창 핸들을 읽습니다.
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     // 창을 소유한 프로세스 식별자를 읽습니다.

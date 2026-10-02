@@ -41,3 +41,17 @@
 ```powershell
 & "E:\DEV\DEV_RND\EzShot\artifacts\dev\EzShot-video-track-move\EzShot.App.exe"
 ```
+
+## 2026-09-30 후속: 새 소스를 기존 트랙에 삽입
+
+목록에서 처음 끌어오는 소스는 항상 새 레이어 삽입 요청만 생성하고 모델에도 독립 트랙 추가 경로만 있었다. 그래서 기존 클립 바로 옆에 놓아도 같은 행에 들어가지 않았다.
+
+신규 드래그에도 기존 트랙 이동과 같은 세로 판정을 적용했다. 영상 행 내부에 놓으면 해당 트랙에, 행 경계 6 DIP나 효과 행에 놓으면 새 영상 레이어에 추가한다. 기존 행에는 영상·오디오의 반투명 삽입 영역을 표시하고, 새 행에는 기존 경계 안내선을 유지한다. 클립 시작·끝과 현재 시각의 스냅은 계속 적용한다.
+
+기존 트랙의 빈 구간 탐색은 원본 길이와 프로젝트 전체 배속을 기준 시간의 정수 틱으로 계산한다. 충분한 빈 공간에 놓으면 그 시각을 유지하고 겹치는 위치에서는 가장 가까운 빈 구간으로 이동한다. 미리보기와 삽입 확정이 같은 계산을 사용해 기존 클립을 덮거나 뒤로 밀지 않는다. 다른 소스는 독립 배치를 만들며, 목적 트랙의 음소거와 공통 레이어 순서는 유지한다. 추가·자동 저장·실행 취소는 한 건으로 처리한다.
+
+드롭의 원본 식별자 검증과 비동기 데이터 읽기 수명은 기존 방식을 유지하고, 읽기 전에 목적 트랙·시각을 요청으로 고정한다. [Microsoft의 드래그 앤 드롭 문서](https://learn.microsoft.com/en-us/windows/apps/design/input/drag-and-drop)의 `AcceptedOperation` 및 `GetDeferral` 규칙을 확인했다.
+
+관련 단위 검사 41개와 Release 개발 빌드는 통과했으며 경고·오류는 0개다. 숨김 편집기 검사 250단계와 제품 리소스 566개의 해시 일치를 확인했다. 실제 좌표 판정부터 삽입 요청·저장·한 번 실행 취소·다시 실행까지 검증했고, 반투명 영상·오디오 안내가 기존 클립 바로 뒤에 붙는 화면도 확인했다. 개발 앱은 `artifacts/dev/EzShot-video-track-insert/EzShot.App.exe`다. 설치 파일과 실행 중인 이전 앱은 변경하지 않았다.
+
+검증 기록은 `artifacts/validation/video-track-insert-tests/core.trx`, `video-track-insert-build.log`, `video-track-insert-ui-01/results.json`, `video-track-insert-ui-01/execution.json`, `video-track-insert-ui-01/video-track-insert-preview.png`에 있다. 실제 마우스로 운영체제 드래그 앤 드롭을 수행하거나 창을 전경으로 활성화하지 않았다.

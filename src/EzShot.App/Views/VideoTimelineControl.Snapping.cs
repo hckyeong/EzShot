@@ -16,10 +16,13 @@ public sealed partial class VideoTimelineControl
         Stroke = Brush(255, 214, 100), StrokeThickness = 2, IsHitTestVisible = false, Visibility = Visibility.Collapsed
     };
 
-    // 초 눈금 대신 모든 트랙의 실제 클립 시작과 끝 중 가까운 경계를 선택합니다.
-    private TimeSpan ResolveSeekTime(double seconds)
+    // 실제 탐색은 프로젝트 길이 안으로 제한한 뒤 공통 시간 경계에 맞춥니다.
+    private TimeSpan ResolveSeekTime(double seconds) => ResolveTimeBoundary(Math.Clamp(seconds, 0, TotalSeconds));
+
+    // 컷 안내의 빈 시간은 유지하면서 영상·효과 시작과 끝 중 가까운 경계를 선택합니다.
+    private TimeSpan ResolveTimeBoundary(double seconds)
     {
-        var time = TimeSpan.FromSeconds(Math.Clamp(seconds, 0, TotalSeconds));
+        var time = TimeSpan.FromSeconds(Math.Max(0, seconds));
         if (!SnapEnabled) return time;
         var nearest = time;
         var distance = double.PositiveInfinity;
@@ -28,6 +31,8 @@ public sealed partial class VideoTimelineControl
             Consider(VideoTimelineLayout.GetClipStart(_project, clip));
             Consider(VideoTimelineLayout.GetClipEnd(_project, clip));
         }
+        Consider(TimeSpan.Zero);
+        foreach (var effect in _project.Effects) { Consider(effect.Start); Consider(effect.End); }
         return nearest;
 
         // 화면 거리만 비교하며 경계의 원래 시간 틱을 그대로 보존합니다.
@@ -72,8 +77,10 @@ public sealed partial class VideoTimelineControl
             point.X < HeaderWidth || point.X >= _scroll.ViewportWidth || point.Y < 0 || point.Y >= _scroll.ViewportHeight) return;
         var seconds = (point.X + _scroll.HorizontalOffset - HeaderWidth) / PixelsPerSecond;
         var hit = point.Y >= RulerHeight ? HitClip(seconds, point.Y + _scroll.VerticalOffset).Clip : null;
-        var time = hit is not null ? ResolveRazorRequest(hit, seconds).Time : TimeSpan.FromSeconds(Math.Max(0, seconds));
-        if (hit is null && SnapEnabled && Math.Abs((Playhead - time).TotalSeconds) * PixelsPerSecond <= TimeSnapDistance)
+        var effect = point.Y >= RulerHeight ? HitEffect(seconds, point.Y + _scroll.VerticalOffset) : null;
+        var time = effect is not null ? ResolveEffectRazorRequest(effect, seconds).Time
+            : hit is not null ? ResolveRazorRequest(hit, seconds).Time : ResolveTimeBoundary(seconds);
+        if (hit is null && effect is null && SnapEnabled && Math.Abs((Playhead - time).TotalSeconds) * PixelsPerSecond <= TimeSnapDistance)
             time = Playhead;
         var x = HeaderWidth + time.TotalSeconds * PixelsPerSecond;
         if (x < HeaderWidth + _scroll.HorizontalOffset || x >= _scroll.HorizontalOffset + _scroll.ViewportWidth) return;
@@ -97,6 +104,7 @@ public sealed partial class VideoTimelineControl
     // 헤더·스크롤바·바깥으로 나가면 안내를 숨기고 자식 요소 사이의 이동에서는 유지합니다.
     private void UpdateRazorPointer(Point point)
     {
+        UpdateEffectToolTip(point);
         _razorPoint = point.X >= HeaderWidth && point.X < _scroll.ViewportWidth &&
             point.Y >= 0 && point.Y < _scroll.ViewportHeight ? point : null;
         RefreshRazorPreview();

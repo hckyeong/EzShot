@@ -60,6 +60,26 @@ public static class AppServices
 
     private static Task<FfmpegEncoderCapabilities>? _encoderCapabilitiesTask;
 
+    private static readonly Lazy<RecordingStartupCoordinator> RecordingStartup = new(() =>
+        new RecordingStartupCoordinator(
+            FfmpegPath ?? throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다."),
+            new FfmpegEncoderCapabilityProbe(),
+            new RecordingEncoderPreferenceStore(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "EzShot", "recording-encoder-preference.json")),
+            RecordingDiagnosticsStore));
+
+    // 앱 재실행 후에도 성공 인코더를 읽고 재사용하는 녹화 시작 서비스를 반환합니다.
+    public static RecordingStartupCoordinator CreateRecordingStartupCoordinator() => RecordingStartup.Value;
+
+    // 인코더 검사 전에 실제 녹화 폴더의 파일 생성 권한을 확인합니다.
+    public static void VerifyRecordingStorageAccess()
+    {
+        var path = RecordingStore.CreateEncodedVideoPath();
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write,
+            FileShare.None, 1, FileOptions.DeleteOnClose);
+    }
+
     // 캡처 서비스와 편집창을 사용하기 전에 이전 Windows 세션의 임시 작업을 정리한다.
     public static Task InitializeWindowsSessionAsync() => Task.Run(async () =>
     {

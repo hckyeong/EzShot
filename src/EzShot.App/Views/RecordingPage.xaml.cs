@@ -28,10 +28,18 @@ public sealed partial class RecordingPage : Page
     private bool _shouldRestoreCaptureHistoryAfterRecording;
     private bool _shouldRestoreImageEditorAfterRecording;
     private MainWindowVisibilityState? _mainWindowStateBeforeRecording;
+    private CancellationTokenSource? _recordingPreparation;
+    private string? _preservedPreparationVideoPath;
+    private TaskCompletionSource? _preparationFinished;
+    private TaskCompletionSource? _stopFinished;
+    private Microsoft.UI.Xaml.Window? _recordingOwner;
+    private bool _isRecordingOwnerClosing;
 
+    // 화면을 왕복해도 같은 녹화 상태를 사용하여 단축키의 중복 시작을 막습니다.
     public RecordingPage()
     {
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         LoadMonitorList();
         InitializeRecordingState();
     }
@@ -315,6 +323,7 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 성공한 인코더를 우선 사용하고 실제 프레임 확인 뒤에만 녹화 중으로 전환합니다.
     private async Task StartRecordingAsync(ScreenRect rect, string modeName)
     {
         var recorder = AppServices.CreateScreenRecorder();
@@ -323,53 +332,217 @@ public sealed partial class RecordingPage : Page
             throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다.");
         }
 
-        var videoPath = AppServices.RecordingStore.CreateEncodedVideoPath();
-        WasapiLoopbackRecordingSession? systemAudioSession = null;
+        AppServices.VerifyRecordingStorageAccess();
+        var settings = AppServices.CurrentSettings;
+        using var preparation = new CancellationTokenSource();
+        _recordingPreparation = preparation;
+        _preparationFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _preservedPreparationVideoPath = null;
+        StartedRecording? started = null;
 
         try
         {
-            var encodingOptions = await AppServices.CreateRealtimeEncodingOptionsAsync(
-                rect,
-                AppServices.CurrentSettings.RecordingFrameRate,
-                CancellationToken.None);
-
+            AttachRecordingOwner();
             EnableRecordingEscapeStop();
+            SetControls(isRecording: false, isBusy: true);
+            SetStatus("녹화를 준비하는 중입니다. Esc로 취소할 수 있습니다.");
+            var progress = new Progress<string>(message =>
+            {
+                if (ReferenceEquals(_recordingPreparation, preparation))
+                    SetStatus($"{message} Esc로 취소할 수 있습니다.");
+            });
+            started = await AppServices.CreateRecordingStartupCoordinator().StartAsync(
+                rect, settings.RecordingFrameRate, settings.RecordingQualityProfile,
+                (options, token) => StartRecordingAttemptOnDispatcherAsync(
+                    recorder, rect, options, settings.IncludeSystemAudio, token,
+                    RecordingStartupCoordinator.CurrentAttemptContext),
+                progress, preparation.Token);
+            preparation.Token.ThrowIfCancellationRequested();
+            _recordingSession = started.Session;
+            _systemAudioSession = started.Audio;
+            SetStatus($"{modeName} 중입니다. Esc를 누르면 종료하고 영상 목록에 보관합니다.");
+            SetControls(isRecording: true, isBusy: false);
+            _ = ObserveRecordingCompletionAsync(started.Session);
+        }
+        catch (OperationCanceledException) when (preparation.IsCancellationRequested)
+        {
+            if (started is not null)
+                await CleanupRecordingAttemptAsync(started.Session, started.Audio, started.Session.VideoPath, preserveOutput: true);
+            SetStatus("녹화 준비가 취소되었습니다." + PreservedPreparationMessage());
+            RestoreMainWindowAfterRecording();
+            RestoreCaptureHistoryAfterRecording();
+            RestoreImageEditorAfterRecording();
+            SetControls(isRecording: false, isBusy: false);
+        }
+        catch (Exception error)
+        {
+            if (_preservedPreparationVideoPath is not null)
+                throw new InvalidOperationException(error.Message + PreservedPreparationMessage(), error);
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                _recordingPreparation = null;
+                _isEscapeStopQueued = false;
+                if (_recordingSession is null)
+                {
+                    DisableRecordingEscapeStop();
+                    CloseRecordingOverlay();
+                    DetachRecordingOwner();
+                }
+            }
+            finally { _preparationFinished.TrySetResult(); }
+        }
+    }
 
+    // 실제 앱 종료 요청 동안 준비 취소와 녹화 파일 마무리가 끝날 때까지 창을 유지합니다.
+    private void AttachRecordingOwner()
+    {
+        _recordingOwner = AppServices.MainWindow;
+        if (_recordingOwner is not null)
+            _recordingOwner.AppWindow.Closing += RecordingOwner_Closing;
+    }
+
+    // 녹화가 끝나면 소유 창의 종료 감시를 해제합니다.
+    private void DetachRecordingOwner()
+    {
+        if (_recordingOwner is not null)
+            _recordingOwner.AppWindow.Closing -= RecordingOwner_Closing;
+        _recordingOwner = null;
+    }
+
+    // 트레이로 숨기는 동작은 유지하고 실제 종료 때만 녹화 자원을 정리합니다.
+    private async void RecordingOwner_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        args.Cancel = true;
+        if (_isRecordingOwnerClosing) return;
+        _isRecordingOwnerClosing = true;
+        var owner = _recordingOwner;
+        try
+        {
+            _recordingPreparation?.Cancel();
+            if (_preparationFinished is not null) await _preparationFinished.Task;
+            if (_recordingSession is not null) await StopRecordingAsync();
+            if (_stopFinished is not null) await _stopFinished.Task;
+        }
+        catch (Exception error)
+        {
+            SetStatus($"종료 중 녹화 정리를 완료하지 못했습니다. 생성된 파일은 삭제하지 않습니다. {error.Message}");
+        }
+        finally
+        {
+            try
+            {
+                DisableRecordingEscapeStop();
+                CloseRecordingOverlay();
+            }
+            finally
+            {
+                DetachRecordingOwner();
+                owner?.Close();
+            }
+        }
+    }
+
+    // 백그라운드 후보 검사에서 호출되더라도 녹화 안내 창은 UI 스레드에서 다룹니다.
+    private Task<StartedRecording> StartRecordingAttemptOnDispatcherAsync(FfmpegScreenRecorder recorder,
+        ScreenRect rect, RealtimeRecordingEncodingOptions options, bool includeAudio, CancellationToken token,
+        RecordingStartupAttemptContext? attemptContext)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+            return StartRecordingAttemptAsync(recorder, rect, options, includeAudio, token, attemptContext);
+        var completion = new TaskCompletionSource<StartedRecording>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            try { completion.TrySetResult(await StartRecordingAttemptAsync(recorder, rect, options, includeAudio, token, attemptContext)); }
+            catch (OperationCanceledException) { completion.TrySetCanceled(token); }
+            catch (Exception error) { completion.TrySetException(error); }
+        })) completion.TrySetException(new InvalidOperationException("녹화 창이 종료되어 준비를 계속할 수 없습니다."));
+        return completion.Task;
+    }
+
+    // 각 후보에 독립된 영상과 오디오를 만들고 시작 실패 시 해당 시도의 자원을 정리합니다.
+    private async Task<StartedRecording> StartRecordingAttemptAsync(FfmpegScreenRecorder recorder,
+        ScreenRect rect, RealtimeRecordingEncodingOptions options, bool includeAudio, CancellationToken token,
+        RecordingStartupAttemptContext? attemptContext)
+    {
+        token.ThrowIfCancellationRequested();
+        var videoPath = AppServices.RecordingStore.CreateEncodedVideoPath();
+        FfmpegRecordingSession? session = null;
+        WasapiLoopbackRecordingSession? audio = null;
+        try
+        {
+            CloseRecordingOverlay();
             _recordingOverlay = new RecordingOverlayWindow(rect);
             _recordingOverlay.ShowOverlay();
-
-            if (AppServices.CurrentSettings.IncludeSystemAudio)
-            {
-                systemAudioSession = await StartSystemAudioRecordingAsync(CancellationToken.None);
-            }
-
-            _recordingSession = recorder.StartEncodedVideoRecording(
-                videoPath,
-                rect,
-                encodingOptions,
-                drawMouse: true);
-            _systemAudioSession = systemAudioSession;
-            systemAudioSession = null;
-
-            SetStatus($"{modeName} 중입니다. 중지하면 저장 옵션을 선택합니다.");
-            SetControls(isRecording: true, isBusy: false);
+            if (includeAudio) audio = await StartSystemAudioRecordingAsync(token);
+            token.ThrowIfCancellationRequested();
+            session = recorder.StartEncodedVideoRecording(videoPath, rect, options, drawMouse: true, attemptContext);
+            await session.WaitForStartedAsync(TimeSpan.FromSeconds(10), token);
+            token.ThrowIfCancellationRequested();
+            if (!session.IsRunning)
+                throw new FfmpegRecordingStartupException("첫 프레임 확인 직후 녹화가 종료되었습니다.",
+                    "UnexpectedExit", "Startup", null, string.Empty, session.HasOutputFrames,
+                    canRetryWithAnotherEncoder: false, preserveOutput: true);
+            return new StartedRecording(session, audio);
         }
-        catch
+        catch (Exception error)
         {
-            if (_recordingSession is not null)
-            {
-                await _recordingSession.DisposeAsync();
-                _recordingSession = null;
-            }
-
-            await StopSystemAudioRecordingBestEffortAsync(systemAudioSession);
-            DeleteSystemAudioIfExists(systemAudioSession?.WavPath);
-            DisableRecordingEscapeStop();
+            var preserve = session is not null &&
+                (session.HasOutputFrames || error is not FfmpegRecordingStartupException failure || failure.PreserveOutput);
+            await CleanupRecordingAttemptAsync(session, audio, videoPath, preserve);
             CloseRecordingOverlay();
-            AppServices.RecordingStore.DeleteIfExists(videoPath);
             throw;
         }
     }
+
+    // 실패한 시도의 영상·오디오를 종료하고 출력이 없다고 확정된 파일만 삭제합니다.
+    private async Task CleanupRecordingAttemptAsync(FfmpegRecordingSession? session,
+        WasapiLoopbackRecordingSession? audio, string videoPath, bool preserveOutput)
+    {
+        await StopSystemAudioRecordingBestEffortAsync(audio);
+        if (session is not null)
+        {
+            try
+            {
+                if (session.IsRunning) await session.StopAsync(CancellationToken.None);
+            }
+            catch (Exception) { /* 원래 시작 실패를 유지하고 생성된 결과는 아래에서 보존합니다. */ }
+            finally
+            {
+                preserveOutput |= session.HasOutputFrames;
+                await session.DisposeAsync();
+            }
+        }
+        if (preserveOutput && File.Exists(videoPath))
+            _preservedPreparationVideoPath = videoPath;
+        else
+        {
+            TryDeleteTempVideo(videoPath);
+            DeleteSystemAudioIfExists(audio?.WavPath);
+        }
+    }
+
+    // 준비 도중 일부 출력이 생긴 경우 실제 유효성 확인 전에도 원본의 위치를 알립니다.
+    private string PreservedPreparationMessage() => _preservedPreparationVideoPath is null
+        ? string.Empty : $" 생성 중이던 원본은 보존했습니다: {_preservedPreparationVideoPath}";
+
+    // 중지 버튼을 기다리지 않고 녹화 프로세스의 예기치 않은 종료를 UI에 반영합니다.
+    private async Task ObserveRecordingCompletionAsync(FfmpegRecordingSession session)
+    {
+        var completion = await session.Completion.ConfigureAwait(false);
+        if (!completion.Unexpected) return;
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (ReferenceEquals(_recordingSession, session))
+                await StopRecordingAsync(unexpectedExit: true);
+        });
+    }
+
+    private sealed record StartedRecording(FfmpegRecordingSession Session, WasapiLoopbackRecordingSession? Audio);
 
     private void HideCaptureHistoryForRecording()
     {
@@ -379,9 +552,10 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 앱 종료 중에는 창을 다시 열지 않고 일반 중지 때만 캡처 목록을 복원합니다.
     private void RestoreCaptureHistoryAfterRecording()
     {
-        if (!_shouldRestoreCaptureHistoryAfterRecording)
+        if (_isRecordingOwnerClosing || !_shouldRestoreCaptureHistoryAfterRecording)
         {
             return;
         }
@@ -404,6 +578,7 @@ public sealed partial class RecordingPage : Page
     // 녹화 전 보이던 편집창을 각자의 표시 상태에 따라 복원합니다.
     private void RestoreImageEditorAfterRecording()
     {
+        if (_isRecordingOwnerClosing) return;
         VideoEditorWindow.RestoreAfterRecording();
         if (!_shouldRestoreImageEditorAfterRecording)
         {
@@ -414,8 +589,10 @@ public sealed partial class RecordingPage : Page
         _shouldRestoreImageEditorAfterRecording = false;
     }
 
+    // 일반 중지 때만 녹화 전 메인 창 표시 상태를 복원합니다.
     private void RestoreMainWindowAfterRecording()
     {
+        if (_isRecordingOwnerClosing) return;
         _mainWindowStateBeforeRecording?.RestoreIfNeeded();
         _mainWindowStateBeforeRecording = null;
     }
@@ -450,8 +627,8 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    // 정상 녹화와 오디오를 등록한 뒤 임시 파일을 정리하고 빈 타임라인에는 첫 캡처를 배치합니다.
-    private async Task StopRecordingAsync()
+    // 한 번만 세션 소유권을 가져와 정상 중지와 예기치 않은 종료의 결과를 처리합니다.
+    private async Task StopRecordingAsync(bool unexpectedExit = false)
     {
         if (_isBusy || _recordingSession is null)
         {
@@ -459,6 +636,7 @@ public sealed partial class RecordingPage : Page
         }
 
         var session = _recordingSession;
+        _stopFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _recordingSession = null;
         var systemAudioSession = _systemAudioSession;
         _systemAudioSession = null;
@@ -467,13 +645,12 @@ public sealed partial class RecordingPage : Page
             ? TimeSpan.Zero
             : systemAudioSession.StartedAtUtc - session.StartedAtUtc;
 
-        DisableRecordingEscapeStop();
-        CloseRecordingOverlay();
-        SetControls(isRecording: true, isBusy: true);
-        SetStatus("녹화를 중지하는 중입니다.");
-
         try
         {
+            DisableRecordingEscapeStop();
+            CloseRecordingOverlay();
+            SetControls(isRecording: true, isBusy: true);
+            SetStatus("녹화를 중지하는 중입니다.");
             var segment = await session.StopAsync(CancellationToken.None);
             await StopSystemAudioRecordingAsync(systemAudioSession, CancellationToken.None);
             RestoreMainWindowAfterRecording();
@@ -503,22 +680,37 @@ public sealed partial class RecordingPage : Page
             });
             AppServices.RecordingStore.DeleteIfExists(segment.VideoPath);
             DeleteSystemAudioIfExists(systemAudioPath);
-            await VideoEditorWindow.ShowAsync(asset.Id, insertIntoEmptyTimeline: true);
-            SetStatus("영상 목록에 보관했습니다. 영상 편집창에서 편집할 수 있습니다.");
+            if (!_isRecordingOwnerClosing)
+                await VideoEditorWindow.ShowAsync(asset.Id, insertIntoEmptyTimeline: true);
+            SetStatus(unexpectedExit
+                ? "녹화가 예기치 않게 종료되어 확보한 영상을 목록에 보관했습니다."
+                : "영상 목록에 보관했습니다. 영상 편집창에서 편집할 수 있습니다.");
         }
         catch (Exception ex)
         {
             await StopSystemAudioRecordingBestEffortAsync(systemAudioSession);
-            SetStatus($"녹화 등록을 완료하지 못했습니다. 원본은 삭제하지 않았습니다. {ex.Message}");
+            var outputDescription = session.HasOutputFrames
+                ? "확보한 원본은 삭제하지 않았습니다."
+                : "정상 영상 생성 여부를 확인하지 못했습니다. 생성 중이던 파일은 보존했습니다.";
+            SetStatus($"녹화 등록을 완료하지 못했습니다. {outputDescription} {ex.Message}");
         }
         finally
         {
-            await session.DisposeAsync();
-            _isEscapeStopQueued = false;
-            SetControls(isRecording: false, isBusy: false);
-            RestoreCaptureHistoryAfterRecording();
-            RestoreImageEditorAfterRecording();
-            RestoreMainWindowAfterRecording();
+            try
+            {
+                try { await session.DisposeAsync(); }
+                catch (Exception error) { SetStatus($"녹화 자원 정리를 완료하지 못했습니다. {error.Message}"); }
+                _isEscapeStopQueued = false;
+                SetControls(isRecording: false, isBusy: false);
+                RestoreCaptureHistoryAfterRecording();
+                RestoreImageEditorAfterRecording();
+                RestoreMainWindowAfterRecording();
+            }
+            finally
+            {
+                try { DetachRecordingOwner(); }
+                finally { _stopFinished.TrySetResult(); }
+            }
         }
     }
 
@@ -879,8 +1071,19 @@ public sealed partial class RecordingPage : Page
         _escapeStopHook = null;
     }
 
+    // 준비 중에는 후보 검사를 취소하고 녹화 중에는 기존 중지 절차를 한 번만 예약합니다.
     private bool TryStopRecordingFromEscape()
     {
+        if (_recordingPreparation is { } preparation)
+        {
+            if (_isEscapeStopQueued) return true;
+            _isEscapeStopQueued = true;
+            if (!DispatcherQueue.TryEnqueue(() =>
+            {
+                if (ReferenceEquals(_recordingPreparation, preparation)) preparation.Cancel();
+            })) _isEscapeStopQueued = false;
+            return _isEscapeStopQueued;
+        }
         if (_recordingSession is null || _isBusy || _isEscapeStopQueued)
         {
             return false;

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using EzShot.Core.Capture;
 using Microsoft.UI.Dispatching;
@@ -13,6 +14,7 @@ namespace EzShot.App.Overlays;
 public sealed partial class RecordingOverlayWindow : Window
 {
     private const int BorderThickness = 6;
+    private const uint WdaExcludeFromCapture = 0x00000011;
     private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
     private const int DwmWindowAttributeWindowCornerPreference = 33;
     private const int DwmWindowAttributeBorderColor = 34;
@@ -57,6 +59,7 @@ public sealed partial class RecordingOverlayWindow : Window
     private readonly nint _hwnd;
     private readonly DateTimeOffset _pulseStartedAt;
 
+    // 캡처에서 제외한 안내 테두리를 녹화 영역 안쪽에 구성합니다.
     public RecordingOverlayWindow(ScreenRect rect)
     {
         InitializeComponent();
@@ -66,14 +69,21 @@ public sealed partial class RecordingOverlayWindow : Window
         _pulseTimer = DispatcherQueue.CreateTimer();
         _pulseStartedAt = DateTimeOffset.UtcNow;
 
-        ConfigureWindow();
-        SetRegion(rect);
-
         Closed += RecordingOverlayWindow_Closed;
+        try
+        {
+            ConfigureWindow();
+            SetRegion(rect);
 
-        _pulseTimer.Interval = PulseFrameInterval;
-        _pulseTimer.Tick += PulseTimer_Tick;
-        _pulseTimer.Start();
+            _pulseTimer.Interval = PulseFrameInterval;
+            _pulseTimer.Tick += PulseTimer_Tick;
+            _pulseTimer.Start();
+        }
+        catch
+        {
+            Close();
+            throw;
+        }
     }
 
     public void ShowOverlay()
@@ -94,6 +104,7 @@ public sealed partial class RecordingOverlayWindow : Window
         ApplyPulseColor(CreateEasedPulseColor(DateTimeOffset.UtcNow));
     }
 
+    // 비활성 입력 통과 창에 캡처 제외 속성을 적용한 뒤 표시를 준비합니다.
     private void ConfigureWindow()
     {
         ExtendsContentIntoTitleBar = true;
@@ -114,11 +125,23 @@ public sealed partial class RecordingOverlayWindow : Window
         var currentStyle = GetExtendedWindowStyle(_hwnd);
         SetExtendedWindowStyle(_hwnd, currentStyle | WsExToolWindow | WsExNoActivate);
         ApplyDwmVisualCleanup();
+        ExcludeFromCapture();
         ApplyWindowStyleChanges();
 
         if (!SetWindowSubclass(_hwnd, _subclassProc, OverlaySubclassId, 0))
         {
             throw new InvalidOperationException("녹화 영역 표시 창을 마우스 입력 통과 창으로 설정하지 못했습니다.");
+        }
+    }
+
+    // 제외 설정이 실패하면 테두리가 녹화 영상에 섞이기 전에 시작을 중단합니다.
+    private void ExcludeFromCapture()
+    {
+        if (!SetWindowDisplayAffinity(_hwnd, WdaExcludeFromCapture))
+        {
+            throw new Win32Exception(
+                Marshal.GetLastWin32Error(),
+                "녹화 영역 표시 테두리를 캡처에서 제외하지 못했습니다.");
         }
     }
 
@@ -164,13 +187,14 @@ public sealed partial class RecordingOverlayWindow : Window
             SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
     }
 
+    // 창 경계를 녹화 영역과 일치시켜 화면 가장자리에서도 테두리가 안쪽에 보이게 합니다.
     private static RectInt32 CreateOuterBounds(ScreenRect rect)
     {
         return new RectInt32(
-            rect.X - BorderThickness,
-            rect.Y - BorderThickness,
-            rect.Width + (BorderThickness * 2),
-            rect.Height + (BorderThickness * 2));
+            rect.X,
+            rect.Y,
+            rect.Width,
+            rect.Height);
     }
 
     private static RectInt32 CreateInnerRegionBounds(RectInt32 outerBounds)
@@ -355,6 +379,11 @@ public sealed partial class RecordingOverlayWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowRgn(nint hwnd, nint region, bool redraw);
+
+    // 화면에는 안내 창을 표시하고 운영체제 캡처에서는 그 뒤의 내용을 사용합니다.
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
 
     [DllImport("gdi32.dll", SetLastError = true)]
     private static extern nint CreateRectRgn(int left, int top, int right, int bottom);

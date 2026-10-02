@@ -186,9 +186,10 @@ public sealed partial class VideoEditorWindow
         _workspaceBusy = true;
         try
         {
+            CancelEffectInteraction(); CancelEffectEyedropper(); _selectedEffectId = null; _effectTool = null;
             Timeline.CancelInteraction();
             await SaveProjectAsync();
-            if (_editor.Project.Clips.Count > 0)
+            if (_editor.Project.HasContent)
                 await new VideoProjectStore(Path.Combine(_workspaceRoot, "Projects", $"{_editor.Project.ProjectId:N}.json"))
                     .SaveAsync(_editor.Project, _lifetime.Token);
             _editor = new VideoTimelineEditor(VideoTimelineProject.Create());

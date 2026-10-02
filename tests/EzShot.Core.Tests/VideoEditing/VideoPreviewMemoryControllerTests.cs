@@ -7,6 +7,66 @@ public sealed class VideoPreviewMemoryControllerTests
     private const long MiB = 1024L * 1024;
     private const long Total = 8 * 1024 * MiB;
 
+    // 효과 작업 공간을 필수 보호치에만 더하고 세션 반환 시 함께 해제합니다.
+    [Fact]
+    public async Task EffectScratchIsProtectedWithoutIncreasingNativeFrameLimit()
+    {
+        using var controller = Create(() => Healthy());
+        var session = await controller.RegisterSessionAsync(100 * MiB, true, scratchBytes: 400 * MiB);
+        Assert.Equal(800 * MiB + 128 * 1024, controller.Managed.OptionalReserveBytes);
+        Assert.Equal(512 * MiB, controller.Native.LimitBytes);
+        Assert.Equal(0, controller.Managed.UsedBytes);
+        session.Dispose();
+        Assert.Equal(0, controller.Managed.OptionalReserveBytes);
+    }
+
+    // 프레임만 들어가는 낮은 상한은 효과의 동시 작업 공간까지 확보하지 못하면 즉시 거절합니다.
+    [Fact]
+    public async Task EffectScratchRegistrationRejectsInsufficientBudgetImmediately()
+    {
+        using var controller = Create(() => Healthy());
+        await controller.SetPercentAsync(1);
+        var frame = controller.Managed.LimitBytes / 4;
+        var registering = controller.RegisterSessionAsync(frame, false, scratchBytes: frame * 4);
+        Assert.True(registering.IsCompleted);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => registering);
+        Assert.Equal(0, controller.Managed.OptionalReserveBytes);
+        Assert.Equal(0, controller.Managed.UsedBytes);
+    }
+
+    // 효과가 사용 중인 작업 공간 아래로 비율을 줄이려는 요청은 대기 없이 거절합니다.
+    [Fact]
+    public async Task RatioReductionIncludesEffectScratchInRequiredMinimum()
+    {
+        using var controller = Create(() => Healthy());
+        using var session = await controller.RegisterSessionAsync(12 * MiB, false, scratchBytes: 48 * MiB);
+        var before = controller.State;
+        var reducing = controller.SetPercentAsync(1);
+        Assert.True(reducing.IsCompleted);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reducing);
+        Assert.Equal(before, controller.State);
+        Assert.Equal(96 * MiB, controller.Managed.OptionalReserveBytes);
+    }
+
+    // 기존 호출은 효과 공간을 요구하지 않고 원래 네 프레임 계약을 그대로 보존합니다.
+    [Fact]
+    public async Task ExistingSessionSignatureKeepsFourFrameRequirement()
+    {
+        using var controller = Create(() => Healthy());
+        using var session = await controller.RegisterSessionAsync(16 * MiB, false, CancellationToken.None);
+        Assert.Equal(64 * MiB, controller.Managed.OptionalReserveBytes);
+    }
+
+    // 음수나 합산 불가능한 효과 작업 크기를 등록 전에 거절합니다.
+    [Theory]
+    [InlineData(-1)] [InlineData(long.MaxValue)]
+    public async Task RejectsInvalidEffectScratchBeforeRegistration(long scratch)
+    {
+        using var controller = Create(() => Healthy());
+        await Assert.ThrowsAnyAsync<ArgumentOutOfRangeException>(() => controller.RegisterSessionAsync(MiB, true, scratchBytes: scratch));
+        Assert.Equal(0, controller.Managed.OptionalReserveBytes);
+    }
+
     // 100% 설정에서도 물리 메모리 안전 여유를 남긴 유효 상한만 할당에 사용합니다.
     [Fact]
     public async Task FullPercentStillPreservesPhysicalSafetyReserve()

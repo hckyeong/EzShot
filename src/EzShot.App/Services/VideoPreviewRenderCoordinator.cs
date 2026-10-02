@@ -26,19 +26,77 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
     private bool _disposed, _prefetchDisabled;
     private VideoPreviewCacheWindow _window;
     private long _rendered;
+    private int _interactionPauses;
+    private bool _initialInteractionPause;
     public Task Completion => _worker;
     public long RenderedFrames => Interlocked.Read(ref _rendered);
     public VideoPreviewRenderPlan Plan => _plan;
 
     // 불변 렌더 계획을 적용하고 UI와 독립적인 작업자를 시작합니다.
     public VideoPreviewRenderCoordinator(VideoPreviewRenderPlan plan, VideoPreviewFrameCache cache,
-        Func<TimeSpan, Memory<byte>, CancellationToken, Task> render)
+        Func<TimeSpan, Memory<byte>, CancellationToken, Task> render, bool startPaused = false)
     {
         _plan = plan; _cache = cache; _render = render;
+        _initialInteractionPause = startPaused;
+        _interactionPauses = startPaused ? 1 : 0;
         _policy = new VideoPreviewCachePolicy(cache.Budget.LimitBytes);
         _cache.ApplyPlan(plan);
         _cache.Budget.AvailabilityChanged += OnAvailabilityChanged;
         _worker = Task.Run(WorkAsync);
+    }
+
+    // 중첩 조작이 모두 끝날 때까지 선택 렌더를 멈추고 진행 중 선택 작업을 취소합니다.
+    public IDisposable AcquireInteractionPause()
+    {
+        CancellationTokenSource? cancellation;
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _interactionPauses++;
+            RemoveOptionalReservationsLocked();
+            cancellation = _active is { Optional: true } active ? active.Cancellation : null;
+        }
+        CancelSafely(cancellation);
+        return new InteractionPause(this);
+    }
+
+    // 보류 직전에 실행된 선택 렌더가 취소와 버퍼 반환을 마칠 때까지 기다립니다.
+    public Task WaitForInteractionPauseAsync(CancellationToken token = default)
+    {
+        lock (_sync)
+            return (_active is { Optional: true } active ? active.Finished.Task : Task.CompletedTask).WaitAsync(token);
+    }
+
+    // 생성 시 보류를 일반 조작 임대로 넘긴 뒤 한 번만 해제합니다.
+    public void ReleaseInitialInteractionPause()
+    {
+        lock (_sync)
+        {
+            if (!_initialInteractionPause) return;
+            _initialInteractionPause = false;
+            ReleaseInteractionPauseLocked();
+        }
+        _signal.Writer.TryWrite(0);
+    }
+
+    // 마지막 임대 반환만 선택 작업을 다시 예약하도록 작업자를 깨웁니다.
+    private void ReleaseInteractionPause()
+    {
+        lock (_sync) ReleaseInteractionPauseLocked();
+        _signal.Writer.TryWrite(0);
+    }
+
+    // 메모리 압박 중지와 독립된 조작 보류 수를 감소시킵니다.
+    private void ReleaseInteractionPauseLocked()
+    {
+        if (_interactionPauses > 0 && --_interactionPauses == 0) _budgetBlocked = false;
+    }
+
+    private sealed class InteractionPause(VideoPreviewRenderCoordinator owner) : IDisposable
+    {
+        private VideoPreviewRenderCoordinator? _owner = owner;
+        // 중복 반환에도 조작 보류를 정확히 한 번 해제합니다.
+        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.ReleaseInteractionPause();
     }
 
     // 정확한 시각의 캐시 임대를 반환하고 없는 프레임은 한 번만 예약합니다.
@@ -166,7 +224,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         var paused = _cache.Budget.OptionalAllocationsPaused;
         if (paused) Volatile.Write(ref _optionalPauseObserved, 1);
         else if (Interlocked.Exchange(ref _optionalPauseObserved, 0) != 0) _budgetBlocked = false;
-        if (paused || !_cache.HasMetadataCapacity)
+        if (paused || _interactionPauses > 0 || !_cache.HasMetadataCapacity)
         {
             RemoveOptionalReservationsLocked();
             return;
@@ -257,7 +315,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                         while (_queue.TryDequeue(out var item, out _))
                         {
                             if (item.Version != item.Job.Version || !_pending.TryGetValue(item.Job.Key, out var current) || !ReferenceEquals(current, item.Job)) continue;
-                            if (current.Optional && (_cache.Budget.OptionalAllocationsPaused || !_cache.HasMetadataCapacity))
+                            if (current.Optional && (_interactionPauses > 0 || _cache.Budget.OptionalAllocationsPaused || !_cache.HasMetadataCapacity))
                             { _cursor = Math.Min(_cursor, current.Key.FrameIndex); _pending.Remove(current.Key); continue; }
                             if (!current.Optional && current.Waiters.All(w => w.Completion.Task.IsCompleted))
                             { _pending.Remove(current.Key); continue; }
@@ -301,15 +359,16 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                 if (buffer is null)
                 {
                     bool nearby;
-                    lock (_sync) nearby = job.Optional && !_cache.Budget.OptionalAllocationsPaused &&
+                    lock (_sync) nearby = job.Optional && _interactionPauses == 0 && !_cache.Budget.OptionalAllocationsPaused &&
                         _cache.Count < VideoPreviewFrameCache.MaximumEntries && _window.Contains(job.Key.FrameIndex) && _nearReclaims.Add(job.Key.FrameIndex);
                     if (nearby && _cache.TryReclaimForPrefetch(_plan.Profile.FrameBytes))
                         buffer = await _cache.RentAsync(checked((int)_plan.Profile.FrameBytes), true, job.Cancellation!.Token).ConfigureAwait(false);
                     lock (_sync) optional = job.Optional;
                     if (buffer is null && !optional) buffer = await _cache.RentAsync(checked((int)_plan.Profile.FrameBytes), false, job.Cancellation!.Token).ConfigureAwait(false);
                 }
-                lock (_sync) optional = job.Optional;
-                if (buffer is not null && optional && (_cache.Budget.OptionalAllocationsPaused || !_cache.HasMetadataCapacity))
+                bool optionalBlocked;
+                lock (_sync) optionalBlocked = job.Optional && (_interactionPauses > 0 || _cache.Budget.OptionalAllocationsPaused || !_cache.HasMetadataCapacity);
+                if (buffer is not null && optionalBlocked)
                 {
                     _cache.Return(buffer);
                     buffer = null;
@@ -371,6 +430,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                 else waiter.Completion.TrySetException(failure ?? new InvalidOperationException("미리보기 프레임 작업 공간을 확보하지 못했습니다."));
             }
             result?.Dispose();
+            job.Finished.TrySetResult();
             result = null;
             buffer = null;
         }
@@ -396,6 +456,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         public bool Optional = true;
         public int Version;
         public CancellationTokenSource? Cancellation;
+        public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class Waiter

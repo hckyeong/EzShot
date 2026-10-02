@@ -103,7 +103,7 @@ public sealed partial class UnitRegionSelectionWindow : Window
     {
     }
 
-    // 기존 탐지와 창 설정을 유지하며 선택적 탐지기와 실행 진단을 구성합니다.
+    // 선택적 탐지기와 실행 진단을 구성하고 창 준비 실패 시 자원을 정리합니다.
     public UnitRegionSelectionWindow(UnitRegionDetectionService detectionService,
         ScrollCaptureTargetResolver? resolver, ScrollCaptureDiagnosticSession? diagnostics)
     {
@@ -180,7 +180,7 @@ public sealed partial class UnitRegionSelectionWindow : Window
         return _completion.Task;
     }
 
-    // 투명한 비활성 최상위 테두리 창 스타일을 적용합니다.
+    // 원격 화면에도 보이도록 기본 표시 속성을 유지하며 입력 통과 테두리 창을 준비합니다.
     private void ConfigureWindow()
     {
         ExtendsContentIntoTitleBar = true;
@@ -923,14 +923,14 @@ public sealed partial class UnitRegionSelectionWindow : Window
         }
     }
 
-    // 후보 경계보다 테두리 두께만큼 큰 오버레이 창 경계를 만듭니다.
+    // 창 경계를 후보 영역과 일치시켜 화면 가장자리에서도 테두리를 안쪽에 표시합니다.
     private static RectInt32 CreateOuterBounds(ScreenRect rect)
     {
         return new RectInt32(
-            rect.X - BorderThickness,
-            rect.Y - BorderThickness,
-            rect.Width + (BorderThickness * 2),
-            rect.Height + (BorderThickness * 2));
+            rect.X,
+            rect.Y,
+            rect.Width,
+            rect.Height);
     }
 
     // 외곽선 창에서 비워 둘 내부 사각형을 계산합니다.

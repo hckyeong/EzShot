@@ -14,7 +14,11 @@ public sealed class FfmpegRecordingDiagnosticsStore
     };
 
     private readonly string _path;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Gates =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _gate;
 
+    // 같은 파일을 사용하는 저장소들의 읽기와 쓰기를 직렬화합니다.
     public FfmpegRecordingDiagnosticsStore(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -23,10 +27,20 @@ public sealed class FfmpegRecordingDiagnosticsStore
         }
 
         _path = path;
+        _gate = Gates.GetOrAdd(Path.GetFullPath(path), _ => new SemaphoreSlim(1, 1));
     }
 
+    // 쓰기 도중 불완전한 JSON을 읽지 않도록 동일한 잠금을 사용합니다.
     public async Task<IReadOnlyList<FfmpegRecordingDiagnostics>> ReadAsync(
         CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { return await ReadCoreAsync(cancellationToken).ConfigureAwait(false); }
+        finally { _gate.Release(); }
+    }
+
+    // 잠금 소유자가 저장된 진단 목록을 읽습니다.
+    private async Task<IReadOnlyList<FfmpegRecordingDiagnostics>> ReadCoreAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(_path))
         {
@@ -42,17 +56,21 @@ public sealed class FfmpegRecordingDiagnosticsStore
         return entries ?? [];
     }
 
+    // 진단을 경로 마스킹한 뒤 최근 열 건을 직렬화해 저장합니다.
     public async Task AddAsync(
         FfmpegRecordingDiagnostics diagnostics,
         CancellationToken cancellationToken = default)
     {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
         var parent = Path.GetDirectoryName(_path);
         if (!string.IsNullOrWhiteSpace(parent))
         {
             Directory.CreateDirectory(parent);
         }
 
-        var entries = (await ReadAsync(cancellationToken).ConfigureAwait(false)).ToList();
+        var entries = (await ReadCoreAsync(cancellationToken).ConfigureAwait(false)).ToList();
         entries.Add(diagnostics with
         {
             StderrTail = TruncateTail(MaskSensitivePaths(diagnostics.StderrTail))
@@ -66,6 +84,8 @@ public sealed class FfmpegRecordingDiagnosticsStore
         await using var stream = File.Create(_path);
         await JsonSerializer.SerializeAsync(stream, entries, JsonOptions, cancellationToken)
             .ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
     }
 
     private static string TruncateTail(string value)

@@ -59,15 +59,17 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void RecordingOverlayWindow_Places_Single_Ring_Outside_Selected_Region()
+    // 전체 모니터와 음수 좌표의 모니터에서도 안내 창이 녹화 경계 밖으로 확장되지 않습니다.
+    public void RecordingOverlayWindow_Places_Single_Ring_Inside_Selected_Region()
     {
         var code = File.ReadAllText(FindAppFilePath("Overlays", "RecordingOverlayWindow.xaml.cs"));
 
-        Assert.Contains("CreateOuterBounds", code);
-        Assert.Contains("rect.X - BorderThickness", code);
-        Assert.Contains("rect.Y - BorderThickness", code);
-        Assert.Contains("rect.Width + (BorderThickness * 2)", code);
-        Assert.Contains("rect.Height + (BorderThickness * 2)", code);
+        var bounds = ExtractMethod(code, "private static RectInt32 CreateOuterBounds");
+        Assert.Contains("rect.X,", bounds);
+        Assert.Contains("rect.Y,", bounds);
+        Assert.Contains("rect.Width,", bounds);
+        Assert.Contains("rect.Height);", bounds);
+        Assert.DoesNotContain("BorderThickness", bounds);
     }
 
     [Fact]
@@ -108,12 +110,20 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
-    public void RecordingOverlayWindow_Does_Not_Use_DisplayAffinity_Or_Fullscreen_Transparent_Window()
+    // 캡처 제외 설정 실패를 숨기지 않고 안내 창이 처음 표시되기 전에 설정합니다.
+    public void RecordingOverlayWindow_Excludes_Border_From_Capture_Before_Showing()
     {
         var code = File.ReadAllText(FindAppFilePath("Overlays", "RecordingOverlayWindow.xaml.cs"));
+        var configure = ExtractMethod(code, "private void ConfigureWindow");
+        var exclude = ExtractMethod(code, "private void ExcludeFromCapture");
+        var constructor = ExtractMethod(code, "public RecordingOverlayWindow");
 
-        Assert.DoesNotContain("SetWindowDisplayAffinity", code);
-        Assert.DoesNotContain("WdaExcludeFromCapture", code);
+        Assert.Contains("WdaExcludeFromCapture = 0x00000011", code);
+        Assert.Contains("if (!SetWindowDisplayAffinity(_hwnd, WdaExcludeFromCapture))", exclude);
+        Assert.Contains("throw new Win32Exception", exclude);
+        AssertAppearsBefore(configure, "ExcludeFromCapture();", "ApplyWindowStyleChanges();");
+        AssertAppearsBefore(constructor, "ConfigureWindow();", "SetRegion(rect);");
+        Assert.Contains("Close();", constructor);
         Assert.DoesNotContain("WsExTransparent", code);
         Assert.DoesNotContain("WsExLayered", code);
         Assert.DoesNotContain("GetVirtualScreenBounds", code);
@@ -720,11 +730,14 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 요청 시작에 읽은 오디오 설정을 각 실제 녹화 시도에만 전달합니다.
     public void RecordingPage_Starts_System_Audio_Only_When_Setting_Is_On()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
 
-        Assert.Contains("AppServices.CurrentSettings.IncludeSystemAudio", code);
+        Assert.Contains("var settings = AppServices.CurrentSettings;", code);
+        Assert.Contains("settings.IncludeSystemAudio", code);
+        Assert.Contains("if (includeAudio) audio = await StartSystemAudioRecordingAsync(token);", code);
         Assert.Contains("StartSystemAudioRecordingAsync", code);
         Assert.Contains("AppServices.CreateSystemAudioRecorder()", code);
         Assert.Contains("_systemAudioSession", code);

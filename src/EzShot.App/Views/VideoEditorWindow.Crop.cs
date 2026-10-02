@@ -15,6 +15,7 @@ public sealed partial class VideoEditorWindow
     // 진행 중인 조작은 취소하고 컷 도구와 구분되는 단일 영상 자르기를 활성화합니다.
     private void SetCropMode(bool enabled)
     {
+        if (enabled) { CancelEffectInteraction(); _effectTool = null; _selectedEffectId = null; RefreshEffects(); }
         enabled = enabled && _ready && !_showingSource && !HasMultiplePlacementSelection;
         var changed = _cropMode != enabled;
         _cropMode = enabled;
@@ -82,5 +83,6 @@ public sealed partial class VideoEditorWindow
         }
         if (_placementPrepared) RefreshComposition();
         else DrawCompositionGuides();
+        QueueEffectDraft(CreateEffectPreviewProject(placements: _editor.Project.Placements.Select(p => gesture.Currents.FirstOrDefault(c => c.Id == p.Id) ?? p).ToArray()));
     }
 }

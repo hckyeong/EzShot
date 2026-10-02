@@ -6,7 +6,8 @@ namespace EzShot.Core.Tests.Recording;
 public sealed class RealtimeRecordingProfilePolicyTests
 {
     [Fact]
-    public void CreateOptions_Standard_Uses_Mf_With_PeakConstrainedVbr()
+    // 표준 프로필도 고정 후보 순서에서 NVIDIA를 우선합니다.
+    public void CreateOptions_Standard_Uses_Nvidia_With_PeakConstrainedVbr()
     {
         var supported = new HashSet<RealtimeRecordingEncoderKind>
         {
@@ -22,7 +23,7 @@ public sealed class RealtimeRecordingProfilePolicyTests
             useMediaFoundationHardwareEncoding: true);
 
         Assert.Equal(RecordingQualityProfile.Standard, options.Profile);
-        Assert.Equal(RealtimeRecordingEncoderKind.MediaFoundationH264, options.EncoderKind);
+        Assert.Equal(RealtimeRecordingEncoderKind.NvidiaH264, options.EncoderKind);
         Assert.Equal(RealtimeRecordingRateControlMode.PeakConstrainedVbr, options.RateControlMode);
         Assert.InRange(options.VideoBitrateBitsPerSecond, 10_000_000, 30_000_000);
         Assert.Equal(50_000_000, options.MaxVideoBitrateBitsPerSecond);
@@ -124,7 +125,7 @@ public sealed class RealtimeRecordingProfilePolicyTests
         50_000_000,
         RealtimeRecordingRateControlMode.PeakConstrainedVbr,
         75,
-        RealtimeRecordingEncoderKind.MediaFoundationH264)]
+        RealtimeRecordingEncoderKind.NvidiaH264)]
     [InlineData(
         RecordingQualityProfile.Game,
         29_859_840,
@@ -138,7 +139,7 @@ public sealed class RealtimeRecordingProfilePolicyTests
         20_000_000,
         RealtimeRecordingRateControlMode.PeakConstrainedVbr,
         65,
-        RealtimeRecordingEncoderKind.MediaFoundationH264)]
+        RealtimeRecordingEncoderKind.NvidiaH264)]
     [InlineData(
         RecordingQualityProfile.HighQuality,
         39_813_120,
@@ -146,6 +147,7 @@ public sealed class RealtimeRecordingProfilePolicyTests
         RealtimeRecordingRateControlMode.Quality,
         90,
         RealtimeRecordingEncoderKind.NvidiaH264)]
+    // 모든 프로필의 기존 품질 값과 공통 후보 우선순위를 확인합니다.
     public void CreateOptions_Uses_Profile_Rule_For_1080p_60Fps(
         RecordingQualityProfile profile,
         int expectedBitrate,
