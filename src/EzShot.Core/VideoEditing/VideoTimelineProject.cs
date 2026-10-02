@@ -15,7 +15,7 @@ public sealed record VideoProjectSettings(int Width = 1920, int Height = 1080,
 
 public sealed class VideoTimelineProject
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 7;
     public Guid ProjectId { get; }
     public int SchemaVersion { get; }
     public VideoProjectSettings Settings { get; }
@@ -23,6 +23,12 @@ public sealed class VideoTimelineProject
     public IReadOnlyList<VideoTimelineTrack> Tracks { get; }
     public IReadOnlyList<VideoPlacement> Placements { get; }
     public VideoCompositionView CompositionView { get; }
+    public IReadOnlyList<VideoEffect> Effects { get; }
+    public IReadOnlyList<VideoEffectTrack> EffectTracks { get; }
+    public IReadOnlyList<Guid> LayerOrder { get; }
+    public string BackgroundColor { get; }
+    public VideoCanvasBounds? RetainedCanvasBounds { get; }
+    [JsonIgnore] public bool HasContent => Clips.Count > 0 || Effects.Count > 0;
     public TimeSpan Playhead { get; }
     public double PixelsPerSecond { get; }
     [JsonIgnore] public VideoCanvasBounds CanvasBounds => VideoTimelineLayout.GetCanvasBounds(this);
@@ -33,7 +39,9 @@ public sealed class VideoTimelineProject
     public VideoTimelineProject(Guid projectId, int schemaVersion, VideoProjectSettings settings,
         IReadOnlyList<VideoTimelineClip> clips, TimeSpan playhead, double pixelsPerSecond,
         IReadOnlyList<VideoTimelineTrack>? tracks = null, IReadOnlyList<VideoPlacement>? placements = null,
-        VideoCompositionView? compositionView = null)
+        VideoCompositionView? compositionView = null, IReadOnlyList<VideoEffect>? effects = null,
+        IReadOnlyList<VideoEffectTrack>? effectTracks = null, string backgroundColor = "#FF000000",
+        VideoCanvasBounds? retainedCanvasBounds = null, IReadOnlyList<Guid>? layerOrder = null)
     {
         ProjectId = projectId;
         SchemaVersion = schemaVersion;
@@ -42,6 +50,12 @@ public sealed class VideoTimelineProject
         Tracks = Array.AsReadOnly((tracks ?? []).ToArray());
         Placements = Array.AsReadOnly((placements ?? []).ToArray());
         CompositionView = compositionView ?? new();
+        Effects = Array.AsReadOnly((effects ?? []).ToArray());
+        EffectTracks = Array.AsReadOnly((effectTracks ?? []).ToArray());
+        LayerOrder = Array.AsReadOnly((layerOrder ?? Tracks.Where(t => t is not null).Select(t => t.Id)
+            .Concat(EffectTracks.Where(t => t is not null).Select(t => t.Id)).ToArray()).ToArray());
+        BackgroundColor = backgroundColor;
+        RetainedCanvasBounds = retainedCanvasBounds;
         Playhead = playhead;
         PixelsPerSecond = pixelsPerSecond;
         if (schemaVersion == CurrentSchemaVersion && Clips.Count > 0 && Placements.Count > 0)
@@ -72,7 +86,8 @@ public static class VideoTimelineLayout
             VideoPlacementCrop.Validate(p.Crop);
             if (p.Crop is not null) _ = VideoPlacementCrop.GetFullBounds(p);
         }
-        if (placements.Length == 0) return new(0, 0, 0, 0);
+        if (placements.Length == 0) return project.HasContent
+            ? project.RetainedCanvasBounds ?? new(0, 0, project.Settings.Width, project.Settings.Height) : new(0, 0, 0, 0);
         var x = Math.Floor(placements.Min(p => p.X));
         var y = Math.Floor(placements.Min(p => p.Y));
         return new(x, y, EvenSize(Math.Ceiling(placements.Max(p => p.X + p.Width)) - x),
@@ -128,10 +143,22 @@ public static class VideoTimelineLayout
         catch (OverflowException ex) { throw new ArgumentException("원본 시각이 표현 가능한 범위를 벗어납니다.", ex); }
     }
     // 가장 늦게 끝나는 클립까지의 출력 시간을 계산한다.
-    public static TimeSpan GetDuration(VideoTimelineProject project) => OutputTime(project.RawDuration.Ticks, project.Settings.PlaybackSpeed);
-    // 출력 시각에 활성인 클립을 뒤쪽 트랙부터 반환한다.
+    public static TimeSpan GetDuration(VideoTimelineProject project) => TimeSpan.FromTicks(Math.Max(
+        OutputTime(project.RawDuration.Ticks, project.Settings.PlaybackSpeed).Ticks,
+        project.Effects.Count == 0 ? 0 : project.Effects.Max(e => e.End.Ticks)));
+    // 공통 레이어 순서에서 표시 중인 효과를 출력 프레임 기준으로 반환한다.
+    public static IReadOnlyList<VideoEffect> GetActiveEffects(VideoTimelineProject project, TimeSpan outputTime)
+    {
+        var n = project.Settings.FrameRateNumerator;
+        var d = project.Settings.FrameRateDenominator;
+        var frame = VideoEffectTiming.GetSampleFrame(outputTime, n, d);
+        return project.LayerOrder.Select(id => project.EffectTracks.FirstOrDefault(t => t.Id == id)).Where(t => t is { IsVisible: true }).SelectMany(t => project.Effects.Where(e =>
+            e.TrackId == t!.Id && e.IsVisible && VideoEffectTiming.GetBoundaryFrame(e.Start, n, d) <= frame &&
+            frame < VideoEffectTiming.GetBoundaryFrame(e.End, n, d))).ToArray();
+    }
+    // 공통 레이어 순서에서 출력 시각에 활성인 영상만 아래부터 반환한다.
     public static IReadOnlyList<VideoTimelineClip> GetActiveClips(VideoTimelineProject project, TimeSpan outputTime) =>
-        project.Tracks.SelectMany(t => project.Clips.Where(c => c.TrackId == t.Id && GetClipStart(project, c) <= outputTime && outputTime < GetClipEnd(project, c))).ToArray();
+        project.LayerOrder.SelectMany(id => project.Clips.Where(c => c.TrackId == id && GetClipStart(project, c) <= outputTime && outputTime < GetClipEnd(project, c))).ToArray();
     // 원본 비율 유지 모드에서는 잘린 원본의 비율로 실제 영상 영역을 중앙 정렬한다.
     public static VideoPlacement GetContentBounds(VideoPlacement placement, int sourceWidth, int sourceHeight)
     {

@@ -19,8 +19,9 @@ internal sealed partial class VideoSmokeApplication
         var editorField = typeof(VideoEditorWindow).GetField("_editor", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var gestureField = typeof(VideoEditorWindow).GetField("_placementGesture", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var editor = new VideoTimelineEditor(VideoTimelineProject.Create());
-        editor.Insert(Guid.NewGuid(), TimeSpan.FromSeconds(5), TimeSpan.Zero, 200, 100, 100, 100);
-        editor.Insert(Guid.NewGuid(), TimeSpan.FromSeconds(5), TimeSpan.Zero, 100, 100, 500, 300);
+        var assetId = originalProject.Clips.First().AssetId;
+        editor.Insert(assetId, TimeSpan.FromSeconds(5), TimeSpan.Zero, 200, 100, 100, 100);
+        editor.Insert(assetId, TimeSpan.FromSeconds(5), TimeSpan.Zero, 100, 100, 500, 300);
         var selected = editor.Project.Placements[0];
         try
         {

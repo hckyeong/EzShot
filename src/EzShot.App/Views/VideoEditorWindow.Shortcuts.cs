@@ -23,10 +23,13 @@ public sealed partial class VideoEditorWindow
         e.Handled = TryExecuteVideoShortcut(e.Key, modifiers, focused, e.KeyStatus.WasKeyDown);
     }
 
-    // 입력칸·드래그를 보호하고 Esc 자르기 종료와 반복 Delete 차단을 처리합니다.
+    // 입력칸의 편집 키를 보호하고 조각 클립보드·도구·이력을 처리하며 키 반복을 제한합니다.
     private bool TryExecuteVideoShortcut(VirtualKey key, VirtualKeyModifiers modifiers, DependencyObject? focused, bool isRepeat)
     {
         if (_dialogOpen || _closed || IsVideoShortcutInput(focused)) return false;
+        if (key == VirtualKey.Escape && _effectEyedropper is not null) { CancelEffectEyedropper(); return true; }
+        if (key == VirtualKey.Escape && (_effectGesture is not null || _effectTool is not null))
+        { SelectEffectTool(null); return true; }
         if (key == VirtualKey.Escape && (_placementGesture is not null || _marqueeStart is not null || _panStart is not null))
         { CancelPlacementInteraction(); return true; }
         if (key == VirtualKey.Escape && _cropMode) { SetCropMode(false); return true; }
@@ -39,17 +42,21 @@ public sealed partial class VideoEditorWindow
             (VirtualKey.Space, VirtualKeyModifiers.None) => "play",
             (VirtualKey.C, VirtualKeyModifiers.None) => "razor",
             (VirtualKey.V, VirtualKeyModifiers.None) => "select",
+            (VirtualKey.C, VirtualKeyModifiers.Control) when !IsInside(focused, VideoList) => "copy",
+            (VirtualKey.X, VirtualKeyModifiers.Control) when !IsInside(focused, VideoList) => "cut",
+            (VirtualKey.V, VirtualKeyModifiers.Control) when !IsInside(focused, VideoList) => "paste",
             (VirtualKey.K, VirtualKeyModifiers.Control) => "split",
             (VirtualKey.Z, VirtualKeyModifiers.Control) => "undo",
             (VirtualKey.Z, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift) => "redo",
             _ => null
         };
         if (action is null) return false;
-        if (!_ready || _closing || _workspaceBusy || Timeline.IsInteracting || _placementGesture is not null ||
+        if (!_ready || _closing || _workspaceBusy || Timeline.IsInteracting || _placementGesture is not null || _effectGesture is not null ||
             _panStart is not null || _placementReleasePending) return true;
         if (isRepeat && action is not ("undo" or "redo")) return true;
         switch (action)
         {
+            case "copy": case "cut": case "paste": _ = ExecuteTimelineClipboardAsync(action); break;
             case "delete-source": _ = DeleteSelectedAssetAsync(); break;
             case "play": Play_Click(this, new()); break;
             case "razor": SetRazor(true); break;

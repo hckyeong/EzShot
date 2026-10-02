@@ -5,6 +5,7 @@
     <ShareXSource>../../third_party/sharex-image-editor/src/ShareX.ImageEditor</ShareXSource>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\EzShot.Core\EzShot.Core.csproj" />
     <InternalsVisibleTo Include="EzShot.ImageEditing.ShareX.Tests" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
     <PackageReference Include="SkiaSharp.HarfBuzz" Version="3.119.4" />

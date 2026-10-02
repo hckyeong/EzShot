@@ -10,7 +10,7 @@ using Windows.Foundation;
 
 namespace EzShot.App.Views;
 
-public sealed record VideoTimelineRequest(string Action, Guid Id, TimeSpan Time, int? TrackIndex = null, bool? IsMuted = null, bool PreserveTime = false, Guid? TargetTrackId = null);
+public sealed record VideoTimelineRequest(string Action, Guid Id, TimeSpan Time, int? TrackIndex = null, bool? IsMuted = null, bool PreserveTime = false, Guid? TargetTrackId = null, bool? IsVisible = null, int? LayerIndex = null);
 
 public sealed partial class VideoTimelineControl : UserControl, IDisposable
 {
@@ -69,7 +69,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     private double Speed => _project.Settings.PlaybackSpeed;
     private double TotalSeconds => VideoTimelineLayout.GetDuration(_project).TotalSeconds;
 
-    // 편집 입력과 별개로 캐시 표시 층을 구성하고 전체 시간축에서 마우스 안내를 받습니다.
+    // 캐시 표시 층과 편집 입력을 구성하고 효과 행의 더블클릭과 마우스 안내를 받습니다.
     public VideoTimelineControl()
     {
         IsTabStop = true;
@@ -79,11 +79,13 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _canvas.Children.Add(_cacheOverlay);
         _canvas.Children.Add(_head);
         _canvas.Children.Add(_cutGuide);
+
         _scroll.ViewChanged += ScrollViewChanged;
         _scroll.LayoutUpdated += ApplyPendingZoom;
         SizeChanged += ControlSizeChanged;
         _canvas.PointerPressed += PointerPressedOnCanvas;
         _canvas.PointerMoved += PointerMovedOnCanvas;
+        _canvas.AddHandler(DoubleTappedEvent, new DoubleTappedEventHandler(DoubleTappedOnCanvas), true);
         _scroll.AddHandler(PointerEnteredEvent, new PointerEventHandler(PointerHoveredOnTimeline), true);
         _scroll.AddHandler(PointerMovedEvent, new PointerEventHandler(PointerHoveredOnTimeline), true);
         _scroll.AddHandler(PointerExitedEvent, new PointerEventHandler(PointerHoveredOnTimeline), true);
@@ -106,7 +108,8 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     public void SetProject(VideoTimelineProject project, Guid? selected)
     {
         if (_project.ProjectId != project.ProjectId || _project.Settings != project.Settings ||
-            !_project.Clips.SequenceEqual(project.Clips) || !_project.Tracks.SequenceEqual(project.Tracks))
+            !_project.Clips.SequenceEqual(project.Clips) || !_project.Tracks.SequenceEqual(project.Tracks) ||
+            !_project.Effects.SequenceEqual(project.Effects) || !_project.EffectTracks.SequenceEqual(project.EffectTracks) || !_project.LayerOrder.SequenceEqual(project.LayerOrder))
         {
             CancelInteraction();
             _pendingZoomOffset = null;
@@ -149,13 +152,19 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         ZoomChanged?.Invoke(this, PixelsPerSecond);
     }
 
-    // 새 콘텐츠 너비가 배치된 뒤 확대 기준점의 화면 위치를 복원합니다.
+    // 새 콘텐츠가 배치되면 펼친 드래그 행과 확대 기준점의 화면 위치를 복원합니다.
     private void ApplyPendingZoom(object? sender, object e)
     {
         if (_pendingVerticalOffset is { } vertical && Math.Abs(_scroll.ExtentHeight - _canvas.Height) <= 1)
         {
             _pendingVerticalOffset = null;
-            _scroll.ChangeView(null, Math.Clamp(vertical, 0, _scroll.ScrollableHeight), null, true);
+            var targetVertical = Math.Clamp(vertical, 0, _scroll.ScrollableHeight);
+            if (_layerDragAnchorPending)
+            {
+                _layerDragCoordinateOffset -= targetVertical - _scroll.VerticalOffset;
+                _layerDragAnchorPending = false;
+            }
+            _scroll.ChangeView(null, targetVertical, null, true);
         }
         if (_pendingZoomOffset is not { } requested || _applyingZoom || _unloaded) return;
         if (Math.Abs(_scroll.ExtentWidth - _canvas.Width) > 1) return;
@@ -195,7 +204,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     // 컨트롤 크기가 바뀌면 현재 화면에 해당하는 클립 표시를 갱신합니다.
     private void ControlSizeChanged(object sender, SizeChangedEventArgs e) => Render();
 
-    // 편집창 종료 시 시간축 이벤트·콜백과 캐시 표시 구간까지 해제합니다.
+    // 편집창 종료 시 더블클릭을 포함한 시간축 이벤트·콜백과 캐시 표시 구간을 해제합니다.
     public void Dispose()
     {
         if (_disposed) return;
@@ -210,6 +219,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         Unloaded -= ControlUnloaded;
         _canvas.PointerPressed -= PointerPressedOnCanvas;
         _canvas.PointerMoved -= PointerMovedOnCanvas;
+        _canvas.RemoveHandler(DoubleTappedEvent, new DoubleTappedEventHandler(DoubleTappedOnCanvas));
         _scroll.RemoveHandler(PointerEnteredEvent, new PointerEventHandler(PointerHoveredOnTimeline));
         _scroll.RemoveHandler(PointerMovedEvent, new PointerEventHandler(PointerHoveredOnTimeline));
         _scroll.RemoveHandler(PointerExitedEvent, new PointerEventHandler(PointerHoveredOnTimeline));
@@ -222,7 +232,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _canvas.Drop -= AssetDropped;
         AssetName = null; AssetDuration = null; AssetHasAudio = null;
         AssetThumbnail = null; AssetWaveform = null; WaveformSlice = null;
-        Requested = null; TrimPreviewRequested = null; ZoomChanged = null; VisibleAssetsChanged = null;
+        Requested = null; TrimPreviewRequested = null; ZoomChanged = null; VisibleAssetsChanged = null; EffectsCollapsedChanged = null;
         _visuals.Children.Clear();
         ReleaseCacheBars();
         _cachedRanges = [];
@@ -247,9 +257,19 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _interactionVersion++;
         _operation = null;
         _pressedClip = null;
+        _pressedEffect = null;
+        _effectTargetTrackId = null;
+        _effectInsertionIndex = null;
+        _effectDropValid = false;
+        _effectToolTip.IsOpen = false;
+        ToolTipService.SetToolTip(_canvas, null);
         _pressedTrack = null;
         _moveTargetTrackId = null;
         _moveTrackInsertionIndex = null;
+        if (_layerDragAnchorPending) _pendingVerticalOffset = null;
+        _layerDragAnchorPending = false;
+        _layerDragMinimumHeight = 0;
+        _layerDragCoordinateOffset = 0;
         _assetDrag = null;
         _dragging = false;
         _pointerId = null;
@@ -260,18 +280,20 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         if (!_unloaded) Render();
     }
 
-    // 보이는 트랙과 눈금을 그리고 같은 시간 좌표로 캐시 구간과 편집 안내를 정렬합니다.
+    // 트랙·눈금·캐시와 같은 행 삽입 또는 새 레이어 안내를 동일한 시간 좌표로 그립니다.
     private void Render()
     {
         if (_unloaded) return;
         _visuals.Children.Clear();
         var visibleAssets = new HashSet<Guid>();
         var draggedLength = _assetDrag is not null ? _assetDuration.TotalSeconds / Speed
+            : _pressedEffect is { } effect ? (effect.End - effect.Start).TotalSeconds
             : _pressedClip is null ? 0 : VideoTimelineLayout.GetClipDuration(_project, _pressedClip).TotalSeconds;
         var extent = _dragging ? Math.Max(TotalSeconds, _target + draggedLength) : TotalSeconds;
         _canvas.Width = HeaderWidth + Math.Max(VisibleWidth, Math.Min(16_000_000, extent * PixelsPerSecond + 120));
         _canvas.Height = Math.Max(158, RulerHeight + Math.Max(84, _rows.Height) + 24 +
             (_dragging && _operation == "move" && _moveTrackInsertionIndex == 0 ? 84 : 0));
+        _canvas.Height = Math.Max(_canvas.Height, _layerDragMinimumHeight);
         var left = _scroll.HorizontalOffset + HeaderWidth;
         var right = left + VisibleWidth;
         var top = _scroll.VerticalOffset;
@@ -282,7 +304,8 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _waveformRequests = [];
         for (var row = first; row <= last; row++)
         {
-            var track = _project.Tracks[_project.Tracks.Count - 1 - row];
+            if (_rows.Items[row].Kind != VideoTimelineRowKind.Video) continue;
+            var track = _project.Tracks.First(track => track.Id == _rows.Items[row].TrackId);
             _rowTop = _rows.Top(row);
             var audioHeight = _rows.RowHeight(row) - 68;
             AddRectangle(left, _rowTop + 28, VisibleWidth, _rows.RowHeight(row) - 6, Brush(34, 34, 37));
@@ -316,13 +339,29 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
                 }
             }
         }
-        if (_project.Clips.Count == 0)
+        RenderEffects(left, right);
+        if (!_project.HasContent)
             AddLabel("오른쪽 영상 목록에서 영상을 끌어 놓으세요", left + 24, top + 62, VisibleWidth - 40, 14);
-        if (_dragging)
+        if (_dragging && _pointerPoint.Y + _scroll.VerticalOffset >= RulerHeight + _rows.Top(0))
         {
-            if (_assetDrag is not null || _operation == "reorder-track")
+            if (_assetDrag is { } inserting && _moveTargetTrackId is { } insertionTrack)
             {
-                var insertionRow = _project.Tracks.Count - _targetTrackIndex;
+                var row = _rows.FindTrack(insertionTrack);
+                var y = _rows.Top(row);
+                var x = HeaderWidth + _target * PixelsPerSecond;
+                var width = Math.Max(1, draggedLength * PixelsPerSecond);
+                var leftEdge = Math.Max(left, x);
+                var shownWidth = Math.Min(x + width, right) - leftEdge;
+                if (shownWidth > 0)
+                {
+                    AddRectangle(leftEdge, y + 28, shownWidth, 56, GetAssetBrush(inserting)).Opacity = .55;
+                    AddRectangle(leftEdge, y + 90, shownWidth, Math.Max(16, _rows.RowHeight(row) - 68), GetAssetBrush(inserting)).Opacity = .55;
+                }
+                if (x >= left && x <= right) AddRectangle(x, y + 28, 3, _rows.RowHeight(row) - 6, Brush(255, 214, 100));
+            }
+            else if (_assetDrag is not null || (_operation == "reorder-layer" && !_effectsCollapsed))
+            {
+                var insertionRow = _rows.Count - _targetTrackIndex;
                 AddRectangle(left, RulerHeight + _rows.Top(insertionRow), VisibleWidth, 3, Brush(255, 214, 100));
                 if (_assetDrag is not null)
                 {
@@ -335,8 +374,8 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
             else if (_pressedClip is { } moving)
             {
                 var row = _operation == "move" && _moveTrackInsertionIndex is { } insertionIndex
-                    ? _project.Tracks.Count - insertionIndex
-                    : _project.Tracks.Reverse().ToList().FindIndex(t => t.Id == (_operation == "move" ? _moveTargetTrackId ?? moving.TrackId : moving.TrackId));
+                    ? _rows.Count - insertionIndex
+                    : _rows.FindTrack(_operation == "move" ? _moveTargetTrackId ?? moving.TrackId : moving.TrackId);
                 var y = _rows.Top(row);
                 if (_operation == "move")
                 {
@@ -356,13 +395,15 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         // 헤더는 가로 스크롤을 상쇄하고 눈금은 세로 스크롤을 상쇄합니다.
         for (var row = first; row <= last; row++)
         {
-            var track = _project.Tracks[_project.Tracks.Count - 1 - row];
+            if (_rows.Items[row].Kind != VideoTimelineRowKind.Video) continue;
+            var track = _project.Tracks.First(track => track.Id == _rows.Items[row].TrackId);
             var y = RulerHeight + _rows.Top(row);
             AddRectangle(_scroll.HorizontalOffset, y, HeaderWidth, _rows.RowHeight(row), Brush(40, 40, 44));
             AddLabel(track.Name, _scroll.HorizontalOffset + 10, y + 12, HeaderWidth - 20, 12);
             AddLabel(TrackHasAudio(track.Id) ? (_expandedAudioTracks.Contains(track.Id) ? "▾ 접기" : "▸ 펼치기") : "오디오 없음", _scroll.HorizontalOffset + 8, y + 39, 65, 11);
             AddLabel(track.IsMuted ? "음소거 켜짐" : "음소거 꺼짐", _scroll.HorizontalOffset + 72, y + 39, 66, 11);
         }
+
         AddRectangle(_scroll.HorizontalOffset, top, VisibleWidth + HeaderWidth, RulerHeight, Brush(27, 27, 29));
         RenderTimeRuler(left, right, extent);
         RenderCachedFrames();
@@ -454,8 +495,8 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     private (VideoTimelineClip? Clip, double Start) HitClip(double seconds, double y)
     {
         var row = _rows.Hit(y - RulerHeight);
-        if (row < 0 || y - RulerHeight - _rows.Top(row) >= _rows.RowHeight(row) - 6) return (null, 0);
-        var track = _project.Tracks[_project.Tracks.Count - 1 - row];
+        if (row < 0 || _rows.Items[row].Kind != VideoTimelineRowKind.Video || y - RulerHeight - _rows.Top(row) >= _rows.RowHeight(row) - 6) return (null, 0);
+        var track = _project.Tracks.First(track => track.Id == _rows.Items[row].TrackId);
         foreach (var clip in _trackClips.GetValueOrDefault(track.Id) ?? [])
         {
             var start = VideoTimelineLayout.GetClipStart(_project, clip).TotalSeconds;
@@ -473,11 +514,12 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         Focus(FocusState.Pointer);
         _pressPoint = _pointerPoint = e.GetCurrentPoint(_scroll).Position;
         var time = Math.Clamp((pointer.Position.X - HeaderWidth) / PixelsPerSecond, 0, TotalSeconds);
+        if (PressEffect(e, pointer.Position, time)) return;
         var hit = HitClip(time, pointer.Position.Y);
         var row = _rows.Hit(pointer.Position.Y - RulerHeight);
-        if (_pressPoint.X < HeaderWidth && _pressPoint.Y >= RulerHeight && row >= 0 && row < _project.Tracks.Count)
+        if (_pressPoint.X < HeaderWidth && _pressPoint.Y >= RulerHeight && row >= 0 && _rows.Items[row].Kind == VideoTimelineRowKind.Video)
         {
-            var track = _project.Tracks[_project.Tracks.Count - 1 - row];
+            var track = _project.Tracks.First(track => track.Id == _rows.Items[row].TrackId);
             if (pointer.Position.Y - RulerHeight - _rows.Top(row) is >= 30 and < 62)
             {
                 if (_pressPoint.X < 70) ToggleTrackAudio(track.Id);
@@ -486,7 +528,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
                 return;
             }
             _pressedTrack = track.Id;
-            _operation = "reorder-track";
+            _operation = "reorder-layer";
             if (_canvas.CapturePointer(e.Pointer)) _pointerId = e.Pointer.PointerId;
             else CancelInteraction();
             e.Handled = true;
@@ -550,17 +592,17 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _pointerPoint = e.GetCurrentPoint(_scroll).Position;
         if (_operation == "seek") RequestSeek((_pointerPoint.X + _scroll.HorizontalOffset - HeaderWidth) / PixelsPerSecond);
         if (_dragging) UpdateDragTarget();
-        var trackId = _pressedTrack;
-        var trackIndex = _targetTrackIndex;
-        var operation = _operation;
-        var wasDragging = _dragging;
         var clipRequest = CreateClipDragRequest();
+        var effectRequest = CreateEffectDragRequest();
+        var reorderRequest = CreateLayerReorderRequest();
         CancelInteraction();
-        if (wasDragging && operation == "reorder-track" && trackId is { } id)
+        if (reorderRequest is not null)
         {
-            var oldIndex = _project.Tracks.ToList().FindIndex(t => t.Id == id);
-            Requested?.Invoke(this, new(operation, id, TimeSpan.Zero,
-                Math.Clamp(trackIndex > oldIndex ? trackIndex - 1 : trackIndex, 0, _project.Tracks.Count - 1)));
+            Requested?.Invoke(this, reorderRequest);
+        }
+        else if (effectRequest is not null)
+        {
+            Requested?.Invoke(this, effectRequest);
         }
         else if (clipRequest is not null)
         {
@@ -575,12 +617,15 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         if (_operation is not null && _pointerId == e.Pointer.PointerId) CancelInteraction();
     }
 
-    // 세로 목적 트랙과 가로 시각을 계산하고 양끝 스냅 및 목적 트랙의 빈 공간을 적용합니다.
+    // 이동·신규 삽입의 목적 트랙과 시각을 계산하고 경계 스냅 및 해당 트랙의 빈 공간을 적용합니다.
     private void UpdateDragTarget()
     {
-        _targetTrackIndex = _project.Tracks.Count - _rows.NearestBoundary(_pointerPoint.Y + _scroll.VerticalOffset - RulerHeight);
-        if (_operation == "reorder-track") { Render(); return; }
-        if (_operation == "move") UpdateMoveTrackTarget();
+        if (_operation?.StartsWith("effect-", StringComparison.Ordinal) == true) { UpdateEffectDragTarget(); return; }
+        ExpandEffectsForDrag();
+        if (_effectsCollapsed && _operation == "reorder-layer") { Render(); return; }
+        _targetTrackIndex = _rows.LayerBoundary(_rows.NearestBoundary(LayerDragY()));
+        if (_operation == "reorder-layer") { Render(); return; }
+        if (_operation == "move" || _assetDrag is not null) UpdateMoveTrackTarget();
         var seconds = (_pointerPoint.X + _scroll.HorizontalOffset - HeaderWidth) / PixelsPerSecond - (_operation == "move" ? _grabOffset : 0);
         _target = _operation is "trim-start" or "trim-end" ? seconds : Math.Max(0, seconds);
         if (SnapEnabled)
@@ -592,6 +637,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
                 positions.Add(VideoTimelineLayout.GetClipStart(_project, clip).TotalSeconds);
                 positions.Add(VideoTimelineLayout.GetClipEnd(_project, clip).TotalSeconds);
             }
+            positions.AddRange(_project.Effects.SelectMany(effect => new[] { effect.Start.TotalSeconds, effect.End.TotalSeconds }));
             var movingDuration = _assetDrag is not null ? _assetDuration.TotalSeconds / Speed
                 : _operation == "move" && _pressedClip is { } moving ? VideoTimelineLayout.GetClipDuration(_project, moving).TotalSeconds : 0;
             if (movingDuration > 0)
@@ -601,6 +647,8 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         }
         if (_pressedClip is { } movingClip && _operation == "move" && _moveTrackInsertionIndex is null)
             _target = ClampMoveTarget(movingClip, _target);
+        if (_assetDrag is not null && _moveTargetTrackId is { } insertTrack)
+            _target = VideoTimelineInsertion.GetPreviewTime(_project, insertTrack, _assetDuration, TimeSpan.FromSeconds(_target)).TotalSeconds;
         if (_pressedClip is { } pressed && _operation is "trim-start" or "trim-end")
         {
             var source = TrimSourceAtTarget(pressed, _operation, _target);
@@ -656,7 +704,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         if (!_dragging) { _autoScroll.Stop(); return; }
         var x = _pointerPoint.X;
         var y = _pointerPoint.Y;
-        var deltaX = _operation == "reorder-track" ? 0 : x < HeaderWidth + 28 ? -14 : x > VisibleWidth + HeaderWidth - 28 ? 14 : 0;
+        var deltaX = _operation == "reorder-layer" ? 0 : x < HeaderWidth + 28 ? -14 : x > VisibleWidth + HeaderWidth - 28 ? 14 : 0;
         var deltaY = y < RulerHeight + 24 ? -14 : y > _scroll.ViewportHeight - 28 ? 14 : 0;
         if (deltaX == 0 && deltaY == 0) return;
         _scroll.ChangeView(Math.Clamp(_scroll.HorizontalOffset + deltaX, 0, _scroll.ScrollableWidth),
@@ -674,16 +722,18 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         e.Handled = true;
     }
 
-    // 같은 편집창의 영상 목록에서 온 드래그만 삽입 후보로 표시합니다.
+    // 같은 편집창의 소스에 대해 기존 트랙 삽입 또는 새 트랙 추가 안내를 표시합니다.
     private void AssetDragOver(object sender, DragEventArgs e)
     {
         if (_assetDrag is null || _unloaded || !e.DataView.Contains(StandardDataFormats.Text))
         { e.AcceptedOperation = DataPackageOperation.None; return; }
+        if (e.GetPosition(_canvas).Y < RulerHeight + _rows.Top(0))
+        { e.AcceptedOperation = DataPackageOperation.None; _dragging = false; _autoScroll.Stop(); Render(); return; }
         e.AcceptedOperation = DataPackageOperation.Copy;
-        e.DragUIOverride.Caption = "타임라인에 삽입";
         _pointerPoint = e.GetPosition(_scroll);
         _dragging = true;
         UpdateDragTarget();
+        e.DragUIOverride.Caption = _moveTargetTrackId is null ? "새 트랙에 삽입" : "이 트랙의 빈 공간에 삽입";
         _autoScroll.Start();
         e.Handled = true;
     }
@@ -696,7 +746,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         Render();
     }
 
-    // 식별자 일치와 유효 드롭을 확인한 후 하나의 삽입 요청을 전달합니다.
+    // 비동기 원본 확인 동안 목적 트랙·시각을 고정하고 유효한 드롭만 하나의 삽입 요청으로 전달합니다.
     private async void AssetDropped(object sender, DragEventArgs e)
     {
         var deferral = e.GetDeferral();
@@ -708,16 +758,15 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         {
             _pointerPoint = e.GetPosition(_scroll);
             UpdateDragTarget();
-            var target = _target;
-            var trackIndex = _targetTrackIndex;
+            var request = CreateAssetInsertRequest();
             _dragging = false;
             _autoScroll.Stop();
-            if (asset is not null && e.DataView.Contains(StandardDataFormats.Text)
+            if (request is not null && asset is not null && e.DataView.Contains(StandardDataFormats.Text)
                 && await e.DataView.GetTextAsync() == $"EzShot.VideoAsset:{asset:D}"
                 && !_unloaded && version == _interactionVersion && _assetDrag == asset && _project.ProjectId == projectId)
             {
                 CancelInteraction();
-                Requested?.Invoke(this, new("insert", asset.Value, TimeSpan.FromSeconds(target), trackIndex));
+                Requested?.Invoke(this, request);
             }
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
@@ -743,11 +792,11 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         return rectangle;
     }
 
-    // 긴 이름은 화면 안에서 생략하고 표시 요소의 포인터 판정을 끕니다.
+    // 긴 이름과 여러 줄 텍스트를 한 줄로 제한하고 표시 요소의 포인터 판정을 끕니다.
     private void AddLabel(string text, double x, double y, double width, double size)
     {
         var label = new TextBlock { Text = text, FontSize = size, Foreground = Brush(229, 229, 232),
-            Width = Math.Max(1, width), TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
+            Width = Math.Max(1, width), MaxLines = 1, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
         Canvas.SetLeft(label, x); Canvas.SetTop(label, y); _visuals.Children.Add(label);
     }
 

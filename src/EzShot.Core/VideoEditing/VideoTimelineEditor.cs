@@ -1,6 +1,6 @@
 namespace EzShot.Core.VideoEditing;
 
-public sealed class VideoTimelineEditor
+public sealed partial class VideoTimelineEditor
 {
     private VideoTimelineProject project;
     private readonly Stack<VideoTimelineProject> undo = new();
@@ -54,6 +54,8 @@ public sealed class VideoTimelineEditor
                 end = (decimal)clip.Start.Ticks + VideoTimelineLayout.GetClipBaseDuration(clip).Ticks;
             }
         }
+        ValidateLayers(project);
+        ValidateEffects(project);
         _ = project.CanvasBounds;
         _ = VideoTimelineLayout.GetDuration(project);
     }
@@ -97,6 +99,19 @@ public sealed class VideoTimelineEditor
         tracks.Insert(index, track);
         var clip = new VideoTimelineClip(Guid.NewGuid(), assetId, TimeSpan.Zero, duration, TrackId: track.Id, PlacementId: placement.Id, Start: Position(at));
         return Commit(Copy(clips: project.Clips.Append(clip).ToArray(), tracks: tracks, placements: project.Placements.Append(placement).ToArray()));
+    }
+
+    // 기존 트랙의 빈 구간에 독립 화면 객체를 추가하고 이웃 클립·레이어 순서를 보존합니다.
+    public bool InsertIntoTrack(Guid assetId, TimeSpan duration, TimeSpan at, Guid trackId, double width, double height,
+        double? x = null, double? y = null)
+    {
+        var start = VideoTimelineInsertion.FindStart(project, trackId, duration, at);
+        var bounds = project.CanvasBounds;
+        var placement = new VideoPlacement(Guid.NewGuid(), x ?? bounds.X + (bounds.Width - width) / 2,
+            y ?? bounds.Y + (bounds.Height - height) / 2, width, height);
+        var clip = new VideoTimelineClip(Guid.NewGuid(), assetId, TimeSpan.Zero, duration,
+            TrackId: trackId, PlacementId: placement.Id, Start: start);
+        return Commit(Copy(clips: project.Clips.Append(clip).ToArray(), placements: project.Placements.Append(placement).ToArray()));
     }
 
     // 선택이 없는 호환 호출은 해당 시간의 첫 활성 클립을 분할한다.
@@ -174,7 +189,8 @@ public sealed class VideoTimelineEditor
     }
 
     // 트랙·시각·배치 참조를 한 번에 확정하며 다른 트랙의 분할 조각은 독립적으로 조절하게 한다.
-    private bool MoveClip(VideoTimelineClip clip, TimeSpan targetTime, Guid targetTrackId, IReadOnlyList<VideoTimelineTrack> tracks)
+    private bool MoveClip(VideoTimelineClip clip, TimeSpan targetTime, Guid targetTrackId, IReadOnlyList<VideoTimelineTrack> tracks,
+        IReadOnlyList<Guid>? layerOrder = null, bool preserveTime = false)
     {
         var placementId = clip.PlacementId;
         var placements = project.Placements;
@@ -184,10 +200,10 @@ public sealed class VideoTimelineEditor
             placements = placements.Append(placement).ToArray();
             placementId = placement.Id;
         }
-        var moved = clip with { Start = Position(targetTime), TrackId = targetTrackId, PlacementId = placementId };
+        var moved = clip with { Start = Position(targetTime, quantize: !preserveTime), TrackId = targetTrackId, PlacementId = placementId };
         var clips = project.Clips.Select(c => c.Id == clip.Id ? moved : c).ToArray();
         return Commit(Copy(clips: clips, placements: placements,
-            tracks: tracks.Where(t => t.Id != clip.TrackId || clips.Any(c => c.TrackId == t.Id)).ToArray()));
+            tracks: tracks.Where(t => t.Id != clip.TrackId || clips.Any(c => c.TrackId == t.Id)).ToArray(), layerOrder: layerOrder));
     }
 
     // 시작 트림만큼 절대 시작을 이동하고 이웃 위치를 보존한다.
@@ -288,7 +304,8 @@ public sealed class VideoTimelineEditor
         if (from.Count == 0) return false;
         to.Push(project);
         var state = from.Pop();
-        project = Copy(clips: state.Clips, tracks: state.Tracks, placements: state.Placements, settings: state.Settings);
+        project = Copy(clips: state.Clips, tracks: state.Tracks, placements: state.Placements, settings: state.Settings, effects: state.Effects, effectTracks: state.EffectTracks,
+            backgroundColor: state.BackgroundColor, retainedCanvasBounds: state.RetainedCanvasBounds, restoreBounds: true, layerOrder: state.LayerOrder);
         SetViewState(project.Playhead, project.PixelsPerSecond);
         return true;
     }
@@ -296,7 +313,9 @@ public sealed class VideoTimelineEditor
     private bool Commit(VideoTimelineProject next)
     {
         Validate(next);
-        if (project.Settings == next.Settings && project.Clips.SequenceEqual(next.Clips) && project.Tracks.SequenceEqual(next.Tracks) && project.Placements.SequenceEqual(next.Placements)) return false;
+        if (project.Settings == next.Settings && project.Clips.SequenceEqual(next.Clips) && project.Tracks.SequenceEqual(next.Tracks) && project.Placements.SequenceEqual(next.Placements) &&
+            project.Effects.SequenceEqual(next.Effects) && project.EffectTracks.SequenceEqual(next.EffectTracks) &&
+            project.BackgroundColor == next.BackgroundColor && project.RetainedCanvasBounds == next.RetainedCanvasBounds && project.LayerOrder.SequenceEqual(next.LayerOrder)) return false;
         undo.Push(project);
         redo.Clear();
         project = next;
@@ -306,9 +325,15 @@ public sealed class VideoTimelineEditor
     // 지정한 편집 속성만 바꾼 독립 스냅샷을 생성한다.
     private VideoTimelineProject Copy(IReadOnlyList<VideoTimelineClip>? clips = null, IReadOnlyList<VideoTimelineTrack>? tracks = null,
         IReadOnlyList<VideoPlacement>? placements = null, VideoProjectSettings? settings = null, VideoCompositionView? view = null,
-        TimeSpan? playhead = null, double? pixelsPerSecond = null) => new(project.ProjectId, project.SchemaVersion, settings ?? project.Settings,
+        TimeSpan? playhead = null, double? pixelsPerSecond = null, IReadOnlyList<VideoEffect>? effects = null,
+        IReadOnlyList<VideoEffectTrack>? effectTracks = null, string? backgroundColor = null,
+        VideoCanvasBounds? retainedCanvasBounds = null, bool restoreBounds = false, IReadOnlyList<Guid>? layerOrder = null) => new(project.ProjectId, project.SchemaVersion, settings ?? project.Settings,
             clips ?? project.Clips, playhead ?? project.Playhead, pixelsPerSecond ?? project.PixelsPerSecond, tracks ?? project.Tracks,
-            placements ?? project.Placements, view ?? project.CompositionView);
+            placements ?? project.Placements, view ?? project.CompositionView, effects ?? project.Effects,
+            effectTracks ?? project.EffectTracks, backgroundColor ?? project.BackgroundColor,
+            restoreBounds ? retainedCanvasBounds : clips is { Count: 0 } && project.Clips.Count > 0
+                ? project.CanvasBounds : retainedCanvasBounds ?? project.RetainedCanvasBounds,
+            layerOrder ?? SynchronizeLayers(tracks ?? project.Tracks, effectTracks ?? project.EffectTracks));
     // 기존 경계를 보존하고 일반 이동만 프레임에 맞추며 명시적인 정확한 분할 시각은 유지한다.
     private TimeSpan Position(TimeSpan time, bool quantize = true)
     {

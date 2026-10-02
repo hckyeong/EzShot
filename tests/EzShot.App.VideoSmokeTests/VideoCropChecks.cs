@@ -44,22 +44,22 @@ internal sealed partial class VideoSmokeApplication
             "화면 배율을 고려한 자르기 영역이 다릅니다.");
         Check(VideoPlacementCrop.GetFullBounds(cropped) == placement, "자르기로 영상 배율이나 원본 위치가 달라졌습니다.");
         await InvokeTask(window, "PreparePlacementFramesAsync", gesture);
+        await Get<Task>(window, "_effectDraftTask").WaitAsync(TimeSpan.FromSeconds(60));
         SetClipSpeedCheckField(window, "_placementPrepared", true);
-        Get<FrameworkElement>(window, "CompositionFrozen").Visibility = Visibility.Visible;
-        Get<FrameworkElement>(window, "CompositionFrozenBackdrop").Visibility = Visibility.Visible;
-        Get<FrameworkElement>(window, "PlayerElement").Visibility = Visibility.Collapsed;
         Invoke(window, "RefreshComposition");
-        var layer = ((IEnumerable)Get<object>(window, "_frozenLayers")).Cast<ITuple>().Single(item => (bool)item[2]!);
-        var image = (Image)layer[0]!;
-        var mask = ((RectangleGeometry)image.Clip).Rect;
-        Check(Math.Abs(image.Width - placement.Width * zoom) < .001 && Math.Abs(image.Height - placement.Height * zoom) < .001,
-            "자르기 프레임이 경계 크기로 축소됐습니다.");
-        Check(Math.Abs(mask.Width - cropped.Width * zoom) < .001 && Math.Abs(mask.X - placement.Width / 4 * zoom) < .001,
-            "고정된 프레임의 표시 경계가 다릅니다.");
+        var session = Get<object>(window, "_canvasInteraction");
+        Check(ReadInteractionPixels(window).Length > 0, "자르기의 실제 합성 타일이 준비되지 않았습니다.");
+        var center = ReadInteractionPixel(window, cropped.X + cropped.Width / 2, cropped.Y + cropped.Height / 2);
+        Check(center[3] == 255, "자른 영상 내부의 실제 합성 픽셀이 비어 있습니다.");
+        var mask = ((RectangleGeometry)Get<Canvas>(window, "InteractionSurface").Clip).Rect;
+        var bounds = Get<VideoCanvasBounds>(window, "_effectDraftBounds");
+        Check(mask.X == bounds.X && mask.Y == bounds.Y && mask.Width == bounds.Width && mask.Height == bounds.Height,
+            "자르기 타일의 표시 경계가 합성 캔버스와 다릅니다.");
         await CaptureLayoutAsync(window);
         File.Move(Path.Combine(Path.GetDirectoryName(Program.Report)!, "video-editor-layout.png"),
             Path.Combine(Path.GetDirectoryName(Program.Report)!, "video-canvas-crop.png"), true);
         Invoke(window, "CancelPlacementInteraction");
+        await CheckInteractionReleasedAsync(window, session);
         Check(editor.Project.Placements.SequenceEqual(original.Placements), "자르기 취소가 편집본을 바꿨습니다.");
         await InvokeTask(window, "ApplyPlacementAsync", cropped);
         await UntilAsync(() => Get<bool>(window, "_previewReady"), window);

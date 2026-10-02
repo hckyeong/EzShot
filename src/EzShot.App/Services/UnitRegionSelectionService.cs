@@ -1,5 +1,6 @@
 using EzShot.App.Overlays;
 using EzShot.Core.Capture;
+using WinRT.Interop;
 
 namespace EzShot.App.Services;
 
@@ -12,17 +13,24 @@ public static class UnitRegionSelectionService
         return result?.Candidate;
     }
 
-    // 메인 창을 숨긴 뒤 후보와 실제 입력 대상 정보를 함께 선택합니다.
+    // 후보와 입력 대상을 선택하고 선택 창의 합성 잔상이 사라진 뒤 반환합니다.
     public static async Task<UnitRegionSelectionResult?> SelectWithTargetAsync()
     {
         await AreaSelectionService.HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
 
         var detectionService = new UnitRegionDetectionService();
         var overlay = new UnitRegionSelectionWindow(detectionService);
-        return await overlay.SelectWithTargetAsync();
+        var hwnd = WindowNative.GetWindowHandle(overlay);
+        var result = await overlay.SelectWithTargetAsync();
+        if (result is not null)
+        {
+            await AreaSelectionService.WaitForSelectionOverlayToDisappearAsync(hwnd);
+        }
+
+        return result;
     }
 
-    // 안내판 없이 공통 HWND 선택 경로에 실행별 상세 진단을 연결합니다.
+    // 선택과 종료 후 합성 대기에 실행별 상세 진단을 연결합니다.
     public static async Task<UnitRegionSelectionResult?> SelectWithTargetAsync(ScrollCaptureDiagnosticSession diagnostics)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);
@@ -31,7 +39,14 @@ public static class UnitRegionSelectionService
         {
             await AreaSelectionService.HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
             var overlay = new UnitRegionSelectionWindow(new UnitRegionDetectionService(), resolver: null, diagnostics: diagnostics);
-            return await overlay.SelectWithTargetAsync();
+            var hwnd = WindowNative.GetWindowHandle(overlay);
+            var result = await overlay.SelectWithTargetAsync();
+            if (result is not null)
+            {
+                await AreaSelectionService.WaitForSelectionOverlayToDisappearAsync(hwnd);
+            }
+
+            return result;
         }
         catch (Exception exception)
         {
@@ -40,13 +55,20 @@ public static class UnitRegionSelectionService
         }
     }
 
-    // 스크롤 전용 탐지기를 사용해 창 신원과 실제 본문 경계를 함께 선택합니다.
+    // 스크롤 대상을 선택하고 선택 창의 합성 잔상이 사라진 뒤 반환합니다.
     public static async Task<ScrollCaptureTarget?> SelectScrollTargetAsync(ScrollCaptureTargetResolver resolver)
     {
         ArgumentNullException.ThrowIfNull(resolver);
         await AreaSelectionService.HideMainWindowForAreaSelectionAsync(AppServices.MainWindow);
 
         var overlay = new UnitRegionSelectionWindow(new UnitRegionDetectionService(), resolver);
-        return await overlay.SelectScrollTargetAsync();
+        var hwnd = WindowNative.GetWindowHandle(overlay);
+        var result = await overlay.SelectScrollTargetAsync();
+        if (result is not null)
+        {
+            await AreaSelectionService.WaitForSelectionOverlayToDisappearAsync(hwnd);
+        }
+
+        return result;
     }
 }

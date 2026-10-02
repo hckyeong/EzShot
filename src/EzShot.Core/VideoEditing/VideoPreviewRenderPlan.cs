@@ -28,10 +28,12 @@ public sealed class VideoPreviewRenderPlan
             throw new ArgumentException("미리보기 프로필이 허용 범위를 벗어납니다.");
         _projectId = project.ProjectId;
         Profile = new(width, height, project.Settings.FrameRateNumerator, project.Settings.FrameRateDenominator, divisor);
-        TotalFrames = Math.Max(1, FrameIndex(VideoTimelineLayout.GetDuration(project)));
+        TotalFrames = Math.Max(Math.Max(1, FrameIndex(VideoTimelineLayout.GetDuration(project))),
+            project.Effects.Count == 0 ? 0 : project.Effects.Max(e => EffectFrameIndex(e.End)));
         var clips = project.Tracks.SelectMany(t => project.Clips.Where(c => c.TrackId == t.Id)).ToArray();
         var entries = clips.Select(c => new
         {
+            TrackId = c.TrackId,
             Start = FrameIndex(VideoTimelineLayout.GetClipStart(project, c)),
             End = FrameIndex(VideoTimelineLayout.GetClipEnd(project, c)),
             Descriptor = JsonSerializer.Serialize(new
@@ -42,15 +44,27 @@ public sealed class VideoPreviewRenderPlan
                 Placement = project.Placements.Single(p => p.Id == c.PlacementId) with { Id = Guid.Empty }
             })
         }).ToArray();
-        _boundaries = entries.SelectMany(c => new[] { c.Start, c.End }).Append(0).Append(TotalFrames)
+        var effects = project.EffectTracks.Where(t => t.IsVisible).SelectMany(t => project.Effects.Where(e => e.TrackId == t.Id && e.IsVisible)).Select(e => new
+        {
+            TrackId = e.TrackId,
+            Start = EffectFrameIndex(e.Start), End = EffectFrameIndex(e.End),
+            Descriptor = JsonSerializer.Serialize(e with { Id = Guid.Empty, TrackId = Guid.Empty, Start = TimeSpan.Zero, End = TimeSpan.Zero })
+        }).ToArray();
+        _boundaries = entries.Concat(effects).SelectMany(c => new[] { c.Start, c.End }).Append(0).Append(TotalFrames)
             .Where(f => f >= 0 && f <= TotalFrames).Distinct().Order().ToArray();
-        var global = JsonSerializer.Serialize(new { Canvas = project.CanvasBounds, project.Settings.PlaybackSpeed });
+        var global = JsonSerializer.Serialize(new { Canvas = project.CanvasBounds, project.Settings.PlaybackSpeed, project.BackgroundColor });
+        var layerEntries = entries.Concat(effects).ToLookup(c => c.TrackId);
         _tokens = _boundaries.Take(_boundaries.Length - 1).Select(start => JsonSerializer.Serialize(new
         {
             Global = global,
-            Active = entries.Where(c => c.Start <= start && start < c.End).Select(c => c.Descriptor).ToArray()
+            Layers = project.LayerOrder.SelectMany(id => layerEntries[id].Where(c =>
+                c.Start <= start && start < c.End).Select(c => c.Descriptor)).ToArray()
         })).ToArray();
     }
+
+    // 효과 경계를 실제 표시 시각 이상인 첫 프레임으로 변환한다.
+    private long EffectFrameIndex(TimeSpan time) => VideoEffectTiming.GetBoundaryFrame(
+        time, Profile.FrameRateNumerator, Profile.FrameRateDenominator);
 
     // 기존 프레임 공급자와 같은 중간값 올림으로 출력 프레임 번호를 계산한다.
     public long FrameIndex(TimeSpan position) => checked((long)decimal.Round((decimal)position.Ticks * Profile.FrameRateNumerator /

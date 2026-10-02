@@ -65,7 +65,7 @@ public sealed partial class VideoEditorWindow
         _videoLayoutRoot = null;
     }
 
-    // 도구 모음과 타임라인의 최소 높이를 보장하고 공간이 부족할 때만 왼쪽 스크롤을 제공합니다.
+    // 상단 설정·재생 도구와 타임라인 아래 배속 칸의 높이를 반영해 최소 편집 영역을 보장합니다.
     private void UpdateVideoLayout(bool initialize = false)
     {
         if (_updatingVideoLayout || _closed || EditorRoot.XamlRoot is null || LeftWorkspaceScroll is null) return;
@@ -106,13 +106,17 @@ public sealed partial class VideoEditorWindow
             var contentWidth = Math.Max(360, viewportWidth);
             LeftWorkspace.Width = contentWidth;
             TimelineToolbar.Measure(new Size(contentWidth, double.PositiveInfinity));
+            TimelineFooter.Measure(new Size(contentWidth, double.PositiveInfinity));
             PreviewTabs.Measure(new Size(contentWidth, double.PositiveInfinity));
             PreviewTransport.Measure(new Size(contentWidth, double.PositiveInfinity));
+            EffectOptionsHost.Measure(new Size(contentWidth, double.PositiveInfinity));
             var toolbarHeight = Math.Max(32, Math.Max(TimelineToolbar.DesiredSize.Height, TimelineToolbar.ActualHeight));
-            var timelineMinimum = Math.Ceiling(168 + toolbarHeight + 6);
+            var footerHeight = Math.Max(32, TimelineFooter.DesiredSize.Height);
+            var timelineMinimum = Math.Ceiling(Timeline.MinHeight + toolbarHeight + footerHeight + TimelinePanel.RowSpacing * 2);
             TimelineRow.MinHeight = timelineMinimum;
             var fixedHeight = Math.Max(32, PreviewTabs.DesiredSize.Height) +
-                Math.Max(64, PreviewTransport.DesiredSize.Height) + LeftWorkspace.RowDefinitions[2].Height.Value + LeftWorkspace.RowSpacing * 4;
+                Math.Max(32, PreviewTransport.DesiredSize.Height) + EffectOptionsHost.DesiredSize.Height +
+                LeftWorkspace.RowDefinitions[2].Height.Value + LeftWorkspace.RowSpacing * 4;
             var viewportHeight = LeftWorkspaceScroll.ViewportHeight > 0 ? LeftWorkspaceScroll.ViewportHeight : LeftWorkspaceScroll.ActualHeight;
             var availableHeight = Math.Max(viewportHeight, fixedHeight + CompositionViewport.MinHeight + timelineMinimum);
             TimelineRow.MaxHeight = Math.Max(timelineMinimum, availableHeight - fixedHeight - CompositionViewport.MinHeight);

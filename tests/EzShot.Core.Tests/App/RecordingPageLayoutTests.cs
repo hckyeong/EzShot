@@ -8,6 +8,7 @@ public sealed class RecordingPageLayoutTests
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     [Fact]
+    // FPS 입력은 설정 화면의 값으로 고정하고 녹화 버튼 배치를 유지합니다.
     public void RecordingPage_Removes_Source_Fps_And_Aligns_Monitor_Recording_Controls()
     {
         var xaml = XDocument.Load(FindRecordingPageXamlPath());
@@ -55,7 +56,8 @@ public sealed class RecordingPageLayoutTests
         var code = File.ReadAllText(FindRecordingPageCodePath());
         Assert.DoesNotContain("RecordingFrameRateComboBox", code);
         Assert.DoesNotContain("SelectConfiguredRecordingFrameRate", code);
-        Assert.Contains("AppServices.CurrentSettings.RecordingFrameRate", code);
+        Assert.Contains("var settings = AppServices.CurrentSettings;", code);
+        Assert.Contains("settings.RecordingFrameRate", code);
 
         Assert.Empty(xaml.Descendants().Where(element => (string?)element.Attribute(Xaml + "Name") == "StopRecordingButton"));
     }

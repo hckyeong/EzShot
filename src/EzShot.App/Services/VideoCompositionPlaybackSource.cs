@@ -24,11 +24,86 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
     private TimeSpan _startPosition;
     private bool _disposed, _failed;
     private int _activeRequests;
+    private int _interactionPauses;
+    private InteractionGeneration _interactionGeneration = new();
+    private TaskCompletionSource? _interactionResumed;
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public MediaStreamSource Source { get; }
     public Task Completion => _drained.Task;
     public event EventHandler<Exception>? Failed;
+
+    // 조작 중 진행 중인 공급만 취소하고 요청 지연 객체는 재개 때까지 유지합니다.
+    public IDisposable AcquireInteractionPause()
+    {
+        InteractionGeneration? generation = null;
+        lock (_stateLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_interactionPauses++ == 0)
+            {
+                _interactionResumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                generation = _interactionGeneration;
+                generation.References++;
+            }
+        }
+        if (generation is not null)
+        {
+            try { generation.Cancellation.Cancel(); }
+            finally { ReleaseInteractionGeneration(generation); }
+        }
+        return new InteractionPause(this);
+    }
+
+    // 보류 임대 확보 후 진행 중 영상과 오디오 공급이 자원을 반환했는지 기다립니다.
+    public async Task WaitForInteractionPauseAsync(CancellationToken token = default)
+    {
+        await _videoGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await _audioGate.WaitAsync(token).ConfigureAwait(false);
+            _audioGate.Release();
+        }
+        finally { _videoGate.Release(); }
+    }
+
+    // 마지막 조작 임대가 반환되면 같은 미디어 요청을 새 공급 세대로 재개합니다.
+    private void ReleaseInteractionPause()
+    {
+        TaskCompletionSource? resumed = null;
+        InteractionGeneration previous;
+        lock (_stateLock)
+        {
+            if (_interactionPauses == 0 || --_interactionPauses != 0 || _disposed) return;
+            previous = _interactionGeneration;
+            _interactionGeneration = new();
+            resumed = _interactionResumed;
+            _interactionResumed = null;
+        }
+        ReleaseInteractionGeneration(previous);
+        resumed?.TrySetResult();
+    }
+
+    // 공급 시도와 취소 호출 및 현재 소유권이 모두 끝난 세대만 해제합니다.
+    private void ReleaseInteractionGeneration(InteractionGeneration generation)
+    {
+        bool release;
+        lock (_stateLock) release = --generation.References == 0;
+        if (release) generation.Cancellation.Dispose();
+    }
+
+    private sealed class InteractionGeneration
+    {
+        public readonly CancellationTokenSource Cancellation = new();
+        public int References = 1;
+    }
+
+    private sealed class InteractionPause(VideoCompositionPlaybackSource owner) : IDisposable
+    {
+        private VideoCompositionPlaybackSource? _owner = owner;
+        // 중복 반환으로 다른 조작의 보류가 풀리지 않도록 한 번만 반환합니다.
+        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.ReleaseInteractionPause();
+    }
 
     // 캐시 프레임의 임대를 복사가 끝나는 즉시 반환하는 내부 재생 경로를 구성합니다.
     internal VideoCompositionPlaybackSource(TimeSpan duration, int width, int height, int fpsNumerator,
@@ -84,6 +159,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
         {
             _wave?.Dispose();
             _generation.Dispose();
+            _interactionGeneration.Cancellation.Dispose();
             throw;
         }
     }
@@ -186,8 +262,48 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
         }
     }
 
-    // 모든 관리·네이티브 복사본을 예약하고 스트림별 요청을 같은 세대에서 공급합니다.
+    // 조작 취소는 종료 샘플로 완료하지 않고 동일 요청을 비동기로 보류한 뒤 재시도합니다.
     private async Task SupplySampleAsync(MediaStreamSourceSampleRequest request, long version, CancellationToken token)
+    {
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            Task? resumed;
+            CancellationToken interactionToken;
+            InteractionGeneration? generation = null;
+            lock (_stateLock)
+            {
+                if (!IsCurrentLocked(version)) return;
+                resumed = _interactionResumed?.Task;
+                interactionToken = default;
+                if (resumed is null)
+                {
+                    generation = _interactionGeneration;
+                    generation.References++;
+                    interactionToken = generation.Cancellation.Token;
+                }
+            }
+            if (resumed is not null)
+            {
+                await resumed.WaitAsync(token).ConfigureAwait(false);
+                continue;
+            }
+            try
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token, interactionToken);
+                await SupplySampleAttemptAsync(request, version, attempt.Token).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && interactionToken.IsCancellationRequested) { }
+            catch (InteractionPausedException) { }
+            finally { ReleaseInteractionGeneration(generation!); }
+        }
+    }
+
+    private sealed class InteractionPausedException : Exception { }
+
+    // 모든 관리·네이티브 복사본을 예약하고 중단 시 임대를 반환하여 같은 인덱스를 다시 공급합니다.
+    private async Task SupplySampleAttemptAsync(MediaStreamSourceSampleRequest request, long version, CancellationToken token)
     {
         var video = request.StreamDescriptor is VideoStreamDescriptor;
         var gate = video ? _videoGate : _audioGate;
@@ -201,6 +317,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
             lock (_stateLock)
             {
                 if (!IsCurrentLocked(version)) return;
+                if (_interactionPauses > 0) throw new InteractionPausedException();
                 index = video ? _videoIndex : _audioIndex;
             }
             var timestamp = video ? VideoTime(index) : AudioTime(index);
@@ -258,6 +375,8 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
             lock (_stateLock)
             {
                 if (!IsCurrentLocked(version)) return;
+                if (_interactionPauses > 0) throw new InteractionPausedException();
+                token.ThrowIfCancellationRequested();
                 if (nativeReservation is not null)
                 {
                     sample.Processed += SampleProcessed;
@@ -346,18 +465,21 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
     public void Dispose()
     {
         CancellationTokenSource generation;
+        InteractionGeneration interaction;
         lock (_stateLock)
         {
             if (_disposed) return;
             _disposed = true;
             _version++;
             generation = _generation;
+            interaction = _interactionGeneration;
         }
         Source.Starting -= SourceStarting;
         Source.SampleRequested -= SourceSampleRequested;
         generation.Cancel();
         _wave?.Dispose();
         generation.Dispose();
+        ReleaseInteractionGeneration(interaction);
         Failed = null;
         lock (_stateLock)
             CompleteDrainLocked();

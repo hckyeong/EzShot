@@ -5,19 +5,27 @@ namespace EzShot.App.Views;
 public sealed partial class VideoTimelineControl
 {
     private readonly HashSet<Guid> _expandedAudioTracks = [];
-    private readonly HashSet<Guid> _selectedPlacements = [];
+    private readonly HashSet<Guid> _selectedPlacementClipIds = [];
     private VideoTimelineRows _rows = new([]);
     private double? _pendingVerticalOffset;
     private List<VideoWaveformRequest> _waveformRequests = [];
     public IReadOnlyList<VideoWaveformRequest> WaveformRequests => _waveformRequests;
     public Func<VideoWaveformRequest, VideoWaveformSlice?>? WaveformSlice { get; set; }
 
-    // 캔버스 복수 선택을 클립 테두리에 반영합니다.
-    public void SetSelectedPlacementIds(IReadOnlyCollection<Guid> ids)
+    // 기존 호출은 주 선택을 유지하면서 현재 시각의 선택 클립만 갱신합니다.
+    public void SetSelectedPlacementIds(IReadOnlyCollection<Guid> ids) => SetSelectedPlacementIds(ids, _selected);
+
+    // 공유 배치의 다른 컷은 제외하고 주 선택과 현재 활성인 복수 선택 클립만 강조합니다.
+    public void SetSelectedPlacementIds(IReadOnlyCollection<Guid> ids, Guid? selectedClip)
     {
-        if (_selectedPlacements.SetEquals(ids)) return;
-        _selectedPlacements.Clear();
-        _selectedPlacements.UnionWith(ids);
+        var primaryPlacement = _project.Clips.FirstOrDefault(clip => clip.Id == selectedClip)?.PlacementId;
+        var clipIds = VideoTimelineLayout.GetActiveClips(_project, Playhead)
+            .Where(clip => clip.PlacementId != primaryPlacement && ids.Contains(clip.PlacementId))
+            .Select(clip => clip.Id).ToHashSet();
+        if (_selected == selectedClip && _selectedPlacementClipIds.SetEquals(clipIds)) return;
+        _selected = selectedClip;
+        _selectedPlacementClipIds.Clear();
+        _selectedPlacementClipIds.UnionWith(clipIds);
         Render();
     }
 
@@ -35,9 +43,9 @@ public sealed partial class VideoTimelineControl
     }
 
     // 가시 행의 높이를 하나의 공통 누적 좌표로 갱신합니다.
-    private void RebuildRows() => _rows = new(_project.Tracks.Reverse().Select(track => _expandedAudioTracks.Contains(track.Id)));
+    private void RebuildRows() => _rows = new(_project, _expandedAudioTracks, EffectsCollapsed);
     // 오디오가 없는 트랙의 펼침 입력을 비활성화합니다.
     private bool TrackHasAudio(Guid id) => (_trackClips.GetValueOrDefault(id) ?? []).Any(clip => AssetHasAudio?.Invoke(clip.AssetId) == true);
-    // 단일 선택과 캔버스 복수 선택의 강조를 함께 판별합니다.
-    private bool IsClipSelected(VideoTimelineClip clip) => clip.Id == _selected || _selectedPlacements.Contains(clip.PlacementId);
+    // 원본이나 공유 배치가 같아도 개별 컷의 식별자로만 선택 테두리를 판별합니다.
+    private bool IsClipSelected(VideoTimelineClip clip) => clip.Id == _selected || _selectedPlacementClipIds.Contains(clip.Id);
 }

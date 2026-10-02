@@ -20,6 +20,7 @@ public static class VideoPreviewFrameRate
         if (limit == 0 || (long)limit * settings.FrameRateDenominator >= settings.FrameRateNumerator) return project;
         return new(project.ProjectId, project.SchemaVersion,
             settings with { FrameRateNumerator = limit, FrameRateDenominator = 1 },
-            project.Clips, project.Playhead, project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView);
+            project.Clips, project.Playhead, project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView,
+            project.Effects, project.EffectTracks, project.BackgroundColor, project.RetainedCanvasBounds, project.LayerOrder);
     }
 }

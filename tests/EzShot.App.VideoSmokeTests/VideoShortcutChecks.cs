@@ -7,7 +7,7 @@ using Windows.System;
 
 internal sealed partial class VideoSmokeApplication
 {
-    // 숨김 창에서 기본 단축키의 실제 재생·도구·편집 이력과 입력 보호를 검증합니다.
+    // 사용자 클립보드를 보존하며 숨김 창의 재생·도구·편집 이력과 입력 보호를 검증합니다.
     private static async Task VideoShortcutsAsync(VideoEditorWindow window)
     {
         Program.Stage = "영상 기본 단축키";
@@ -17,6 +17,8 @@ internal sealed partial class VideoSmokeApplication
         var focusedButton = Get<Button>(window, "PlayButton");
         var control = VirtualKeyModifiers.Control;
         var redo = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift;
+        var originalClipboard = Get<EzShot.App.Services.IVideoTimelineClipboard>(window, "_timelineClipboard");
+        SetClipSpeedCheckField(window, "_timelineClipboard", new TestTimelineClipboard());
 
         // 물리 포커스를 옮기지 않고 실제 입력 처리기에 포커스 종류와 키 상태를 전달합니다.
         bool Key(VirtualKey key, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None, DependencyObject? focused = null, bool repeated = false) =>
@@ -26,7 +28,7 @@ internal sealed partial class VideoSmokeApplication
         {
             Check(Key(VirtualKey.C) && timeline.RazorMode, "C가 자르기 도구를 선택하지 않았습니다.");
             Check(Key(VirtualKey.V) && !timeline.RazorMode, "V가 선택 도구로 돌아가지 않았습니다.");
-            Check(!Key(VirtualKey.C, control) && !timeline.RazorMode, "Ctrl+C가 자르기 도구로 잘못 처리됐습니다.");
+            Check(Key(VirtualKey.C, control) && !timeline.RazorMode, "Ctrl+C 복사가 컷 도구로 잘못 처리됐습니다.");
             Check(!Key(VirtualKey.Space, VirtualKeyModifiers.Menu), "Alt+Space 시스템 키를 가로챘습니다.");
             foreach (var input in new DependencyObject[] { new TextBox(), Get<NumberBox>(window, "ClipSpeedInput"), new RichEditBox(), new ComboBox(), new MenuFlyoutItem() })
             {
@@ -65,6 +67,7 @@ internal sealed partial class VideoSmokeApplication
         }
         finally
         {
+            SetClipSpeedCheckField(window, "_timelineClipboard", originalClipboard);
             Player(window).Pause();
             Invoke(window, "SetRazor", false);
             await InvokeTask(window, "SeekProgramAsync", project.Playhead);

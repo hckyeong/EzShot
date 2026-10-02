@@ -1,12 +1,66 @@
 # EzShot 문서 정리
 
+2026-10-02 15:57 최신 설치·정리: 녹화 인코더 선택·기억 변경을 포함한 **`artifacts/installer/EzShotSetup.exe`**를 새로 만들었습니다. 대응 소스는 같은 폴더의 `EzShot-Source.zip`입니다. 이전 개발 빌드 3개, 누적 설치·검증·스테이징 및 중간 빌드 파일 17,725개(약 22.06 GiB)를 정리했습니다. 실행 중인 최신 개발 폴더와 정식 게시 폴더, 도구 체인, 소스·문서는 유지합니다. 과거 검증 산출물 경로는 정리됐으며 당시 검증 요약은 문서에 남깁니다. [최신 설치 식별·정리 기록](superpowers/reports/2026-09-28-installer-current-build.md)의 마지막 항목이 현재 배포 기준입니다.
+
+2026-10-02 녹화 인코더 선택·기억 구현: MKV를 유지하고 **NVIDIA → AMD → Intel QSV → MF 소프트웨어** 순서의 실제 저장·디코딩 검사와 성공값 영구 저장을 연결했습니다. 다음 녹화는 기억값으로 직접 시작하며 해상도·FPS·프로필 변경만으로 재검사하지 않습니다. 관련 검사 354개, 숨김 UI 21항목, 실제 FFmpeg 합성 검사 9시나리오를 통과했습니다. **최신 개발 실행 파일은 `artifacts/dev/EzShot-recording-encoder-memory/EzShot.App.exe`입니다.** 설치 파일은 갱신하지 않았으며 Intel 문제 PC의 실녹화 검수는 남아 있습니다. [구현·검증 보고서](superpowers/reports/2026-10-02-recording-encoder-selection-memory.md)와 [계획서](superpowers/plans/2026-10-02-recording-encoder-selection-memory.md)를 참조합니다.
+
+2026-10-02 설치 빌드: 정상 표시를 확인한 `EzShot-unit-region-remote` 개발 빌드를 그대로 자체 포함 설치 파일로 묶었습니다. **최신 설치 파일은 `artifacts/installer/EzShotSetup.exe`**, 대응 소스는 `artifacts/installer/EzShot-Source.zip`입니다. 설치 구성 검사 28개와 개발·게시 파일 835개 동일성을 확인했습니다. 파란 단위영역의 기본 표시·촬영 전 종료 대기가 포함됐으며, 원격 화면에서 빨간 녹화선이 제외되는 기존 동작도 유지됩니다. 설치 프로그램 자체는 실행하지 않았습니다. [설치 식별·검증 기록](superpowers/reports/2026-09-28-installer-current-build.md)의 2026-10-02 항목을 참조합니다.
+
+2026-10-02 단위영역 원격 표시 1차 구현: 파란 선택 창의 캡처 제외 속성을 제거하고 선택 창 종료·합성 반영 뒤 촬영하도록 연결했습니다. **개발 실행 파일은 `artifacts/dev/EzShot-unit-region-remote/EzShot.App.exe`입니다.** 관련 회귀 검사 94개와 화면 밖 실제 창·XAML 픽셀·종료 대기 17개 항목을 확인했습니다. 실제 Parsec 표시와 첫 캡처 픽셀은 미검수이며 빨간 녹화선은 해결되지 않았습니다. 설치 파일은 갱신하지 않았습니다. [구현·검증 보고서](superpowers/reports/2026-10-02-unit-region-remote-visibility-implementation.md)를 참조합니다. 아래 안내 테두리 기록은 각 이전 단계의 이력입니다.
+
+2026-10-02 안내 테두리 수정 계획: 단위영역 선택 창의 캡처 제외 속성을 제거하고 창 종료·합성 반영 뒤에 촬영하도록 하는 [수정 계획서](superpowers/plans/2026-10-02-capture-outline-remote-visibility-fix.md)를 작성했습니다. 원격 표시와 첫 촬영 픽셀 검증을 완료 기준으로 삼고, 빨간 녹화 안내선은 별도 캡처 경로 검증 단계로 다룹니다. 구현 전 계획입니다.
+
+2026-10-02 녹화 테두리와 원격 화면 검토: Windows 캡처 제외 속성이 원격 화면 전송에도 적용될 수 있어 Parsec에서 안내 테두리가 보이지 않는 현상을 설명할 수 있습니다. ShareX·OBS·FFmpeg 공식 소스의 방식과 현재 `gdigrab`의 제약, 대상 창 캡처 대안 및 원인 구분 기준을 [검토 보고서](superpowers/reports/2026-10-02-capture-excluded-outline-review.md)에 정리했습니다. 제품 코드는 변경하지 않았습니다.
+
 이 문서는 `docs/` 아래의 기존 Markdown 문서를 빠르게 찾기 위한 인덱스입니다. 원본 문서는 보존하고, 현재 기준으로 어떤 문서를 먼저 봐야 하는지만 정리합니다.
 
-영상 독립 효과 트랙 계획: [도형·효과 타임라인 구현 계획](superpowers/plans/2026-09-30-video-independent-effects-timeline.md)에 소스와 독립된 효과 트랙, **효과 막대 28 DIP·행 36 DIP**, 공통 시간 눈금·컷·스냅, 아래 합성 화면에 대한 모자이크·흐림과 캐시·출력 연결을 정의했습니다. 기준 구현은 `80789e1`로 보관했으며 계획 단계입니다. 원격 저장소가 없어 사용자 지시에 따라 로컬 커밋만 수행합니다.
+2026-10-02 단위영역 테두리: 선택 영역 안쪽에 파란 테두리를 표시하고 Windows 캡처 제외 속성을 적용했습니다. **녹화 표시 수정까지 포함한 최신 개발 앱은 `artifacts/dev/EzShot-unit-region-border/EzShot.App.exe`입니다.** 관련 검사 68개와 숨김 제품 창의 경계·캡처 제외·표시 배치 검사가 통과했습니다. 실제 선택 클릭과 캡처 파일의 픽셀 비교는 미검수이며 설치 파일은 갱신하지 않았습니다. [단위영역 수정·검증 기록](superpowers/reports/2026-10-02-unit-region-border-inside-capture-exclusion.md)을 참조합니다.
+
+2026-10-02 녹화 테두리: 빨간 안내 테두리를 녹화 영역 안쪽 6픽셀에 배치하고 Windows 캡처 제외 속성을 적용했습니다. **이번 수정의 개발 앱은 `artifacts/dev/EzShot-recording-border/EzShot.App.exe`입니다.** 관련 검사 46개와 숨김 제품 창의 경계·캡처 제외 설정 검사가 통과했습니다. 실제 녹화 파일의 제외 여부는 미검수이며 설치 파일은 갱신하지 않았습니다. [수정 내용과 검증 범위](superpowers/reports/2026-10-02-recording-border-inside-capture-exclusion.md)를 참조합니다.
+
+2026-10-01 설치 빌드: 영상·효과 조각 클립보드와 이동 안내 보정까지 포함한 현재 작업 트리를 `artifacts/installer/EzShotSetup.exe`로 새로 생성했습니다. 설치용 앱의 숨김 검사와 설치 구성 검사 28개가 통과했고 게시 파일 835개를 해시로 확인했습니다. 대응 소스는 `artifacts/installer/EzShot-Source.zip`입니다. 실제 설치와 실행 중인 개발 앱 종료는 하지 않았습니다. [설치 빌드·검증 기록](superpowers/reports/2026-09-28-installer-current-build.md)의 2026-10-01 항목을 참조합니다. 아래의 설치 미갱신 설명은 각 개발 작업 당시 이력입니다.
+
+영상·효과 조각 클립보드: **Ctrl+C 복사, Ctrl+X 잘라내기, Ctrl+V 붙여넣기**와 타임라인의 `편집` 메뉴를 추가했습니다. 선택한 조각만 현재 재생 위치의 새 레이어로 붙이고 원본 구간·배속·배치·효과 속성을 보존합니다. 텍스트 입력 중에는 텍스트 단축키를 우선합니다. 복사본은 같은 편집창에서 사용하며 창을 닫으면 해제됩니다. **최신 개발 앱은 `artifacts/dev/EzShot-video-layer-clipboard/EzShot.App.exe`입니다.** Release 빌드 경고·오류 0개, 모델 검사 11개와 숨김 편집창의 단축키·이력·입력 보호를 통과했습니다. [상세 동작과 검증 범위](superpowers/reports/2026-09-30-video-effects-layer-ui-revision.md)를 참조합니다. 설치 파일은 갱신하지 않았습니다.
+
+효과 이동 예정 막대 수정: 단독 효과를 아래로 옮길 때 원래 빈 행이 제거되는 높이를 안내에도 반영합니다. 이동 시작 시각은 확정과 같은 출력 프레임에 맞춰 가로 오차도 제거했습니다. 숨김 제품 검사 7가지에서 세로 위치·시작·끝과 현재 재생 시각 유지를 확인했습니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-effect-drag-preview/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. Release 빌드 경고·오류 0개이며 설치 파일은 갱신하지 않았습니다. [원인과 검증 기록](superpowers/reports/2026-09-30-video-effects-layer-ui-revision.md)을 참조합니다.
+
+재생 위치 유지: 구간 밖 소스·효과 선택, 영상 삽입, 텍스트 재편집으로 재생 선이 자동 이동하지 않습니다. 정지 상태의 캔버스 조작도 현재 시간을 미리보기 FPS 경계로 바꾸지 않습니다. 직접 탐색·프레임 이동·정상 재생은 유지하며, 삭제·트림 등으로 전체 길이가 짧아지는 경우의 끝 범위 보정은 기존대로입니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-keep-playhead/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. 설치 파일은 갱신하지 않았습니다.
+
+재생 위치 검증: Release 빌드 경고·오류 0개. 숨김 제품 창에서 소스·효과 선택·비활성 텍스트 수정, 영상 삽입·실행 취소·다시 실행, 원본 보기에서 편집본 복귀, 미리보기 원본·24·10 FPS의 조작·화면 이동에서 현재 시간 유지를 확인했습니다. 직접 탐색·프레임 이동과 기존 텍스트 더블클릭, 6가지 FPS·시간 조건에서 일곱 효과의 생성 시간 및 실제 사각형·텍스트 픽셀도 통과했습니다. 결과는 `artifacts/validation/video-keep-playhead-probe/results.json`이며 물리 입력은 주입하지 않았습니다.
+
+타임라인 더블클릭 구분: 왼쪽 효과 이름 영역에서만 접고 펼칩니다. 텍스트 효과 막대는 해당 조각의 내용을 캔버스에서 수정합니다. 당시 포함됐던 효과 시작으로 자동 이동은 위 재생 위치 유지 변경으로 제거됐습니다. 다른 효과 막대·빈 구간·접힌 요약 막대는 더블클릭으로 접거나 펼치지 않습니다. 표시 토글과 컷·드래그 동작을 유지합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-timeline-text-edit/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. 설치 파일은 갱신하지 않았습니다.
+
+타임라인 재편집 검증: Release 빌드 경고·오류 0개. 숨김 제품 창에서 이름 영역 접기·요약 이름 펼치기, 막대 요청을 통한 텍스트 수정과 자동 시각 이동, 같은 트랙 조각의 독립 수정·실행 취소, 입력 제외 영역과 기존 캔버스 재편집을 확인했습니다. 결과는 `artifacts/validation/video-timeline-text-edit-probe/results.json`이며 물리 마우스 입력은 주입하지 않았습니다.
+
+영상 텍스트 재편집: 선택 모드 또는 텍스트 도구에서 캔버스의 기존 텍스트를 더블클릭하면 내용을 직접 수정합니다. 텍스트 도구에서도 기존 글자는 선택·이동을 우선하며 빈 공간에서 새 텍스트를 생성합니다. Enter 확정·Shift+Enter 줄바꿈·Esc 취소와 효과의 식별자·트랙·표시 시간을 유지합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-text-doubleclick/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. 설치 파일은 갱신하지 않았습니다.
+
+텍스트 재편집 검증: Release 빌드 경고·오류 0개. 숨김 WinUI 창에서 첫 클릭·두 번째 클릭 처리와 재편집 진입, 여러 줄 내용 확정, 한 번의 실행 취소, 취소, 기존 글자 이동, 빈 공간 신규 생성, 겹친 도형·숨김·표시 구간 밖·다른 도구의 입력 보호를 확인했습니다. 결과는 `artifacts/validation/video-text-doubleclick-probe/results.json`입니다. 사용자 화면을 방해하지 않도록 물리 마우스 더블클릭은 주입하지 않았습니다.
+
+영상 효과 시작 시각: 새 효과 생성 전에 미리보기 표시 시각을 고정하고, 프로젝트 기준 한 프레임 앞에서 시작하도록 변경했습니다. 시작점은 0초로 제한하며 기존 끝 시각 계산을 유지합니다. 기존 저장 효과는 변경하지 않습니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-effect-start/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. 설치 파일은 갱신하지 않았습니다.
+
+시작 시각 검증: Release 빌드 경고·오류 0개. 숨김 창에서 0초·첫 프레임·중간·끝 시각과 출력 24·30·60·30000/1001 FPS, 미리보기 원본·24·10 FPS를 조합한 6조건에서 일곱 효과의 생성 시각을 확인했습니다. 각 조건의 확정 사각형과 텍스트는 제품 프레임 공급자의 실제 픽셀로도 표시를 확인했습니다. 결과는 `artifacts/validation/video-effect-start-probe/results.json`입니다. 효과를 만든 뒤 표시 시각을 앞쪽 프레임에 맞추던 순서를 수정했으며 렌더러의 기존 효과 활성 경계는 변경하지 않았습니다.
+
+영상 효과 활성 표시: 그리기 버튼과 목록의 선택 도구, 모자이크·흐림 버튼은 활성 상태에서 파란 테마 강조색을 표시합니다. 마우스 올림·누름에도 강조색을 유지하고 해제하면 기본 테마로 돌아갑니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-active-tools/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. 설치 파일은 갱신하지 않았습니다.
+
+활성 표시 검증: Release 빌드 경고·오류 0개. 숨김 제품 창에서 일곱 도구의 활성 스타일·해제 복귀와 기본·마우스 올림·누름 상태 21개 캡처를 확인했습니다. 그리기·모자이크 화면을 직접 검수했으며 결과는 `artifacts/validation/video-active-tools-probe/results.json`에 보존했습니다. 초기 검사에서 확인한 내부 기본 스타일 조회 오류는 해당 참조를 제거하여 해결했습니다. 이번 검증은 버튼 표시 범위이며 아래에 기록한 별도 창 수명 문제는 해결 범위에 포함되지 않습니다.
+
+영상 효과 연속 그리기: 사각형·원·직선·화살표·텍스트·모자이크·흐림은 한 번 확정해도 도구가 유지됩니다. Esc, 같은 도구 재선택 또는 선택 버튼으로 해제하며, 텍스트는 다음 입력 내용을 비웁니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-sticky-tools/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. 설치 파일은 갱신하지 않았습니다.
+
+연속 그리기 검증: Release 빌드 경고·오류 0개. 숨김 검사 두 차례에서 여섯 도구의 연속 생성, 같은 버튼·Esc·선택 버튼 해제, 텍스트 도구 유지·다음 내용 초기화 및 기존 효과 재편집을 확인했습니다. 전체 검사에서는 1차 창 종료 중 프로세스 핸들 오류와 닫기 시간 초과, 2차 창 반복 생성 중 미리보기 준비 시간 초과가 발생했으므로 전체 통과로 판정하지 않습니다. 결과는 `artifacts/validation/video-sticky-tools-ui-01/results.json`, `artifacts/validation/video-sticky-tools-ui-02/results.json`에 보존했습니다. 이번 변경에서는 디코더·창 수명 처리 코드를 수정하지 않았습니다.
+
+영상 캔버스 조작 성능 개선: [계획](superpowers/plans/2026-09-30-video-canvas-interaction-performance.md)에 따라 조작 중 공급 보류, 원본 프레임 재사용, 변경 타일·필터 영역 합성, 표시 자원과 가이드 재사용을 구현했습니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-interaction/EzShot.App.exe`이며 위 최신 개발 앱에도 포함됩니다. 큰 영역의 중첩 필터는 아직 성능 목표에 미달합니다. 조건별 측정과 남은 범위는 [구현·검증 보고서](superpowers/reports/2026-09-30-video-canvas-interaction-performance.md)를 참조하세요. 설치 파일은 갱신하지 않았습니다.
+
+타임라인 조작 UI 변경: 선택 클립 배속은 타임라인 아래에 유지하고 효과 접기 버튼은 제거했습니다. 효과 행이나 이름을 더블클릭하면 한 줄로 접히고, 요약 줄을 더블클릭하면 펼쳐집니다. 컷 도구에서는 효과 막대의 자르기가 우선하며 효과 이름과 요약 줄에서는 접기·펼치기를 사용할 수 있습니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-effects-doubleclick/EzShot.App.exe`였으며 위 최신 개발 앱에도 포함됩니다. [동작과 검증](superpowers/reports/2026-09-30-video-effects-layer-ui-revision.md)을 참조합니다. 설치 파일은 갱신하지 않았습니다.
+
+영상 목록의 새 소스를 기존 트랙에 처음부터 삽입할 수 있도록 수정했습니다. 행 내부의 빈 공간·클립 끝에는 같은 트랙으로, 행 경계나 효과 행에는 새 영상 레이어로 들어갑니다. 스냅·자동 저장·한 번의 실행 취소를 유지합니다. **최신 개발 앱은 `artifacts/dev/EzShot-video-track-insert/EzShot.App.exe`입니다.** [동작과 검증](superpowers/reports/2026-09-28-video-track-move.md)을 참조합니다. 설치 파일은 갱신하지 않았습니다.
+
+영상 효과 후속 개편: [실시간 표시·혼합 레이어·UI 수정 계획](superpowers/plans/2026-09-30-video-effects-layer-ui-revision.md)에 따라 영상·효과의 공통 위아래 순서, 효과 한 줄 요약 접기, 통합 그리기 목록, 드래그 중 실제 합성 표시를 반영했습니다. 도형을 그리는 동안만 선택 장식을 숨기며 확정 뒤 사각형 크기와 직선·화살표 양 끝점을 다시 조절합니다. RAM은 `설정 → RAM 캐시`, FPS는 미리보기 해상도 옆으로 이동했습니다. 효과 행·막대·글자를 28·20·11로 축소했고 효과 표시·타원 영역·복제·삭제 버튼과 캔버스 배율 숫자를 제거했습니다. 효과 설정은 캔버스 최상단의 어두운 테마 설정 바로 옮겼습니다. 캔버스 조작 줄은 재생·배율·미리보기/FPS 순서로 묶고 세로 구분선을 넣었습니다. 같은 원본의 분할 조각도 컷 단위로 선택 테두리를 표시합니다. **최신 개발 앱은 `artifacts/dev/EzShot-video-cut-selection/EzShot.App.exe`입니다.** 설치 파일은 갱신하지 않았습니다. [후속 구현·검증 보고서](superpowers/reports/2026-09-30-video-effects-layer-ui-revision.md)를 참조합니다.
+
+영상 독립 효과 트랙 최초 구현: [도형·효과 타임라인 구현 계획](superpowers/plans/2026-09-30-video-independent-effects-timeline.md)에 따라 사각형·원·직선·화살표·텍스트·모자이크·흐림과 배경색을 추가했습니다. **효과 막대 28 DIP·행 36 DIP**에서 독립 시간·컷·스냅·이동·트림·순서를 편집하며 미리보기와 MP4/GIF 출력에 함께 적용합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-effects/EzShot.App.exe`입니다. 검사 결과와 성능·확인 범위는 [최초 구현 보고서](superpowers/reports/2026-09-30-video-independent-effects-implementation.md)를 참조합니다.
 
 영상 삽입 도구 선행 검토: 도형·화살표·원·텍스트·배경색 및 모자이크·흐림의 재사용 범위와 렌더·캐시 영향은 [추가 검토서](superpowers/reports/2026-09-30-video-insertion-tools-review.md)에 보존합니다. 해당 검토의 클립 종속 효과 권고는 위 독립 효과 트랙 계획으로 대체됐습니다.
 
-영상 미리보기 FPS 최신 변경: 상단에서 원본·60·30·24·15·10을 선택하거나 1~120을 직접 입력할 수 있습니다. 렌더·캐시·재생기에 동일한 FPS 상한을 적용하고 내보내기 FPS와 영상 길이를 유지합니다. **최신 개발 앱은 `artifacts/dev/EzShot-video-preview-fps/EzShot.App.exe`입니다.** Core 251개·설정 26개·숨김 UI 226단계를 통과했습니다. 설치 파일은 갱신하지 않았습니다. [구현·검증 기록](superpowers/reports/2026-09-29-video-preview-fps.md)을 참조합니다.
+영상 미리보기 FPS 이전 변경: 상단에서 원본·60·30·24·15·10을 선택하거나 1~120을 직접 입력할 수 있습니다. 렌더·캐시·재생기에 동일한 FPS 상한을 적용하고 내보내기 FPS와 영상 길이를 유지합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-preview-fps/EzShot.App.exe`였으며 위 최신 개발 앱에도 포함됩니다. Core 251개·설정 26개·숨김 UI 226단계를 통과했습니다. 설치 파일은 갱신하지 않았습니다. [구현·검증 기록](superpowers/reports/2026-09-29-video-preview-fps.md)을 참조합니다.
 
 영상 RAM 누적 캐시 구현: [상단 RAM 비율 설정·공유 예산·연속 렌더·편집창 종료 해제](superpowers/plans/2026-09-29-video-preview-ram-budget-accumulation.md)를 구현했습니다. 상단 기본 20% 입력·저장, 물리·커밋 여유를 고려한 공통 예산, 위치 이동 후 캐시 보존, 128개를 넘는 연속 렌더와 종료 후 실제 메모리 반환을 지원합니다. 당시 개발 앱은 `artifacts/dev/EzShot-video-ram-cache/EzShot.App.exe`였으며 위 최신 개발 앱에도 포함됩니다. Core 241개·설정 18개·숨김 UI 207단계, 약 25.44GiB 캐시 종료 3회와 20회 반복 반환 검사를 통과했습니다. 설치 파일은 변경하지 않았습니다. 대량 종료의 수집 지연과 검증 범위는 [구현 보고서](superpowers/reports/2026-09-29-video-preview-ram-budget-implementation.md)를 따릅니다.
 

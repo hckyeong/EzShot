@@ -69,7 +69,7 @@ public sealed class VideoProjectStore
         }
     }
 
-    // 이전 형식을 배속은 보존하고 자르기 없는 기본 배치로 현재 형식에 이관한다.
+    // 이전 형식의 배속과 효과를 보존하고 기존 합성 순서를 공통 레이어로 이관한다.
     private static async Task<VideoTimelineProject> ReadAsync(string filePath, CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -97,13 +97,17 @@ public sealed class VideoProjectStore
             project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings,
                 clips, project.Playhead, project.PixelsPerSecond, clips.Count == 0 ? [] : [track], placements);
         }
-        if (project.SchemaVersion is 3 or 4)
+        if (project.SchemaVersion is 3 or 4 or 5)
         {
             if (project.Clips.Any(clip => clip is null)) throw new InvalidDataException("빈 클립 항목은 사용할 수 없습니다.");
             project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings,
                 project.Clips.Select(clip => project.SchemaVersion == 3 ? clip with { PlaybackSpeed = 1 } : clip).ToArray(), project.Playhead,
                 project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView);
         }
+        if (project.SchemaVersion == 6)
+            project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings, project.Clips,
+                project.Playhead, project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView,
+                project.Effects, project.EffectTracks, project.BackgroundColor, project.RetainedCanvasBounds);
         VideoTimelineEditor.Validate(project);
         return project;
     }

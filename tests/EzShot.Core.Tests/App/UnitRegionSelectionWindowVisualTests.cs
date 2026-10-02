@@ -4,6 +4,21 @@ namespace EzShot.Core.Tests.App;
 
 public sealed class UnitRegionSelectionWindowVisualTests
 {
+    // 원격 표시를 막는 캡처 제외 설정 없이 창 준비 실패의 정리 경로를 유지합니다.
+    [Fact]
+    public void UnitRegionSelectionWindow_Preserves_Remote_Visibility_And_Cleans_Up_Start_Failure()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Overlays", "UnitRegionSelectionWindow.xaml.cs"));
+        var constructor = ExtractMethod(code, "public UnitRegionSelectionWindow(UnitRegionDetectionService detectionService,");
+        var cleanup = ExtractMethod(code, "private void CleanupFailedSelectionStart()");
+
+        Assert.DoesNotContain("SetWindowDisplayAffinity", code);
+        Assert.Contains("CleanupFailedSelectionStart();", constructor);
+        var uninstallIndex = cleanup.IndexOf("UninstallHooks();", StringComparison.Ordinal);
+        var closeIndex = cleanup.IndexOf("Close();", StringComparison.Ordinal);
+        Assert.True(uninstallIndex >= 0 && closeIndex > uninstallIndex);
+    }
+
     // 선택 오버레이 XAML이 현재 후보의 투명 외곽선만 정의하는지 확인합니다.
     [Fact]
     public void UnitRegionSelectionWindow_Renders_Only_Current_Candidate_Outline()

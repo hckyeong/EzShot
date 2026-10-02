@@ -44,10 +44,10 @@ public sealed partial class VideoEditorWindow
         _previewTimer.Start();
     }
 
-    // 이전 미리보기 준비를 취소하고 화면에 현재 준비 상태를 표시합니다.
+    // 이전 미리보기를 교체하되 저장 도중 시작한 효과 드래그의 포인터와 임시 화면은 보존합니다.
     private (int Version, CancellationToken Token, CancellationTokenSource Cancellation) BeginPreview(string title)
     {
-        CancelPlacementInteraction();
+        if (!HasActiveCanvasInteraction) CancelPlacementInteraction();
         CancelTrimPreview();
         _previewCancellation?.Cancel();
         _previewCompletion?.TrySetCanceled();
@@ -89,7 +89,7 @@ public sealed partial class VideoEditorWindow
         try
         {
             var project = _editor.Project;
-            if (project.Clips.Count == 0)
+            if (!project.HasContent)
             {
                 _previewFrameCache.Clear();
                 _previewCompletion?.TrySetResult(true);
@@ -118,11 +118,13 @@ public sealed partial class VideoEditorWindow
             request.Token.ThrowIfCancellationRequested();
             project = CreateFrameRatePreviewProject(project);
             frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, project, paths, previewWidth, previewHeight, assets);
-            leases.Add(await _previewMemoryController.RegisterSessionAsync(checked((long)previewWidth * previewHeight * 4), audioPath is not null, request.Token));
+            leases.Add(await _previewMemoryController.RegisterSessionAsync(checked((long)previewWidth * previewHeight * 4), audioPath is not null, request.Token,
+                scratchBytes: project.Effects.Count == 0 ? 0 : checked((long)previewWidth * previewHeight * 16)));
             coordinator = CreateFrameCoordinator(project, paths, assets, frames, previewWidth, previewHeight);
             using (await coordinator.GetFrameAsync(project.Playhead, request.Token)) { }
             playback = new VideoCompositionPlaybackSource(VideoTimelineLayout.GetDuration(project), previewWidth, previewHeight,
                 project.Settings.FrameRateNumerator, project.Settings.FrameRateDenominator, audioPath, coordinator.GetFrameAsync);
+            if (_canvasInteraction is { Committed: false } interaction) interaction.Pauses.Add(playback.AcquireInteractionPause());
             source = MediaSource.CreateFromMediaStreamSource(playback.Source);
             if (_closed || request.Version != _previewVersion) return;
             _frameSource = frames; frames = null;
@@ -171,6 +173,7 @@ public sealed partial class VideoEditorWindow
     {
         var asset = FindAsset(id);
         if (asset is null || _closed) return;
+        CancelEffectInteraction(); CancelEffectEyedropper(); _effectTool = null;
         Timeline.CancelInteraction();
         var oldAsset = _sourceAsset;
         if (_showingSource) _sourcePosition = _player.PlaybackSession.Position;
@@ -278,20 +281,21 @@ public sealed partial class VideoEditorWindow
     private bool IsCurrentPlaybackEvent(int version, IMediaPlaybackSource? source) =>
         !_closed && version == _previewVersion && source is not null && ReferenceEquals(source, _mediaSource);
 
-    // 재생 위치와 변경된 캐시 표시만 갱신하고 컷 경계를 수동 탐색하지 않습니다.
+    // 재생 위치·캐시와 현재 컷의 선택 표시를 갱신하고 컷 경계를 수동 탐색하지 않습니다.
     private void PreviewTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
         if (_closed) return;
         UpdatePreviewCacheIndicator();
         if (!_previewReady) return;
-        if (!_showingSource && _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+        if (!_showingSource && !HasActiveCanvasInteraction && _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
         {
             var time = _player.PlaybackSession.Position;
             _editor.SetViewState(time > _editor.Duration ? _editor.Duration : time, Timeline.PixelsPerSecond);
             Timeline.SetPlayhead(_editor.Project.Playhead);
             SyncPlacementSelection();
-            Timeline.SetSelectedPlacementIds(SelectedPlacementIds);
+            Timeline.SetSelectedPlacementIds(SelectedPlacementIds, _selectedClip);
             DrawCompositionGuides();
+            RefreshEffectGuides();
         }
         UpdateTimeText();
     }
@@ -304,9 +308,11 @@ public sealed partial class VideoEditorWindow
         TimeText.Text = $"{VideoTimelineControl.FormatTime(position.TotalSeconds)} / {VideoTimelineControl.FormatTime(duration.TotalSeconds)}";
     }
 
-    // 편집본과 재생기의 동일한 출력 시간축에서 이전 요청과 충돌 없이 탐색합니다.
+    // 편집본과 재생기의 출력 시간축을 함께 탐색하고 이동한 컷의 선택 표시를 동기화합니다.
     private async Task SeekProgramAsync(TimeSpan position)
     {
+        if (HasActiveCanvasInteraction) return;
+        ClearEffectDraft();
         _editor.SetViewState(position < TimeSpan.Zero ? TimeSpan.Zero : position > _editor.Duration ? _editor.Duration : position,
             Timeline.PixelsPerSecond);
         _revision++;
@@ -321,7 +327,7 @@ public sealed partial class VideoEditorWindow
         }
         PlayButton.Content = "재생";
         SyncPlacementSelection();
-        Timeline.SetSelectedPlacementIds(SelectedPlacementIds);
+        Timeline.SetSelectedPlacementIds(SelectedPlacementIds, _selectedClip);
         RefreshClipSpeed();
         UpdateTimeText();
         RefreshComposition();
@@ -330,7 +336,9 @@ public sealed partial class VideoEditorWindow
     // 재생 상태와 마지막 위치를 반영해 재생·일시 정지를 전환합니다.
     private void Play_Click(object sender, RoutedEventArgs e)
     {
+        if (HasActiveCanvasInteraction || _effectGesture is not null || _effectTextBox is not null || _effectEyedropper is not null) return;
         if (!_previewReady || _trimPreviewWanted is not null) return;
+        ClearEffectDraft();
         if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
         { _player.Pause(); _frameCoordinator?.SetPosition(_player.PlaybackSession.Position); PlayButton.Content = "재생"; }
         else
@@ -426,6 +434,8 @@ public sealed partial class VideoEditorWindow
             return $"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{asset.FrameRateNumerator}/{asset.FrameRateDenominator}";
         });
         var plan = new VideoPreviewRenderPlan(project, width, height, _previewQualityDivisor, versions);
-        return new VideoPreviewRenderCoordinator(plan, _previewFrameCache, frames.RenderIntoAsync);
+        var coordinator = new VideoPreviewRenderCoordinator(plan, _previewFrameCache, frames.RenderIntoAsync, startPaused: true);
+        AttachInteractionCoordinator(coordinator);
+        return coordinator;
     }
 }

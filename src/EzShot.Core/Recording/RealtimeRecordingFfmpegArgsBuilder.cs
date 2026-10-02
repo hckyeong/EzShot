@@ -6,6 +6,7 @@ public static class RealtimeRecordingFfmpegArgsBuilder
 {
     private const string RealtimeH264VideoFilter = "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=nv12";
 
+    // 화면 입력을 MKV로 기록하는 인자를 생성합니다.
     public static string Build(
         string outputPath,
         ScreenRect sourceRect,
@@ -23,21 +24,38 @@ public static class RealtimeRecordingFfmpegArgsBuilder
             $"-offset_y {sourceRect.Y}",
             $"-video_size {sourceRect.Width}x{sourceRect.Height}",
             $"-draw_mouse {(drawMouse ? 1 : 0)}",
-            "-i desktop",
-            $"-vf {Quote(RealtimeH264VideoFilter)}"
+            "-i desktop"
         };
 
-        parts.AddRange(BuildEncoderParts(options));
-        parts.AddRange(new[]
-        {
-            $"-r {options.FrameRate}",
-            $"-g {options.KeyFrameInterval}",
-            "-an",
-            "-f matroska",
-            Quote(outputPath)
-        });
-
+        parts.AddRange(BuildOutputParts(outputPath, options));
         return string.Join(' ', parts);
+    }
+
+    // 실제 녹화와 같은 출력 옵션으로 유한한 MKV 검사 영상을 생성합니다.
+    public static string BuildProbe(string outputPath, ScreenRect sourceRect,
+        RealtimeRecordingEncodingOptions options, int frameCount = 30)
+    {
+        Validate(outputPath, sourceRect, options);
+        if (frameCount <= 0) throw new ArgumentOutOfRangeException(nameof(frameCount));
+        var parts = new List<string>
+        {
+            "-hide_banner -nostdin -y -f lavfi",
+            $"-i testsrc2=size={sourceRect.Width}x{sourceRect.Height}:rate={options.FrameRate},scale={sourceRect.Width}:{sourceRect.Height}",
+            $"-frames:v {frameCount}"
+        };
+        parts.AddRange(BuildOutputParts(outputPath, options));
+        return string.Join(' ', parts);
+    }
+
+    // 녹화와 검사가 필터·인코더·컨테이너 설정을 공유하도록 구성합니다.
+    private static IEnumerable<string> BuildOutputParts(string outputPath, RealtimeRecordingEncodingOptions options)
+    {
+        yield return $"-vf {Quote(RealtimeH264VideoFilter)}";
+        foreach (var part in BuildEncoderParts(options)) yield return part;
+        yield return $"-r {options.FrameRate}";
+        yield return $"-g {options.KeyFrameInterval}";
+        yield return "-an -f matroska";
+        yield return Quote(outputPath);
     }
 
     private static IEnumerable<string> BuildEncoderParts(RealtimeRecordingEncodingOptions options)
@@ -55,13 +73,11 @@ public static class RealtimeRecordingFfmpegArgsBuilder
         };
     }
 
+    // MF 소프트웨어 또는 하드웨어 사용 여부를 명시합니다.
     private static IEnumerable<string> BuildMediaFoundationParts(RealtimeRecordingEncodingOptions options)
     {
         yield return "-c:v h264_mf";
-        if (options.UseHardwareEncoding)
-        {
-            yield return "-hw_encoding 1";
-        }
+        yield return $"-hw_encoding {(options.UseHardwareEncoding ? 1 : 0)}";
 
         yield return $"-rate_control {ToMediaFoundationRateControl(options.RateControlMode)}";
         if (options.RateControlMode == RealtimeRecordingRateControlMode.Quality)

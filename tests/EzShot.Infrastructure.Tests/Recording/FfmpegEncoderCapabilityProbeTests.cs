@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+using EzShot.Core.Capture;
 using EzShot.Core.Recording;
 using EzShot.Infrastructure.Recording;
 
@@ -5,196 +7,100 @@ namespace EzShot.Infrastructure.Tests.Recording;
 
 public sealed class FfmpegEncoderCapabilityProbeTests
 {
+    // 목록 조회는 실제 후보 인코딩이나 MF 하드웨어 검사를 수행하지 않습니다.
     [Fact]
-    public async Task DetectAsync_Returns_MediaFoundation_Hardware_Flag_When_HwEncoding_DryRun_Succeeds()
+    public async Task ReadAvailable_OnlyReadsEncoderList()
     {
-        var runner = new FakeProbeRunner(
-            encodersExitCode: 0,
-            encodersOutput: " V....D h264_mf H264 via MediaFoundation",
-            hardwareExitCode: 0);
-        var probe = new FfmpegEncoderCapabilityProbe(runner);
-
-        var result = await probe.DetectAsync("ffmpeg.exe", CancellationToken.None);
-
-        Assert.True(result.SupportsH264MediaFoundation);
-        Assert.True(result.SupportsHardwareEncoding);
-        Assert.Contains(RealtimeRecordingEncoderKind.MediaFoundationH264, result.SupportedEncoders);
-        Assert.Contains("-encoders", runner.Commands[0].Arguments);
-        Assert.Contains(runner.Commands, command => command.Arguments.Contains("-hw_encoding 1", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task DetectAsync_Keeps_MediaFoundation_Hardware_Flag_False_When_HwEncoding_DryRun_Fails()
-    {
-        var runner = new FakeProbeRunner(
-            encodersExitCode: 0,
-            encodersOutput: " V....D h264_mf H264 via MediaFoundation",
-            hardwareExitCode: 1);
-        runner.SetDryRunExitCode("h264_mf", 0);
-        var probe = new FfmpegEncoderCapabilityProbe(runner);
-
-        var result = await probe.DetectAsync("ffmpeg.exe", CancellationToken.None);
-
-        Assert.True(result.SupportsH264MediaFoundation);
+        var runner = new FakeRunner();
+        var result = await new FfmpegEncoderCapabilityProbe(runner).DetectAsync("ffmpeg", default);
+        Assert.Equal(4, result.SupportedEncoders.Count);
         Assert.False(result.SupportsHardwareEncoding);
-        Assert.Contains(RealtimeRecordingEncoderKind.MediaFoundationH264, result.SupportedEncoders);
-    }
-
-    [Fact]
-    public async Task DetectAsync_Keeps_Hardware_Flag_For_MediaFoundation_HwEncoding_Only()
-    {
-        var runner = new FakeProbeRunner(
-            encodersExitCode: 0,
-            encodersOutput: """
-             V....D h264_mf H264 via MediaFoundation
-             V....D h264_nvenc NVIDIA NVENC H.264 encoder
-            """,
-            hardwareExitCode: 1);
-        runner.SetDryRunExitCode("h264_mf", 0);
-        runner.SetDryRunExitCode("h264_nvenc", 0);
-        var probe = new FfmpegEncoderCapabilityProbe(runner);
-
-        var result = await probe.DetectAsync("ffmpeg.exe", CancellationToken.None);
-
-        Assert.Contains(RealtimeRecordingEncoderKind.MediaFoundationH264, result.SupportedEncoders);
-        Assert.Contains(RealtimeRecordingEncoderKind.NvidiaH264, result.SupportedEncoders);
-        Assert.True(result.SupportsH264MediaFoundation);
-        Assert.False(result.SupportsHardwareEncoding);
-        Assert.Contains(runner.Commands, command => command.Arguments.Contains("-c:v h264_nvenc", StringComparison.Ordinal));
-        Assert.Contains(runner.Commands, command => command.Arguments.Contains("-hw_encoding 1", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task DetectAsync_Returns_All_DryRun_Successful_H264_Encoders()
-    {
-        var runner = new FakeProbeRunner(
-            encodersExitCode: 0,
-            encodersOutput: """
-             V....D h264_mf H264 via MediaFoundation
-             V....D h264_nvenc NVIDIA NVENC H.264 encoder
-             V..... h264_qsv H.264 Intel Quick Sync Video
-             V....D h264_amf AMD AMF H.264 Encoder
-            """,
-            hardwareExitCode: 0);
-        runner.SetDryRunExitCode("h264_mf", 0);
-        runner.SetDryRunExitCode("h264_nvenc", 0);
-        runner.SetDryRunExitCode("h264_qsv", 1);
-        runner.SetDryRunExitCode("h264_amf", 0);
-        var probe = new FfmpegEncoderCapabilityProbe(runner);
-
-        var result = await probe.DetectAsync("ffmpeg.exe", CancellationToken.None);
-
-        Assert.Contains(RealtimeRecordingEncoderKind.MediaFoundationH264, result.SupportedEncoders);
-        Assert.Contains(RealtimeRecordingEncoderKind.NvidiaH264, result.SupportedEncoders);
-        Assert.DoesNotContain(RealtimeRecordingEncoderKind.IntelQuickSyncH264, result.SupportedEncoders);
-        Assert.Contains(RealtimeRecordingEncoderKind.AmdH264, result.SupportedEncoders);
-        Assert.True(result.SupportsH264MediaFoundation);
-        Assert.True(result.SupportsHardwareEncoding);
-    }
-
-    [Fact]
-    public async Task DetectAsync_Uses_Qsv_DryRun_That_Matches_PeakConstrained_Vbr_Runtime_Arguments()
-    {
-        var runner = new FakeProbeRunner(
-            encodersExitCode: 0,
-            encodersOutput: " V..... h264_qsv H.264 Intel Quick Sync Video",
-            hardwareExitCode: 0);
-        runner.SetDryRunExitCode("h264_qsv", 0);
-        var probe = new FfmpegEncoderCapabilityProbe(runner);
-
-        await probe.DetectAsync("ffmpeg.exe", CancellationToken.None);
-
-        var command = Assert.Single(
-            runner.Commands.Where(command => command.Arguments.Contains("-c:v h264_qsv", StringComparison.Ordinal)));
-        Assert.Contains("-scenario gamestreaming", command.Arguments);
-        Assert.Contains("-b:v 4000000", command.Arguments);
-        Assert.Contains("-maxrate 8000000", command.Arguments);
-        Assert.DoesNotContain("-global_quality", command.Arguments);
-    }
-
-    [Fact]
-    public async Task DetectAsync_Returns_Unsupported_When_H264_Mf_Is_Missing()
-    {
-        var runner = new FakeProbeRunner(
-            encodersExitCode: 0,
-            encodersOutput: " V....D mpeg4 MPEG-4 part 2",
-            hardwareExitCode: 0);
-        var probe = new FfmpegEncoderCapabilityProbe(runner);
-
-        var result = await probe.DetectAsync("ffmpeg.exe", CancellationToken.None);
-
-        Assert.False(result.SupportsH264MediaFoundation);
-        Assert.False(result.SupportsHardwareEncoding);
-        Assert.Empty(result.SupportedEncoders);
         Assert.Single(runner.Commands);
     }
 
+    // 정상 파일 외에도 크기·길이·디코딩 프레임을 요구합니다.
+    [Theory]
+    [InlineData(0, true, true, true)]
+    [InlineData(1, true, true, false)]
+    [InlineData(0, false, true, false)]
+    [InlineData(0, true, false, false)]
+    public async Task Validate_RequiresDecodedFrames(int decodeExit, bool frames, bool duration, bool expected)
+    {
+        var runner = new FakeRunner { DecodeExit = decodeExit, Frames = frames, Duration = duration };
+        var result = await new FfmpegEncoderCapabilityProbe(runner).ValidateAsync("ffmpeg", new ScreenRect(0, 0, 1919, 1079),
+            RealtimeRecordingProfilePolicy.CreateOptionsForEncoder(new ScreenRect(0, 0, 1919, 1079), 60,
+                RecordingQualityProfile.Standard, RealtimeRecordingEncoderKind.NvidiaH264), default);
+        Assert.Equal(expected, result.Success);
+        Assert.False(File.Exists(runner.OutputPath));
+        Assert.Contains(runner.Commands, command => command.Contains("-xerror"));
+    }
+
+    // 사용자 취소를 후보 실패로 바꾸지 않습니다.
     [Fact]
-    public async Task DetectAsync_Returns_Unsupported_When_Encoders_Command_Fails()
+    public async Task Validate_PropagatesCancellation()
     {
-        var runner = new FakeProbeRunner(
-            encodersExitCode: 1,
-            encodersOutput: string.Empty,
-            hardwareExitCode: 0);
-        var probe = new FfmpegEncoderCapabilityProbe(runner);
-
-        var result = await probe.DetectAsync("ffmpeg.exe", CancellationToken.None);
-
-        Assert.False(result.SupportsH264MediaFoundation);
-        Assert.False(result.SupportsHardwareEncoding);
-        Assert.Empty(result.SupportedEncoders);
-        Assert.Single(runner.Commands);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new FfmpegEncoderCapabilityProbe(new FakeRunner())
+            .ValidateAsync("ffmpeg", new ScreenRect(0, 0, 100, 100),
+                RealtimeRecordingProfilePolicy.CreateOptionsForEncoder(new ScreenRect(0, 0, 100, 100), 30,
+                    RecordingQualityProfile.Standard, RealtimeRecordingEncoderKind.NvidiaH264), cancellation.Token));
     }
 
-    private sealed class FakeProbeRunner : IFfmpegEncoderProbeRunner
+    // 저장 단계의 환경 오류와 인코더 오류를 구분합니다.
+    [Theory]
+    [InlineData("Permission denied", RecordingEncoderProbeFailureKind.CommonEnvironment)]
+    [InlineData("No capable devices found", RecordingEncoderProbeFailureKind.EncoderUnavailable)]
+    public async Task Validate_ClassifiesEncodeFailure(string error, RecordingEncoderProbeFailureKind expected)
     {
-        private readonly int _encodersExitCode;
-        private readonly string _encodersOutput;
-        private readonly int _hardwareExitCode;
-        private readonly Dictionary<string, int> _dryRunExitCodes = new(StringComparer.OrdinalIgnoreCase);
-
-        public FakeProbeRunner(int encodersExitCode, string encodersOutput, int hardwareExitCode)
-        {
-            _encodersExitCode = encodersExitCode;
-            _encodersOutput = encodersOutput;
-            _hardwareExitCode = hardwareExitCode;
-        }
-
-        public List<FfmpegEncoderProbeCommand> Commands { get; } = [];
-
-        public void SetDryRunExitCode(string encoderName, int exitCode)
-        {
-            _dryRunExitCodes[encoderName] = exitCode;
-        }
-
-        public Task<FfmpegEncoderProbeResult> RunAsync(
-            string ffmpegPath,
-            string arguments,
-            CancellationToken cancellationToken)
-        {
-            Commands.Add(new FfmpegEncoderProbeCommand(ffmpegPath, arguments));
-
-            if (arguments.Contains("-encoders", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new FfmpegEncoderProbeResult(_encodersExitCode, _encodersOutput));
-            }
-
-            if (arguments.Contains("-hw_encoding 1", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new FfmpegEncoderProbeResult(_hardwareExitCode, string.Empty));
-            }
-
-            foreach (var pair in _dryRunExitCodes)
-            {
-                if (arguments.Contains(pair.Key, StringComparison.OrdinalIgnoreCase))
-                {
-                    return Task.FromResult(new FfmpegEncoderProbeResult(pair.Value, string.Empty));
-                }
-            }
-
-            return Task.FromResult(new FfmpegEncoderProbeResult(_hardwareExitCode, string.Empty));
-        }
+        var result = await new FfmpegEncoderCapabilityProbe(new FakeRunner { EncodeError = error }).ValidateAsync("ffmpeg",
+            new ScreenRect(0, 0, 100, 100), RealtimeRecordingProfilePolicy.CreateOptionsForEncoder(new ScreenRect(0, 0, 100, 100),
+                30, RecordingQualityProfile.Standard, RealtimeRecordingEncoderKind.NvidiaH264), default);
+        Assert.Equal(expected, result.FailureKind);
     }
 
-    private sealed record FfmpegEncoderProbeCommand(string FfmpegPath, string Arguments);
+    // 제한 시간 초과와 실제 파일 미생성을 후보 검사 실패로 분류합니다.
+    [Theory]
+    [InlineData(true, RecordingEncoderProbeFailureKind.Timeout)]
+    [InlineData(false, RecordingEncoderProbeFailureKind.InvalidOutput)]
+    public async Task Validate_RejectsTimeoutOrMissingFile(bool timeout, RecordingEncoderProbeFailureKind expected)
+    {
+        var result = await new FfmpegEncoderCapabilityProbe(new FakeRunner { Timeout = timeout, WriteOutput = false })
+            .ValidateAsync("ffmpeg", new ScreenRect(0, 0, 100, 100),
+                RealtimeRecordingProfilePolicy.CreateOptionsForEncoder(new ScreenRect(0, 0, 100, 100), 30,
+                    RecordingQualityProfile.Standard, RealtimeRecordingEncoderKind.NvidiaH264), default);
+        Assert.Equal(expected, result.FailureKind);
+    }
+
+    private sealed class FakeRunner : IFfmpegEncoderProbeRunner
+    {
+        public List<string> Commands { get; } = [];
+        public bool Timeout { get; init; }
+        public bool WriteOutput { get; init; } = true;
+        public int DecodeExit { get; init; }
+        public bool Frames { get; init; } = true;
+        public bool Duration { get; init; } = true;
+        public string? EncodeError { get; init; }
+        public string? OutputPath { get; private set; }
+
+        // 인코딩 출력 파일과 디코딩 결과를 재현합니다.
+        public Task<FfmpegEncoderProbeResult> RunAsync(string path, string arguments, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Commands.Add(arguments);
+            if (Timeout) throw new OperationCanceledException();
+            if (arguments.Contains("-encoders")) return Task.FromResult(new FfmpegEncoderProbeResult(0,
+                " V....D h264_nvenc NVIDIA\n V....D h264_amf AMD\n V....D h264_qsv Intel\n V....D h264_mf MF\n"));
+            if (arguments.Contains("-f matroska"))
+            {
+                OutputPath = arguments.Split('"')[^2];
+                if (EncodeError != null) return Task.FromResult(new FfmpegEncoderProbeResult(1, EncodeError));
+                if (WriteOutput) File.WriteAllText(OutputPath, "검사 파일");
+                return Task.FromResult(new FfmpegEncoderProbeResult(0, ""));
+            }
+            return Task.FromResult(new FfmpegEncoderProbeResult(DecodeExit,
+                "#dimensions 0: 1920x1080\nDuration: 00:00:" + (Duration ? "00.50" : "00.00") + "\n" +
+                (Frames ? "0, 0, 0, 1, 100, 0123456789abcdef0123456789abcdef\n" : "")));
+        }
+    }
 }

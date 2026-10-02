@@ -47,7 +47,8 @@ public sealed partial class VideoEditorWindow : Window
         _library = workspaceRoot is null ? AppServices.VideoLibrary : new VideoLibraryStore(Path.Combine(workspaceRoot, "MediaLibrary"));
         _projectStore = new VideoProjectStore(Path.Combine(_workspaceRoot, "current-project.json"));
         _media = new VideoTimelineMediaService(AppServices.FfmpegPath
-            ?? throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다."), Path.Combine(_workspaceRoot, "Cache"));
+            ?? throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다."), Path.Combine(_workspaceRoot, "Cache"),
+            EzShot.ImageEditing.ShareX.Rendering.ShareXSceneRenderer.WriteVideoEffectPng);
         AppWindow.Resize(WindowSizingPolicy.GetImageEditorWindowSize(AppWindow));
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.IsAlwaysOnTop = false;
         VideoList.ItemsSource = _items;
@@ -69,6 +70,7 @@ public sealed partial class VideoEditorWindow : Window
         InitializeClipSpeed();
         InitializeTimelineVisuals();
         InitializeComposition();
+        InitializeEffects();
         RefreshEditor();
     }
 
@@ -87,7 +89,7 @@ public sealed partial class VideoEditorWindow : Window
         await InitializeAsync();
         ReloadAssetList();
         if (!_ready || _closed || _closing || _workspaceBusy || _dialogOpen ||
-            assetId is not { } id || _editor.Project.Clips.Count > 0) return;
+            assetId is not { } id || _editor.Project.HasContent) return;
         if (insertIntoEmptyTimeline) await InsertVideoAsync(id, TimeSpan.Zero);
         else await ShowSourceAsync(id);
     }
@@ -108,7 +110,7 @@ public sealed partial class VideoEditorWindow : Window
             ReloadAssetList();
             RefreshEditor();
             StatusText.Text = "목록의 영상을 타임라인으로 끌어 놓으세요. 편집은 자동 저장됩니다.";
-            if (_editor.Project.Clips.Count > 0) await RebuildProgramAsync();
+            if (_editor.Project.HasContent) await RebuildProgramAsync();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -117,16 +119,17 @@ public sealed partial class VideoEditorWindow : Window
         }
     }
 
-    // 현재 프로젝트의 클립·선택 배속과 편집 상태를 화면에 반영합니다.
+    // 개별 컷과 현재 활성 복수 선택, 효과·배속·편집 상태를 함께 화면에 반영합니다.
     private void RefreshEditor()
     {
         SyncPlacementSelection();
         Timeline.SetProject(_editor.Project, _selectedClip);
-        Timeline.SetSelectedPlacementIds(SelectedPlacementIds);
+        Timeline.SetSelectedPlacementIds(SelectedPlacementIds, _selectedClip);
         QueueTimelineVisuals();
         UndoButton.IsEnabled = _ready && _editor.CanUndo;
         RedoButton.IsEnabled = _ready && _editor.CanRedo;
-        ExportButton.IsEnabled = _ready && _editor.Project.Clips.Count > 0 && _exportCancellation is null;
+        ExportButton.IsEnabled = _ready && _editor.Project.HasContent && _exportCancellation is null;
+        RefreshEffects();
         RefreshClipSpeed();
         UpdateTimeText();
         RefreshComposition();
@@ -154,26 +157,25 @@ public sealed partial class VideoEditorWindow : Window
             var revision = _revision;
             await _projectStore.SaveAsync(_editor.Project, CancellationToken.None);
             _savedRevision = revision;
-            if (!_closed && _exportCancellation is null) StatusText.Text = $"자동 저장됨 · {_editor.Project.Clips.Count}개 클립 · {VideoTimelineControl.FormatTime(_editor.Duration.TotalSeconds)}";
+            if (!_closed && _exportCancellation is null) StatusText.Text = $"자동 저장됨 · {_editor.Project.Clips.Count}개 클립 · {_editor.Project.Effects.Count}개 효과 · {VideoTimelineControl.FormatTime(_editor.Duration.TotalSeconds)}";
         }
         finally { _saveGate.Release(); }
     }
 
-    // 시간·트랙 이동을 한 편집 명령으로 연결하고 재생 선에 맞춘 분할 시각을 보존합니다.
+    // 선택은 현재 시각을 유지하고 명시적인 탐색과 편집 요청만 해당 동작으로 연결합니다.
     private async void Timeline_Requested(object? sender, VideoTimelineRequest request)
     {
         if (!_ready || _closed || _closing || _workspaceBusy || _dialogOpen) return;
         try
         {
+            if (request.Action.StartsWith("effect-", StringComparison.Ordinal)) { await HandleEffectTimelineRequestAsync(request); return; }
             if (request.Action == "select")
             {
+                CancelEffectInteraction(); _selectedEffectId = null; _effectTool = null;
                 _selectedClip = request.Id;
                 SyncPlacementSelection(true);
                 RefreshEditor();
-                var selected = _editor.Project.Clips.FirstOrDefault(c => c.Id == request.Id);
-                if (selected is not null && !VideoTimelineLayout.GetActiveClips(_editor.Project, _editor.Project.Playhead).Any(c => c.Id == selected.Id))
-                    await SeekProgramAsync(VideoTimelineLayout.GetClipStart(_editor.Project, selected));
-                else if (_showingSource) await RebuildProgramAsync();
+                if (_showingSource) await RebuildProgramAsync();
                 return;
             }
             if (request.Action == "seek") { await SeekProgramAsync(request.Time); return; }
@@ -182,14 +184,16 @@ public sealed partial class VideoEditorWindow : Window
             switch (request.Action)
             {
                 case "insert":
-                    await InsertVideoAsync(request.Id, request.Time, request.TrackIndex); return;
+                    await InsertVideoAsync(request.Id, request.Time, request.TrackIndex, layerIndex: request.LayerIndex, targetTrackId: request.TargetTrackId); return;
                 case "move":
-                    changed = request.TargetTrackId is { } targetTrackId ? _editor.Move(request.Id, request.Time, targetTrackId)
+                    changed = request.LayerIndex is { } newLayer ? _editor.MoveToNewLayer(request.Id, request.Time, newLayer, request.PreserveTime)
+                        : request.TargetTrackId is { } targetTrackId ? _editor.Move(request.Id, request.Time, targetTrackId)
                         : request.TrackIndex is { } insertionIndex ? _editor.MoveToNewTrack(request.Id, request.Time, insertionIndex)
                         : _editor.Move(request.Id, request.Time);
                     break;
                 case "split": changed = _editor.Split(request.Time, request.Id == Guid.Empty ? _selectedClip : request.Id, request.PreserveTime); break;
                 case "reorder-track": changed = _editor.ReorderTrack(request.Id, request.TrackIndex!.Value); break;
+                case "reorder-layer": changed = _editor.ReorderLayer(request.Id, request.LayerIndex!.Value); break;
                 case "mute-track": changed = _editor.SetTrackMuted(request.Id, request.IsMuted!.Value); break;
                 case "trim-start" when clip is not null:
                     changed = _editor.Trim(clip.Id, request.Time, clip.SourceOut, FindAsset(clip.AssetId)!.Duration); break;
@@ -213,18 +217,20 @@ public sealed partial class VideoEditorWindow : Window
     private void SelectTool_Click(object sender, RoutedEventArgs e) => SetRazor(false);
     // 타임라인에서 클릭한 곳을 분할하는 컷 도구를 활성화합니다.
     private void RazorTool_Click(object sender, RoutedEventArgs e) => SetRazor(true);
-    // 캔버스 자르기를 종료하고 선택·컷 도구의 상태를 동기화합니다.
+    // 캔버스 삽입·자르기를 종료하고 선택·컷 도구 상태를 동기화합니다.
     private void SetRazor(bool razor)
     {
+        CancelEffectInteraction(); _effectTool = null;
         if (_cropMode) SetCropMode(false);
         Timeline.RazorMode = razor; SelectToolButton.IsChecked = !razor; RazorToolButton.IsChecked = razor;
+        RefreshEffects();
     }
     // 경계 스냅의 활성 상태를 변경합니다.
     private void Snap_Click(object sender, RoutedEventArgs e) => Timeline.SnapEnabled = SnapButton.IsChecked == true;
-    // 재생 헤드에서 선택 클립만 분할합니다.
-    private async void Split_Click(object sender, RoutedEventArgs e) { if (!HasMultiplePlacementSelection) await RunEditAsync(() => _editor.Split(_editor.Project.Playhead, _selectedClip)); }
-    // 타임라인 클립만 제거하고 원본은 보관합니다.
-    private async void DeleteClip_Click(object sender, RoutedEventArgs e) { if (!HasMultiplePlacementSelection) await RunEditAsync(() => _selectedClip is { } id && _editor.Remove(id)); }
+    // 재생 헤드에서 선택한 효과 또는 단일 영상 클립을 분할합니다.
+    private async void Split_Click(object sender, RoutedEventArgs e) { if (!HasMultiplePlacementSelection) await RunEditAsync(() => _selectedEffectId is { } id ? _editor.SplitEffect(id, _editor.Project.Playhead, true) : _editor.Split(_editor.Project.Playhead, _selectedClip)); }
+    // 선택 효과 또는 영상 클립만 제거하고 원본은 보관합니다.
+    private async void DeleteClip_Click(object sender, RoutedEventArgs e) { if (!HasMultiplePlacementSelection) await RunEditAsync(() => _selectedEffectId is { } effectId ? _editor.RemoveEffect(effectId) : _selectedClip is { } id && _editor.Remove(id)); }
     // 편집 명령 한 건을 되돌립니다.
     private async void Undo_Click(object sender, RoutedEventArgs e) => await RunEditAsync(_editor.Undo);
     // 되돌린 편집 명령 한 건을 복원합니다.
@@ -241,13 +247,16 @@ public sealed partial class VideoEditorWindow : Window
     private void ZoomIn_Click(object sender, RoutedEventArgs e) => Timeline.SetZoom(Timeline.PixelsPerSecond * 1.25);
     // 명시적인 전체 맞춤 요청에만 배율을 재계산합니다.
     private void FitTimeline_Click(object sender, RoutedEventArgs e) => Timeline.SetZoom((Timeline.VisibleWidth - 35) / Math.Max(1, _editor.Duration.TotalSeconds), 0);
-    // Esc는 조작 취소·자르기 종료를 우선하고 삭제·방향키는 기존 포커스 순서를 따릅니다.
+    // Esc는 효과 조작·도구 해제와 자르기 종료를 우선하고 삭제·방향키는 기존 포커스 순서를 따릅니다.
     private void EditorRoot_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (_dialogOpen || _closed || e.Handled) return;
         if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
+            if (_effectEyedropper is not null) { CancelEffectEyedropper(); return; }
+            if (_effectGesture is not null || _effectTextBox is not null || _effectTool is not null)
+            { SelectEffectTool(null); return; }
             if (IsInside(FocusManager.GetFocusedElement(EditorRoot.XamlRoot) as DependencyObject, MemoryBudgetInput))
             { CancelMemoryBudgetInput(); return; }
             if (_placementGesture is not null || _panStart is not null) CancelPlacementInteraction();
@@ -302,10 +311,12 @@ public sealed partial class VideoEditorWindow : Window
         finally { _closing = false; }
     }
 
-    // 창이 닫히면 공유 알림을 끊고 마지막 비동기 임대 반환 뒤 대량 캐시를 정리합니다.
+    // 창이 닫히면 클립보드 참조와 공유 알림을 끊고 비동기 임대 반환 뒤 캐시를 정리합니다.
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _closed = true;
+        _timelineClipboard.Clear();
+        CancelEffectInteraction(); CancelEffectEyedropper(); DisposeEffectProperties();
         DisposeMemoryBudgetUi();
         Closed -= Window_Closed;
         AppWindow.Closing -= AppWindow_Closing;
@@ -342,6 +353,10 @@ public sealed partial class VideoEditorWindow : Window
             await _previewReleaseTask.ConfigureAwait(false);
             await _sourcePreviewTask.ConfigureAwait(false);
             await _programPreviewTask.ConfigureAwait(false);
+            await _effectDraftTask.ConfigureAwait(false);
+            await _interactionReleaseTask.ConfigureAwait(false);
+            _interactionSources?.Dispose();
+            await _effectSampleTask.ConfigureAwait(false);
             if (_initialization is not null) await _initialization.ConfigureAwait(false);
             await _previewFrameCache.Completion.ConfigureAwait(false);
         }

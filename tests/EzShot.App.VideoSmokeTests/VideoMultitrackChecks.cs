@@ -9,7 +9,7 @@ using Windows.Foundation;
 
 internal sealed partial class VideoSmokeApplication
 {
-    // 숨김 제품 창에서 트랙·재생·캐시 구간과 패널·스냅·단축키를 검증하고 배치를 캡처합니다.
+    // 숨김 제품 창에서 트랙 편집·재생·캐시와 패널·스냅·단축키·조각 클립보드를 검증합니다.
     private static async Task MultitrackAsync(VideoAsset[] assets)
     {
         Program.Stage = "다중 트랙 숨김 편집창";
@@ -30,6 +30,7 @@ internal sealed partial class VideoSmokeApplication
             Check(VideoTimelineLayout.GetActiveClips(editor.Project, TimeSpan.FromSeconds(1)).Count == 3, "동시에 활성인 세 클립을 찾지 못했습니다.");
             Record("독립 트랙 동시 삽입", new { tracks = 3, placements = 3, duration = editor.Duration.TotalSeconds });
             await TimelineTrackMoveAsync(window);
+            await VideoAssetInsertChecksAsync(window);
             await ClipSpeedInputChecksAsync(window);
 
             Program.Stage = "배치 절반 크기와 음수 원점";
@@ -66,6 +67,8 @@ internal sealed partial class VideoSmokeApplication
             await VideoCacheIndicatorChecksAsync(window);
             await VideoMemoryBudgetChecksAsync(window);
             TimelineWaveformChecks(window);
+            TimelineEffectsChecks(window);
+            await VideoEffectsCanvasChecksAsync(window);
             await MultitrackFrozenFramesAsync(window);
             Program.Stage = "선택 클립 분할과 트랙 설정";
             var splitClip = editor.Project.Clips[1];
@@ -111,6 +114,7 @@ internal sealed partial class VideoSmokeApplication
             await PanelLayoutAsync(window);
             await TimelineTimeSnappingAsync(window);
             await VideoShortcutsAsync(window);
+            await VideoTimelineClipboardChecksAsync(window, assets[2]);
             await CaptureLayoutAsync(window);
         }
         finally { await CloseAsync(window); await VideoMemoryBudgetClosedChecksAsync(window); }
@@ -266,8 +270,9 @@ internal sealed partial class VideoSmokeApplication
         var gestureField = typeof(VideoEditorWindow).GetField("_placementGesture", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var gestureType = typeof(VideoEditorWindow).GetNestedType("PlacementGesture", BindingFlags.NonPublic)!;
         var editor = new VideoTimelineEditor(VideoTimelineProject.Create());
-        editor.Insert(Guid.NewGuid(), TimeSpan.FromSeconds(5), TimeSpan.Zero, 200, 100, 100, 100);
-        editor.Insert(Guid.NewGuid(), TimeSpan.FromSeconds(5), TimeSpan.Zero, 80, 40, 600, 500);
+        var assetId = originalEditor.Project.Clips.First().AssetId;
+        editor.Insert(assetId, TimeSpan.FromSeconds(5), TimeSpan.Zero, 200, 100, 100, 100);
+        editor.Insert(assetId, TimeSpan.FromSeconds(5), TimeSpan.Zero, 80, 40, 600, 500);
         editor.SetCompositionView(new(.25, 70, 40));
         var selected = editor.Project.Placements[^1];
         var project = editor.Project;
@@ -307,7 +312,7 @@ internal sealed partial class VideoSmokeApplication
         }
     }
 
-    // 실제 선택 제스처가 독립 선택과 연속 미선택 레이어를 준비하고 취소 시 해제하는지 검증합니다.
+    // 실제 선택 제스처가 합성 타일을 준비하고 취소 시 세션 자원을 해제하는지 검증합니다.
     private static async Task MultitrackFrozenFramesAsync(VideoEditorWindow window)
     {
         Program.Stage = "다중 트랙 드래그 정지 프레임 준비";
@@ -317,16 +322,20 @@ internal sealed partial class VideoSmokeApplication
         var gesture = Invoke(window, "CreatePlacementGesture", Editor(window).Project.Placements[0], new Point(0, 0), -1)!;
         typeof(VideoEditorWindow).GetField("_placementGesture", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, gesture);
         var started = Stopwatch.GetTimestamp();
+        object? session = null;
         try
         {
             await InvokeTask(window, "PreparePlacementFramesAsync", gesture);
             var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            var layers = Get<System.Collections.ICollection>(window, "_frozenLayers");
-            Check(layers.Count == 2, "드래그용 정지 프레임이 독립 선택과 연속 미선택 레이어를 준비하지 못했습니다.");
-            Record("객체별 실제 정지 프레임 준비", new { objects = layers.Count, milliseconds = elapsed });
+            await Get<Task>(window, "_effectDraftTask").WaitAsync(TimeSpan.FromSeconds(60));
+            session = Get<object>(window, "_canvasInteraction");
+            var pixels = ReadInteractionPixels(window);
+            Check(pixels.Length > 0 && pixels.Where((_, index) => index % 4 == 3).Any(alpha => alpha == 255),
+                "다중 영상 조작의 실제 합성 타일이 준비되지 않았습니다.");
+            Record("다중 영상 실제 합성 타일 준비", new { bytes = pixels.Length, milliseconds = elapsed });
         }
         finally { Invoke(window, "CancelPlacementInteraction"); }
-        Check(Get<System.Collections.ICollection>(window, "_frozenLayers").Count == 0, "드래그 취소 뒤 정지 프레임이 남았습니다.");
+        await CheckInteractionReleasedAsync(window, session);
         Check(Editor(window).Project.CompositionView == new VideoCompositionView(.25, 70, 40), "정지 프레임 준비가 사용자 보기 배율을 변경했습니다.");
     }
 }

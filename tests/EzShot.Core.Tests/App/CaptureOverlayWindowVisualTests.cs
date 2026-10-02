@@ -295,6 +295,7 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    // 메인 창 숨김과 합성 대기가 스냅샷 생성보다 먼저 수행되는 구조를 확인합니다.
     public void AreaSelectionService_Skips_Hide_Before_Snapshot_When_Main_Window_Is_Already_Hidden()
     {
         var code = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
@@ -311,7 +312,7 @@ public sealed class CaptureOverlayWindowVisualTests
         Assert.Contains("new CaptureOverlayWindow(snapshotBounds, desktopSnapshotPng, initialRect);", code);
 
         var hideIndex = normalizedCode.IndexOf("mainWindow.AppWindow.Hide();", StringComparison.Ordinal);
-        var hiddenWaitIndex = normalizedCode.IndexOf("await WaitForWindowToBecomeHiddenAsync(mainWindow);", StringComparison.Ordinal);
+        var hiddenWaitIndex = normalizedCode.IndexOf("await WaitForWindowToBecomeHiddenAsync(WindowNative.GetWindowHandle(mainWindow));", StringComparison.Ordinal);
         var settleWaitIndex = normalizedCode.IndexOf("await WaitForDesktopCompositionToSettleAsync();", StringComparison.Ordinal);
         var visibleCheckIndex = normalizedCode.IndexOf("var shouldHideMainWindow = IsMainWindowVisible(AppServices.MainWindow);", StringComparison.Ordinal);
         var conditionalHideIndex = normalizedCode.IndexOf("if (shouldHideMainWindow)", StringComparison.Ordinal);
@@ -366,6 +367,7 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    // 합성 대기의 두 반영 요청과 실패 검사가 유지되는지 확인합니다.
     public void AreaSelectionService_Checks_DwmFlush_Result_Before_Overlay_Creation()
     {
         var code = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
@@ -376,7 +378,7 @@ public sealed class CaptureOverlayWindowVisualTests
         Assert.Contains("await Task.Delay(CompositionSettleDelayMilliseconds);", code);
         Assert.Contains("var result = DwmFlush();", code);
         Assert.Contains("if (result != 0)", code);
-        Assert.Contains("Desktop composition flush failed before area selection overlay creation.", code);
+        Assert.Contains("데스크톱 합성 반영에 실패했습니다.", code);
         Assert.Contains(
             "FlushDesktopComposition();\n        await Task.Delay(CompositionSettleDelayMilliseconds);\n        FlushDesktopComposition();",
             normalizedCode);
@@ -393,13 +395,51 @@ public sealed class CaptureOverlayWindowVisualTests
     }
 
     [Fact]
+    // 창이 계속 보이면 제한 시간 초과로 실패하는지 확인합니다.
     public void AreaSelectionService_Fails_If_Main_Window_Remains_Visible()
     {
         var code = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
 
         Assert.Contains("throw new TimeoutException", code);
         Assert.Contains("IsWindowVisible(hwnd)", code);
-        Assert.Contains("Main window did not finish hiding before area selection overlay creation.", code);
+        Assert.Contains("창이 제한 시간 안에 숨겨지거나 닫히지 않았습니다.", code);
+    }
+
+    [Fact]
+    // 선택 창의 숨김 또는 파괴 확인 뒤 기존 합성 대기를 재사용하는지 확인합니다.
+    public void AreaSelectionService_Waits_For_Selection_Overlay_Disappearance_Then_Composition()
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "AreaSelectionService.cs"));
+        var disappearanceMethod = ExtractMethod(code, "internal static async Task WaitForSelectionOverlayToDisappearAsync(nint hwnd)");
+        var hiddenMethod = ExtractMethod(code, "private static async Task WaitForWindowToBecomeHiddenAsync(nint hwnd)");
+
+        AssertAppearsBefore(disappearanceMethod, "await WaitForWindowToBecomeHiddenAsync(hwnd);", "await WaitForDesktopCompositionToSettleAsync();");
+        Assert.Contains("!IsWindow(hwnd) || !IsWindowVisible(hwnd)", hiddenMethod);
+        Assert.Contains("IsWindow(hwnd) && IsWindowVisible(hwnd)", hiddenMethod);
+        Assert.Contains("await Task.Delay(HideStatePollIntervalMilliseconds);", hiddenMethod);
+        Assert.Contains("throw new TimeoutException", hiddenMethod);
+    }
+
+    [Theory]
+    [InlineData("public static async Task<UnitRegionSelectionResult?> SelectWithTargetAsync()", "SelectWithTargetAsync")]
+    [InlineData("public static async Task<UnitRegionSelectionResult?> SelectWithTargetAsync(ScrollCaptureDiagnosticSession diagnostics)", "SelectWithTargetAsync")]
+    [InlineData("public static async Task<ScrollCaptureTarget?> SelectScrollTargetAsync(ScrollCaptureTargetResolver resolver)", "SelectScrollTargetAsync")]
+    // 각 선택 경로가 핸들을 미리 보관하고 성공 결과에만 종료 후 합성 대기를 수행하는지 확인합니다.
+    public void UnitRegionSelectionService_Waits_For_Composition_Only_After_Success(string signature, string selectionMethod)
+    {
+        var code = File.ReadAllText(FindAppFilePath("Services", "UnitRegionSelectionService.cs"));
+        var method = ExtractMethod(code, signature);
+        var wait = "await AreaSelectionService.WaitForSelectionOverlayToDisappearAsync(hwnd);";
+        var selection = $"var result = await overlay.{selectionMethod}();";
+
+        AssertAppearsBefore(method, "var hwnd = WindowNative.GetWindowHandle(overlay);", selection);
+        AssertAppearsBefore(method, selection, "if (result is not null)");
+        var successBlock = ExtractMethod(method, "if (result is not null)");
+        Assert.Contains(wait, successBlock);
+        Assert.Equal(1, method.Split(wait, StringSplitOptions.None).Length - 1);
+        AssertAppearsBefore(method, wait, "return result;");
+        var wrapper = ExtractMethod(code, "public static async Task<UnitRegionCandidate?> SelectAsync()");
+        Assert.DoesNotContain("WaitForSelectionOverlayToDisappearAsync", wrapper);
     }
 
     private static string FindCaptureOverlayXamlPath(string fileName)

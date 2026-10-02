@@ -7,30 +7,58 @@
     Title="EzShot · 영상 편집">
     <Grid x:Name="EditorRoot" Background="#202020" RequestedTheme="Dark" Padding="16" RowSpacing="10" IsTabStop="True"
         Loaded="EditorRoot_Loaded" SizeChanged="EditorRoot_SizeChanged">
+        <Grid.Resources>
+            <!-- 활성 그리기는 펼침 화살표를 유지하고 선택·스냅 버튼과 같은 강조색을 사용합니다. -->
+            <Style x:Key="ActiveDrawingToolStyle" x:Name="ActiveDrawingToolStyle" TargetType="DropDownButton">
+                <Setter Property="Background" Value="{ThemeResource AccentButtonBackground}"/>
+                <Setter Property="Foreground" Value="{ThemeResource AccentButtonForeground}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource AccentButtonBorderBrush}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="DropDownButton">
+                            <Grid x:Name="RootGrid" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal"/>
+                                        <VisualState x:Name="PointerOver"><VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{ThemeResource AccentButtonBackgroundPointerOver}"/>
+                                            <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource AccentButtonBorderBrushPointerOver}"/>
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentButtonForegroundPointerOver}"/>
+                                            <Setter Target="ChevronIcon.Foreground" Value="{ThemeResource AccentButtonForegroundPointerOver}"/>
+                                        </VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Pressed"><VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{ThemeResource AccentButtonBackgroundPressed}"/>
+                                            <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource AccentButtonBorderBrushPressed}"/>
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentButtonForegroundPressed}"/>
+                                            <Setter Target="ChevronIcon.Foreground" Value="{ThemeResource AccentButtonForegroundPressed}"/>
+                                        </VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Disabled"><VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{ThemeResource AccentButtonBackgroundDisabled}"/>
+                                            <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource AccentButtonBorderBrushDisabled}"/>
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentButtonForegroundDisabled}"/>
+                                            <Setter Target="ChevronIcon.Foreground" Value="{ThemeResource AccentButtonForegroundDisabled}"/>
+                                        </VisualState.Setters></VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <ContentPresenter x:Name="ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw"/>
+                                <FontIcon x:Name="ChevronIcon" Grid.Column="1" Glyph="&#xE70D;" FontSize="12" Margin="8,0,0,0"
+                                    Foreground="{TemplateBinding Foreground}" IsTextScaleFactorEnabled="False" AutomationProperties.AccessibilityView="Raw"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <local:EditorOptionsPanel>
             <TextBlock Text="영상 편집" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
-            <StackPanel Spacing="2">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <TextBlock Text="RAM 캐시 (%)" VerticalAlignment="Center"/>
-                    <NumberBox x:Name="MemoryBudgetInput" Value="20" Width="76" SmallChange="1"
-                        SpinButtonPlacementMode="Hidden" ValidationMode="Disabled"
-                        GotFocus="MemoryBudgetInput_GotFocus" LostFocus="MemoryBudgetInput_LostFocus"
-                        ValueChanged="MemoryBudgetInput_ValueChanged" PreviewKeyDown="MemoryBudgetInput_PreviewKeyDown"
-                        AutomationProperties.Name="RAM 캐시 비율"/>
-                    <TextBlock x:Name="MemoryBudgetLimitText" Text="상한 확인 중" VerticalAlignment="Center"/>
-                </StackPanel>
-                <TextBlock x:Name="MemoryBudgetErrorText" Foreground="#FF9999" FontSize="12" Visibility="Collapsed"
-                    TextWrapping="Wrap" MaxWidth="350" AutomationProperties.LiveSetting="Polite"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <TextBlock Text="미리보기 FPS" VerticalAlignment="Center"/>
-                <ComboBox x:Name="PreviewFrameRateInput" Width="100" IsEditable="True"
-                    SelectionChanged="PreviewFrameRateInput_SelectionChanged" TextSubmitted="PreviewFrameRateInput_TextSubmitted"
-                    AutomationProperties.Name="미리보기 FPS" ToolTipService.ToolTip="원본 또는 1~120 입력 · 저장 FPS 유지"/>
-            </StackPanel>
             <Button Content="새 편집" Click="NewProject_Click"/>
             <Button Content="설정"><Button.Flyout><MenuFlyout>
+                <MenuFlyoutItem x:Name="MemoryBudgetSettingsMenuItem" Text="RAM 캐시" Click="MemoryBudgetSettings_Click"/>
                 <MenuFlyoutItem Text="자동 해상도·프레임률" Click="ProjectSettings_Click"/>
                 <MenuFlyoutItem Text="영상 보관 위치·용량" Click="StorageSettings_Click"/>
                 <MenuFlyoutItem Text="보관 폴더 열기" Click="OpenLibraryFolder_Click"/>
@@ -42,21 +70,49 @@
                 HorizontalContentAlignment="Left" VerticalContentAlignment="Top" SizeChanged="LeftWorkspaceScroll_SizeChanged">
             <Grid x:Name="LeftWorkspace" RowSpacing="6" MinWidth="360">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="16"/><RowDefinition Height="Auto"/><RowDefinition x:Name="TimelineRow" Height="252"/></Grid.RowDefinitions>
-                <Grid x:Name="PreviewTabs" ColumnSpacing="8">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <local:EditorOptionsPanel x:Name="PreviewTabs">
                     <Button x:Name="ProgramButton" Content="편집본" Click="Program_Click"/>
-                    <Button x:Name="SourceButton" Grid.Column="1" Content="원본" Click="Source_Click"/>
-                    <TextBlock x:Name="PreviewTitle" Grid.Column="2" Text="영상을 선택하세요" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="340"/>
-                </Grid>
+                    <Button x:Name="SourceButton" Content="원본" Click="Source_Click"/>
+                    <Border x:Name="EffectToolbarDivider" Width="1" Height="24" Background="#626268" Margin="10,0" VerticalAlignment="Center"/>
+                    <local:EditorOptionsPanel x:Name="EffectToolbar"/>
+                    <TextBlock x:Name="PreviewTitle" Text="영상을 선택하세요" Visibility="Collapsed"/>
+                </local:EditorOptionsPanel>
+                <Grid x:Name="CompositionSurface" Grid.Row="1" Background="#141414">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Border x:Name="EffectOptionsHost" Visibility="Collapsed" Margin="10,8,10,8" Padding="12,8"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8" SizeChanged="EffectOptions_SizeChanged">
+                        <Border.Resources>
+                            <Style TargetType="Button"><Setter Property="FontSize" Value="12"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="10,4"/></Style>
+                            <Style TargetType="ToggleButton"><Setter Property="FontSize" Value="12"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="10,4"/></Style>
+                            <Style TargetType="NumberBox"><Setter Property="FontSize" Value="12"/><Setter Property="MinHeight" Value="30"/></Style>
+                            <Style TargetType="ComboBox"><Setter Property="FontSize" Value="12"/><Setter Property="MinHeight" Value="30"/></Style>
+                            <Style TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/></Style>
+                        </Border.Resources>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="0,7,0,0">
+                                <Border Width="3" Height="16" CornerRadius="1.5" Background="#59CFFF"/>
+                                <TextBlock x:Name="EffectOptionsTitle" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="1" Background="#414145"/>
+                            <local:EditorOptionsPanel x:Name="EffectOptions" Grid.Column="2"/>
+                        </Grid>
+                    </Border>
                 <Grid x:Name="CompositionViewport" Grid.Row="1" Background="#141414" MinHeight="140" SizeChanged="CompositionViewport_SizeChanged"
                     AllowDrop="True" DragOver="Composition_DragOver" Drop="Composition_Drop"
-                    PointerPressed="Composition_PointerPressed" PointerMoved="Composition_PointerMoved" PointerReleased="Composition_PointerReleased"
+                    PointerPressed="Composition_PointerPressed" PointerMoved="Composition_PointerMoved" PointerReleased="Composition_PointerReleased" DoubleTapped="Composition_DoubleTapped"
                     PointerCanceled="Composition_PointerCanceled" PointerCaptureLost="Composition_PointerCaptureLost" PointerWheelChanged="Composition_PointerWheelChanged">
                     <Canvas x:Name="CompositionStage" IsHitTestVisible="False">
                         <MediaPlayerElement x:Name="PlayerElement" AutoPlay="False" AreTransportControlsEnabled="False" Stretch="Fill"/>
                         <Rectangle x:Name="CompositionFrozenBackdrop" Fill="Black" Visibility="Collapsed"/>
                         <Canvas x:Name="CompositionFrozen" Visibility="Collapsed"/>
+                        <Canvas x:Name="InteractionSurface" Visibility="Collapsed" IsHitTestVisible="False">
+                            <Canvas x:Name="InteractionTiles"/>
+                            <Image x:Name="EffectDraftImage" Visibility="Collapsed" Stretch="Fill"/>
+                        </Canvas>
                         <Canvas x:Name="CompositionGuides"/>
+                        <Canvas x:Name="EffectGuides"/>
                     </Canvas>
                     <StackPanel x:Name="PreviewNoticePanel" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" MaxWidth="440">
                         <ProgressRing x:Name="PreviewBusy" Width="32" Height="32" IsActive="False"/>
@@ -65,6 +121,8 @@
                     <Border x:Name="TrimPreviewOverlay" Background="Black" Visibility="Collapsed" IsHitTestVisible="False">
                         <Image x:Name="TrimPreviewImage" Stretch="Uniform"/>
                     </Border>
+                    <Canvas x:Name="EffectTextLayer"/>
+                </Grid>
                 </Grid>
                 <local:VideoPanelDivider Grid.Row="2">
                 <primitives:Thumb x:Name="PanelDivider" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -87,18 +145,22 @@
                     </primitives:Thumb.Template>
                 </primitives:Thumb>
                 </local:VideoPanelDivider>
-                <Grid x:Name="PreviewTransport" Grid.Row="3" ColumnSpacing="8" RowSpacing="12">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <local:EditorOptionsPanel Grid.ColumnSpan="4" Margin="0,4,0,0">
-                        <TextBlock x:Name="CanvasSizeText" Text="빈 캔버스" VerticalAlignment="Center"/>
+                <Grid x:Name="PreviewTransport" Grid.Row="3">
+                    <!-- 재생·보기 배율·미리보기 설정을 구분선이 붙은 묶음으로 배치합니다. -->
+                    <local:EditorOptionsPanel Margin="0,4,0,0">
                         <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button Content="◀" ToolTipService.ToolTip="이전 프레임 (←)" Click="PreviousFrame_Click"/>
+                            <Button x:Name="PlayButton" Content="재생" Click="Play_Click" ToolTipService.ToolTip="재생 / 일시정지 (Space)"/>
+                            <Button Content="▶" ToolTipService.ToolTip="다음 프레임 (→)" Click="NextFrame_Click"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border Width="1" Height="24" Background="#626268" Margin="0,0,10,0" VerticalAlignment="Center"/>
                             <Button Content="−" Click="CompositionZoomOut_Click"/>
-                            <TextBlock x:Name="CompositionZoomText" Text="100%" VerticalAlignment="Center"/>
                             <Button Content="+" Click="CompositionZoomIn_Click"/>
                             <Button Content="화면 맞춤" Click="CompositionFit_Click"/>
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                        <StackPanel x:Name="PreviewSettingsGroup" Orientation="Horizontal" Spacing="6">
+                            <Border Width="1" Height="24" Background="#626268" Margin="0,0,10,0" VerticalAlignment="Center"/>
                             <TextBlock Text="미리보기" VerticalAlignment="Center"/>
                             <ComboBox x:Name="PreviewQualityInput" Width="84" SelectionChanged="PreviewQualityInput_SelectionChanged" AutomationProperties.Name="미리보기 화질">
                                 <ComboBoxItem Content="1/1" Tag="1"/>
@@ -106,32 +168,38 @@
                                 <ComboBoxItem Content="1/4" Tag="4"/>
                                 <ComboBoxItem Content="1/8" Tag="8"/>
                             </ComboBox>
+                            <StackPanel x:Name="PreviewFrameRateGroup" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0">
+                                <TextBlock Text="FPS" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="PreviewFrameRateInput" Width="100" IsEditable="True"
+                                    SelectionChanged="PreviewFrameRateInput_SelectionChanged" TextSubmitted="PreviewFrameRateInput_TextSubmitted"
+                                    AutomationProperties.Name="미리보기 FPS" ToolTipService.ToolTip="원본 또는 1~120 입력 · 저장 FPS 유지"/>
+                            </StackPanel>
                         </StackPanel>
                         <StackPanel x:Name="PlacementOptions" Orientation="Horizontal" Spacing="12" Visibility="Collapsed">
+                            <Border Width="1" Height="24" Background="#626268" Margin="0,0,4,0" VerticalAlignment="Center"/>
                             <CheckBox x:Name="PlacementAspect" Content="비율 유지" IsChecked="True" Click="PlacementAspect_Click"/>
                             <Button x:Name="PlacementResetButton" Content="원본 크기" Click="PlacementReset_Click"/>
                         </StackPanel>
-                    </local:EditorOptionsPanel>
-                    <Button Grid.Row="1" Content="◀" ToolTipService.ToolTip="이전 프레임 (←)" Click="PreviousFrame_Click"/>
-                    <Button x:Name="PlayButton" Grid.Row="1" Grid.Column="1" Content="재생" Click="Play_Click" ToolTipService.ToolTip="재생 / 일시정지 (Space)"/>
-                    <Button Grid.Row="1" Grid.Column="2" Content="▶" ToolTipService.ToolTip="다음 프레임 (→)" Click="NextFrame_Click"/>
-                    <StackPanel Grid.Row="1" Grid.Column="3" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                        <TextBlock x:Name="CanvasSizeText" Text="빈 캔버스" VerticalAlignment="Center"/>
                         <TextBlock x:Name="TimeText" Text="00:00:00.000 / 00:00:00.000" VerticalAlignment="Center" FontSize="12"/>
-                    </StackPanel>
+                    </local:EditorOptionsPanel>
                 </Grid>
                 <Grid x:Name="TimelinePanel" Grid.Row="4" RowSpacing="6" SizeChanged="TimelinePanel_SizeChanged">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <ScrollViewer x:Name="TimelineToolbar" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ToggleButton x:Name="SelectToolButton" Content="선택" IsChecked="True" Click="SelectTool_Click" ToolTipService.ToolTip="선택 도구 (V)"/>
                             <ToggleButton x:Name="RazorToolButton" Content="컷" Click="RazorTool_Click" ToolTipService.ToolTip="타임라인 컷 도구 (C)"/>
                             <ToggleButton x:Name="CropToolButton" Content="자르기" Click="CropTool_Click" ToolTipService.ToolTip="캔버스 자르기 켜기 / 끄기 · 손잡이로 영상 영역 자르기"/>
-                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="8,0">
-                                <TextBlock Text="선택 클립 배속" VerticalAlignment="Center"/>
-                                <NumberBox x:Name="ClipSpeedInput" Value="1" Width="90" SmallChange="0.1" SpinButtonPlacementMode="Hidden"
-                                    GotFocus="ClipSpeedInput_GotFocus" LostFocus="ClipSpeedInput_LostFocus" ValueChanged="ClipSpeedInput_ValueChanged"
-                                    PreviewKeyDown="ClipSpeedInput_PreviewKeyDown" AutomationProperties.Name="선택 클립 배속"/>
-                            </StackPanel>
+                            <DropDownButton Content="편집" ToolTipService.ToolTip="선택 조각 복사·잘라내기·붙여넣기">
+                                <DropDownButton.Flyout>
+                                    <MenuFlyout Opening="TimelineEditMenu_Opening">
+                                        <MenuFlyoutItem x:Name="CopyTimelineItem" Text="복사" Tag="copy" KeyboardAcceleratorTextOverride="Ctrl+C" Click="TimelineClipboard_Click"/>
+                                        <MenuFlyoutItem x:Name="CutTimelineItem" Text="잘라내기" Tag="cut" KeyboardAcceleratorTextOverride="Ctrl+X" Click="TimelineClipboard_Click"/>
+                                        <MenuFlyoutItem x:Name="PasteTimelineItem" Text="붙여넣기" Tag="paste" KeyboardAcceleratorTextOverride="Ctrl+V" Click="TimelineClipboard_Click"/>
+                                    </MenuFlyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
                             <Button x:Name="UndoButton" Content="↶" ToolTipService.ToolTip="실행 취소 (Ctrl+Z)" Click="Undo_Click"/>
                             <Button x:Name="RedoButton" Content="↷" ToolTipService.ToolTip="다시 실행 (Ctrl+Shift+Z)" Click="Redo_Click"/>
                             <ToggleButton x:Name="SnapButton" Content="스냅" IsChecked="True" Click="Snap_Click"/>
@@ -141,6 +209,12 @@
                         </StackPanel>
                     </ScrollViewer>
                     <local:VideoTimelineControl x:Name="Timeline" Grid.Row="1" MinHeight="168"/>
+                    <StackPanel x:Name="TimelineFooter" Grid.Row="2" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="선택 클립 배속" VerticalAlignment="Center"/>
+                        <NumberBox x:Name="ClipSpeedInput" Value="1" Width="90" SmallChange="0.1" SpinButtonPlacementMode="Hidden"
+                            GotFocus="ClipSpeedInput_GotFocus" LostFocus="ClipSpeedInput_LostFocus" ValueChanged="ClipSpeedInput_ValueChanged"
+                            PreviewKeyDown="ClipSpeedInput_PreviewKeyDown" AutomationProperties.Name="선택 클립 배속"/>
+                    </StackPanel>
                 </Grid>
             </Grid>
             </ScrollViewer>

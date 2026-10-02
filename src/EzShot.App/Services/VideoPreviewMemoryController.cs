@@ -7,7 +7,7 @@ internal sealed class VideoPreviewMemoryController : IDisposable
     private readonly object _sync = new();
     private readonly SemaphoreSlim _operations = new(1, 1);
     private readonly Func<VideoPreviewMemoryStatus> _statusProvider;
-    private readonly Dictionary<long, (long FrameBytes, bool HasAudio)> _sessions = [];
+    private readonly Dictionary<long, (long FrameBytes, bool HasAudio, long ScratchBytes)> _sessions = [];
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Timer? _monitor;
     private TaskCompletionSource _changed = NewSignal();
@@ -139,10 +139,12 @@ internal sealed class VideoPreviewMemoryController : IDisposable
         _monitor?.Change(active ? 1000 : Timeout.Infinite, active ? 1000 : Timeout.Infinite);
     }
 
-    // 새 편집창의 필수 공급 공간을 화면 스레드 밖에서 회수하고 확보합니다.
-    public async Task<IDisposable> RegisterSessionAsync(long frameBytes, bool hasAudio, CancellationToken token = default)
+    // 새 편집창의 프레임과 효과 생성 작업 공간을 함께 검증하고 화면 스레드 밖에서 확보합니다.
+    public async Task<IDisposable> RegisterSessionAsync(long frameBytes, bool hasAudio, CancellationToken token = default, long scratchBytes = 0)
     {
-        if (frameBytes <= 0 || frameBytes > long.MaxValue / 4) throw new ArgumentOutOfRangeException(nameof(frameBytes));
+        var audioBytes = hasAudio ? 128 * 1024 : 0;
+        if (scratchBytes < 0 || scratchBytes > long.MaxValue - audioBytes) throw new ArgumentOutOfRangeException(nameof(scratchBytes));
+        if (frameBytes <= 0 || frameBytes > (long.MaxValue - audioBytes - scratchBytes) / 4) throw new ArgumentOutOfRangeException(nameof(frameBytes));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         await _operations.WaitAsync(linked.Token).ConfigureAwait(false);
         long id = 0, required = 0;
@@ -153,9 +155,9 @@ internal sealed class VideoPreviewMemoryController : IDisposable
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 if (_lastStatus.TotalPhysicalBytes == 0) throw new InvalidOperationException("시스템 메모리 총량을 읽을 수 없어 미리보기 메모리를 확보할 수 없습니다.");
-                required = checked(4 * frameBytes + (hasAudio ? 128 * 1024 : 0));
-                if (checked(RequiredBytes() + required) > Managed.LimitBytes) throw new InvalidOperationException("설정한 RAM 예산으로 새 편집창의 필수 프레임 버퍼를 확보할 수 없습니다.");
-                id = ++_nextSession; _sessions.Add(id, (frameBytes, hasAudio)); UpdateSessionBudgets(); UpdateMonitor();
+                required = checked(4 * frameBytes + audioBytes + scratchBytes);
+                if (required > Managed.LimitBytes - RequiredBytes()) throw new InvalidOperationException("설정한 RAM 예산으로 새 편집창의 필수 프레임 버퍼와 효과 작업 공간을 확보할 수 없습니다.");
+                id = ++_nextSession; _sessions.Add(id, (frameBytes, hasAudio, scratchBytes)); UpdateSessionBudgets(); UpdateMonitor();
             }
             await Task.Run(async () => { ReclaimMemory(reclaim); await WaitForSpaceAsync(required, linked.Token).ConfigureAwait(false); }, linked.Token).ConfigureAwait(false);
             return new Session(this, id);
@@ -195,8 +197,9 @@ internal sealed class VideoPreviewMemoryController : IDisposable
         PublishState();
     }
 
-    // 등록된 모든 창의 필수 공급 바이트를 합산합니다.
-    private long RequiredBytes() => _sessions.Values.Sum(session => checked(4 * session.FrameBytes + (session.HasAudio ? 128 * 1024 : 0)));
+    // 등록된 모든 창의 프레임·오디오·효과 작업 공간을 필수 보호 바이트로 합산합니다.
+    private long RequiredBytes() => _sessions.Values.Sum(session => checked(4 * session.FrameBytes +
+        (session.HasAudio ? 128 * 1024 : 0) + session.ScratchBytes));
 
     // 전체 예산 안에서 네이티브 상한과 선택적 렌더의 필수 보호치를 갱신합니다.
     private void UpdateSessionBudgets()

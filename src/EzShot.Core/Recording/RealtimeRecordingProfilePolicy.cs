@@ -4,6 +4,7 @@ namespace EzShot.Core.Recording;
 
 public static class RealtimeRecordingProfilePolicy
 {
+    // 사용 가능한 후보 중 고정 우선순위에 따른 옵션을 생성합니다.
     public static RealtimeRecordingEncodingOptions CreateOptions(
         ScreenRect sourceRect,
         int frameRate,
@@ -11,6 +12,20 @@ public static class RealtimeRecordingProfilePolicy
         IReadOnlySet<RealtimeRecordingEncoderKind> supportedEncoders,
         bool useMediaFoundationHardwareEncoding)
     {
+        ArgumentNullException.ThrowIfNull(supportedEncoders);
+        var encoder = RecordingEncoderSelectionPolicy.GetCandidates()
+            .Where(supportedEncoders.Contains).Cast<RealtimeRecordingEncoderKind?>().FirstOrDefault()
+            ?? throw new InvalidOperationException("사용 가능한 H.264 인코더를 찾을 수 없습니다.");
+        return CreateOptionsForEncoder(sourceRect, frameRate, profile, encoder);
+    }
+
+    // 지정한 인코더에 기존 프로필의 비트레이트와 품질 규칙을 적용합니다.
+    public static RealtimeRecordingEncodingOptions CreateOptionsForEncoder(
+        ScreenRect sourceRect, int frameRate, RecordingQualityProfile profile,
+        RealtimeRecordingEncoderKind encoder)
+    {
+        if (!Enum.IsDefined(encoder))
+            throw new ArgumentOutOfRangeException(nameof(encoder));
         if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(sourceRect), "녹화 영역 크기는 0보다 커야 합니다.");
@@ -21,9 +36,6 @@ public static class RealtimeRecordingProfilePolicy
             throw new ArgumentOutOfRangeException(nameof(frameRate), "FPS는 0보다 커야 합니다.");
         }
 
-        ArgumentNullException.ThrowIfNull(supportedEncoders);
-
-        var encoder = SelectEncoder(profile, supportedEncoders);
         var rule = GetRule(profile);
         var pixelsPerSecond = (double)sourceRect.Width * sourceRect.Height * frameRate;
         var recommendedBitrate = Math.Round(
@@ -37,61 +49,13 @@ public static class RealtimeRecordingProfilePolicy
         return new RealtimeRecordingEncodingOptions(
             frameRate,
             bitrate,
-            UseHardwareEncoding: encoder == RealtimeRecordingEncoderKind.MediaFoundationH264
-                && useMediaFoundationHardwareEncoding,
+            UseHardwareEncoding: false,
             KeyFrameInterval: frameRate * 2,
             profile,
             encoder,
             rule.RateControlMode,
             rule.MaximumBitrate,
             rule.Quality);
-    }
-
-    private static RealtimeRecordingEncoderKind SelectEncoder(
-        RecordingQualityProfile profile,
-        IReadOnlySet<RealtimeRecordingEncoderKind> supportedEncoders)
-    {
-        var order = profile switch
-        {
-            RecordingQualityProfile.Game => new[]
-            {
-                RealtimeRecordingEncoderKind.NvidiaH264,
-                RealtimeRecordingEncoderKind.IntelQuickSyncH264,
-                RealtimeRecordingEncoderKind.AmdH264,
-                RealtimeRecordingEncoderKind.MediaFoundationH264
-            },
-            RecordingQualityProfile.HighQuality => new[]
-            {
-                RealtimeRecordingEncoderKind.NvidiaH264,
-                RealtimeRecordingEncoderKind.IntelQuickSyncH264,
-                RealtimeRecordingEncoderKind.AmdH264,
-                RealtimeRecordingEncoderKind.MediaFoundationH264
-            },
-            RecordingQualityProfile.StorageSaver => new[]
-            {
-                RealtimeRecordingEncoderKind.MediaFoundationH264,
-                RealtimeRecordingEncoderKind.IntelQuickSyncH264,
-                RealtimeRecordingEncoderKind.NvidiaH264,
-                RealtimeRecordingEncoderKind.AmdH264
-            },
-            _ => new[]
-            {
-                RealtimeRecordingEncoderKind.MediaFoundationH264,
-                RealtimeRecordingEncoderKind.NvidiaH264,
-                RealtimeRecordingEncoderKind.IntelQuickSyncH264,
-                RealtimeRecordingEncoderKind.AmdH264
-            }
-        };
-
-        foreach (var encoder in order)
-        {
-            if (supportedEncoders.Contains(encoder))
-            {
-                return encoder;
-            }
-        }
-
-        throw new InvalidOperationException("사용 가능한 H.264 인코더를 찾을 수 없습니다.");
     }
 
     private static ProfileRule GetRule(RecordingQualityProfile profile)
