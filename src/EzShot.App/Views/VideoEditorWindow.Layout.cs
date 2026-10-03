@@ -14,6 +14,7 @@ public sealed partial class VideoEditorWindow
     private double _videoLayoutScale;
     private RectInt32 _videoLayoutWorkArea;
     private double _preferredTimelineHeight = 252;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _windowFitTimer;
 
     // 미리보기 아래 손잡이를 끌면 두 패널 사이에서만 높이를 재분배합니다.
     private void PanelDivider_DragDelta(object sender, DragDeltaEventArgs e)
@@ -38,8 +39,31 @@ public sealed partial class VideoEditorWindow
         else UpdateVideoLayout();
     }
 
-    // 창 내부 크기가 바뀌면 스크롤 영역과 옵션 줄바꿈 높이를 다시 계산합니다.
-    private void EditorRoot_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVideoLayout();
+    // 실제 창 크기 변경에서만 레이아웃을 갱신하고 마지막 크기에 화면 맞춤을 예약합니다.
+    private void EditorRoot_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateVideoLayout();
+        if (!_ready || _closed || e.PreviousSize.Width <= 0 || e.PreviousSize.Height <= 0 ||
+            e.NewSize.Width <= 0 || e.NewSize.Height <= 0 || e.NewSize == e.PreviousSize) return;
+        if (_windowFitTimer is null)
+        {
+            _windowFitTimer = DispatcherQueue.CreateTimer();
+            _windowFitTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _windowFitTimer.IsRepeating = false;
+            _windowFitTimer.Tick += WindowFitTimer_Tick;
+        }
+        _windowFitTimer.Stop();
+        _windowFitTimer.Start();
+    }
+
+    // 연속 크기 조절과 진행 중 캔버스 조작이 끝난 뒤 확정된 영역에 한 번 맞춥니다.
+    private async void WindowFitTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_closed || _closing || !_ready) return;
+        if (HasActiveCanvasInteraction) { sender.Start(); return; }
+        FitComposition();
+        await SaveCompositionViewAsync();
+    }
 
     // 왼쪽 뷰포트의 실제 크기가 확정되면 필요한 내부 스크롤 길이를 갱신합니다.
     private void LeftWorkspaceScroll_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVideoLayout();
@@ -59,6 +83,12 @@ public sealed partial class VideoEditorWindow
     // 닫힌 창이 화면 변경 이벤트를 통해 유지되지 않도록 연결을 해제합니다.
     private void VideoLayoutWindow_Closed(object sender, WindowEventArgs args)
     {
+        if (_windowFitTimer is not null)
+        {
+            _windowFitTimer.Stop();
+            _windowFitTimer.Tick -= WindowFitTimer_Tick;
+            _windowFitTimer = null;
+        }
         Closed -= VideoLayoutWindow_Closed;
         if (_videoLayoutRoot is not null) _videoLayoutRoot.Changed -= VideoLayoutRoot_Changed;
         AppWindow.Changed -= VideoLayoutWindow_Changed;

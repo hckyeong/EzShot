@@ -4,6 +4,10 @@
     [Parameter(Mandatory = $true)][string] $DotnetPath,
     [Parameter(Mandatory = $true)][string] $SamplesDir,
     [switch] $LifetimeOnly,
+    [switch] $ExportEnhancementsOnly,
+    [switch] $RecordingOwnerOnly,
+    [switch] $CanvasResolutionOnly,
+    [switch] $TimelineFitOnly,
     [string] $WorkspaceSource = '',
     [ValidateRange(30, 3600)][int] $TimeoutSeconds = 600,
     [string] $WindowsSdkPath = ''
@@ -117,6 +121,10 @@ try {
     # 앱 호스트를 직접 실행하여 WinUI PRI 기준 경로를 유지하고 사용자 포커스를 변경하지 않습니다.
     $arguments = @('"' + $reportPath + '"', '"' + (Join-Path $outputPath 'workspace') + '"', '"' + (Resolve-Path -LiteralPath $SamplesDir).Path + '"')
     if ($LifetimeOnly) { $arguments += '--lifetime-only' }
+    if ($ExportEnhancementsOnly) { $arguments += '--export-enhancements-only' }
+    if ($RecordingOwnerOnly) { $arguments += '--recording-owner-only' }
+    if ($CanvasResolutionOnly) { $arguments += '--canvas-resolution-only' }
+    if ($TimelineFitOnly) { $arguments += '--timeline-fit-only' }
     $process = Start-Process -FilePath $executable -ArgumentList ($arguments -join ' ') -WorkingDirectory $runnerPath -WindowStyle Hidden -PassThru
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
         $running = Get-Process -Id $process.Id -ErrorAction SilentlyContinue

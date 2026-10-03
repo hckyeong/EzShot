@@ -231,7 +231,7 @@ public sealed partial class VideoTimelineMediaService
         try
         {
             var numerator = options.FrameRate ?? project.Settings.FrameRateNumerator;
-            var denominator = options.FrameRate.HasValue ? 1 : project.Settings.FrameRateDenominator;
+            var denominator = options.FrameRate.HasValue ? options.FrameRateDenominator : project.Settings.FrameRateDenominator;
             var width = EvenDimension(project.Settings.Width * options.Scale);
             var height = EvenDimension(project.Settings.Height * options.Scale);
             var timeline = CalculateCompositionIntervals(project, numerator, denominator);

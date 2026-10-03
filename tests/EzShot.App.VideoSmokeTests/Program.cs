@@ -25,6 +25,10 @@ internal static class Program
     internal static bool Failed;
     internal static bool LifetimeOnly;
     internal static bool EmptyWorkspaceOnly;
+    internal static bool ExportEnhancementsOnly;
+    internal static bool RecordingOwnerOnly;
+    internal static bool CanvasResolutionOnly;
+    internal static bool TimelineFitOnly;
 
     // 별도 작업 폴더에서 실제 제품의 숨김 WinUI 검사를 시작합니다.
     [STAThread]
@@ -33,6 +37,10 @@ internal static class Program
         if (args.Length is < 3 or > 4) return 2;
         LifetimeOnly = args.Contains("--lifetime-only");
         EmptyWorkspaceOnly = args.Contains("--empty-workspace-only");
+        ExportEnhancementsOnly = args.Contains("--export-enhancements-only");
+        RecordingOwnerOnly = args.Contains("--recording-owner-only");
+        CanvasResolutionOnly = args.Contains("--canvas-resolution-only");
+        TimelineFitOnly = args.Contains("--timeline-fit-only");
         Report = Path.GetFullPath(args[0]); Workspace = Path.GetFullPath(args[1]); Samples = Path.GetFullPath(args[2]);
         try
         {
@@ -84,6 +92,26 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         PreventTestWindowActivation(lifetime);
         try
         {
+            if (Program.TimelineFitOnly)
+            {
+                await TimelineFitAsync(await SeedAsync());
+                return;
+            }
+            if (Program.CanvasResolutionOnly)
+            {
+                await CanvasResolutionAsync(await SeedAsync());
+                return;
+            }
+            if (Program.RecordingOwnerOnly)
+            {
+                await RecordingOwnerLifetimeAsync();
+                return;
+            }
+            if (Program.ExportEnhancementsOnly)
+            {
+                await ExportEnhancementsAsync(await SeedAsync());
+                return;
+            }
             if (Program.EmptyWorkspaceOnly)
             {
                 await EmptyWorkspaceAsync();

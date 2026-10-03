@@ -55,6 +55,13 @@
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <local:EditorOptionsPanel>
+            <local:EditorOptionsPanel.Resources>
+                <!-- 상단 작업 버튼도 평상시 배경 없이 표시하고 입력 반응은 유지합니다. -->
+                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
+                <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
+            </local:EditorOptionsPanel.Resources>
             <TextBlock Text="영상 편집" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
             <Button Content="새 편집" Click="NewProject_Click"/>
             <Button Content="설정"><Button.Flyout><MenuFlyout>
@@ -71,6 +78,13 @@
             <Grid x:Name="LeftWorkspace" RowSpacing="6" MinWidth="360">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="16"/><RowDefinition Height="Auto"/><RowDefinition x:Name="TimelineRow" Height="252"/></Grid.RowDefinitions>
                 <local:EditorOptionsPanel x:Name="PreviewTabs">
+                    <local:EditorOptionsPanel.Resources>
+                        <!-- 원본·편집본과 효과 도구의 기본 배경만 숨기고 활성 도구 강조색은 보존합니다. -->
+                        <SolidColorBrush x:Key="ButtonBackground" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
+                    </local:EditorOptionsPanel.Resources>
                     <Button x:Name="ProgramButton" Content="편집본" Click="Program_Click"/>
                     <Button x:Name="SourceButton" Content="원본" Click="Source_Click"/>
                     <Border x:Name="EffectToolbarDivider" Width="1" Height="24" Background="#626268" Margin="10,0" VerticalAlignment="Center"/>
@@ -146,6 +160,21 @@
                 </primitives:Thumb>
                 </local:VideoPanelDivider>
                 <Grid x:Name="PreviewTransport" Grid.Row="3">
+                    <Grid.Resources>
+                        <!-- 재생·보기 도구의 평상시 배경과 테두리는 숨기고 포인터·키보드 반응은 유지합니다. -->
+                        <SolidColorBrush x:Key="ButtonBackground" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ComboBoxBackground" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ComboBoxBackgroundDisabled" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ComboBoxBorderBrushDisabled" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="Transparent"/>
+                        <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="Transparent"/>
+                    </Grid.Resources>
                     <!-- 재생·보기 배율·미리보기 설정을 구분선이 붙은 묶음으로 배치합니다. -->
                     <local:EditorOptionsPanel Margin="0,4,0,0">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -180,13 +209,28 @@
                             <CheckBox x:Name="PlacementAspect" Content="비율 유지" IsChecked="True" Click="PlacementAspect_Click"/>
                             <Button x:Name="PlacementResetButton" Content="원본 크기" Click="PlacementReset_Click"/>
                         </StackPanel>
-                        <TextBlock x:Name="CanvasSizeText" Text="빈 캔버스" VerticalAlignment="Center"/>
+                        <Button x:Name="CanvasResolutionButton" Click="CanvasResolution_Click" Background="Transparent"
+                                Padding="8,5" BorderThickness="0" ToolTipService.ToolTip="캔버스 해상도 설정"
+                                AutomationProperties.Name="캔버스 해상도 설정">
+                            <TextBlock x:Name="CanvasSizeText" Text="빈 캔버스" VerticalAlignment="Center"/>
+                        </Button>
                         <TextBlock x:Name="TimeText" Text="00:00:00.000 / 00:00:00.000" VerticalAlignment="Center" FontSize="12"/>
                     </local:EditorOptionsPanel>
                 </Grid>
                 <Grid x:Name="TimelinePanel" Grid.Row="4" RowSpacing="6" SizeChanged="TimelinePanel_SizeChanged">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <ScrollViewer x:Name="TimelineToolbar" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <ScrollViewer.Resources>
+                            <!-- 선택되지 않은 도구만 투명하게 하고 선택·스냅의 활성 강조색은 유지합니다. -->
+                            <SolidColorBrush x:Key="ButtonBackground" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ToggleButtonBackground" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundDisabled" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushDisabled" Color="Transparent"/>
+                        </ScrollViewer.Resources>
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ToggleButton x:Name="SelectToolButton" Content="선택" IsChecked="True" Click="SelectTool_Click" ToolTipService.ToolTip="선택 도구 (V)"/>
                             <ToggleButton x:Name="RazorToolButton" Content="컷" Click="RazorTool_Click" ToolTipService.ToolTip="타임라인 컷 도구 (C)"/>
@@ -214,6 +258,10 @@
                         <NumberBox x:Name="ClipSpeedInput" Value="1" Width="90" SmallChange="0.1" SpinButtonPlacementMode="Hidden"
                             GotFocus="ClipSpeedInput_GotFocus" LostFocus="ClipSpeedInput_LostFocus" ValueChanged="ClipSpeedInput_ValueChanged"
                             PreviewKeyDown="ClipSpeedInput_PreviewKeyDown" AutomationProperties.Name="선택 클립 배속"/>
+                        <TextBlock Text="목표 길이 (초)" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        <NumberBox x:Name="ClipDurationInput" Value="0" Width="110" SmallChange="0.1" SpinButtonPlacementMode="Hidden"
+                            GotFocus="ClipDurationInput_GotFocus" LostFocus="ClipDurationInput_LostFocus" ValueChanged="ClipDurationInput_ValueChanged"
+                            PreviewKeyDown="ClipDurationInput_PreviewKeyDown" AutomationProperties.Name="선택 클립 목표 길이 (초)"/>
                     </StackPanel>
                 </Grid>
             </Grid>

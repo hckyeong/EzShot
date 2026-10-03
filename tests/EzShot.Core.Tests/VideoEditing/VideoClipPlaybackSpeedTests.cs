@@ -4,6 +4,46 @@ namespace EzShot.Core.Tests.VideoEditing;
 
 public sealed class VideoClipPlaybackSpeedTests
 {
+    // 목표 초로 역산한 배속도 원본·간격·다른 트랙을 보존하고 한 번에 복원합니다.
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 3.125)]
+    [InlineData(.5, 6)]
+    public void TargetDurationUsesOutputSecondsAndSingleUndo(double globalSpeed, double seconds)
+    {
+        var editor = Create();
+        editor.SetSettings(editor.Project.Settings with { PlaybackSpeed = globalSpeed });
+        var before = editor.Project;
+        var clip = before.Clips[0];
+        Assert.True(editor.SetClipDuration(clip.Id, seconds));
+        var after = editor.Project;
+        Assert.Equal(seconds, VideoTimelineLayout.GetClipDuration(after, after.Clips[0]).TotalSeconds, 6);
+        Assert.Equal(clip.SourceIn, after.Clips[0].SourceIn);
+        Assert.Equal(clip.SourceOut, after.Clips[0].SourceOut);
+        Assert.Equal(clip.Start, after.Clips[0].Start);
+        Assert.Equal(TimeSpan.FromSeconds(1), after.Clips[1].Start - after.Clips[0].Start - VideoTimelineLayout.GetClipBaseDuration(after.Clips[0]));
+        Assert.Equal(before.Clips[2], after.Clips[2]);
+        Assert.False(editor.SetClipDuration(clip.Id, seconds));
+        Assert.True(editor.Undo());
+        Assert.Equal(before.Clips, editor.Project.Clips);
+    }
+
+    // 한 프레임보다 짧거나 표현할 수 없는 길이는 이력과 전체 편집 상태를 바꾸지 않습니다.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(.001)]
+    public void InvalidTargetDurationIsAtomic(double seconds)
+    {
+        var editor = Create();
+        var before = editor.Project;
+        Assert.ThrowsAny<ArgumentException>(() => editor.SetClipDuration(before.Clips[0].Id, seconds));
+        Assert.Same(before, editor.Project);
+        Assert.False(editor.CanUndo);
+    }
+
     // 같은 트랙의 뒤쪽 간격과 다른 트랙을 보존하며 백 회 왕복해도 누적 오차가 없는지 확인한다.
     [Theory]
     [InlineData(.5)]

@@ -595,7 +595,7 @@ public sealed partial class VideoEditorWindow
         catch (Exception error) { ShowOperationError(error); }
     }
 
-    // 원본 크기를 검증하고 현재 재생 위치를 유지하며 지정한 트랙·시각에 단일 이력으로 추가합니다.
+    // 원본을 지정 트랙·시각에 추가하고 현재 재생 위치를 유지하며 타임라인 전체를 한 번 맞춥니다.
     private async Task InsertVideoAsync(Guid assetId, TimeSpan time, int? trackIndex = null, double? x = null, double? y = null, int? layerIndex = null, Guid? targetTrackId = null)
     {
         var editing = _editor;
@@ -628,6 +628,7 @@ public sealed partial class VideoEditorWindow
             FitComposition();
         }
         await CommitChangeAsync(changed);
+        if (changed && !_closed && !_closing) Timeline.FitToContent();
     }
 
     // 방향키는 작업 화면에 포커스가 있을 때 선택 객체를 픽셀 단위로 이동합니다.

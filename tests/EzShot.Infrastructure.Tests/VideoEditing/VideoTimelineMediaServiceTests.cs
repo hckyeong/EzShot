@@ -7,6 +7,36 @@ namespace EzShot.Infrastructure.Tests.VideoEditing;
 
 public sealed class VideoTimelineMediaServiceTests : IDisposable
 {
+    // 소수 FPS의 분모가 합성 구간의 프레임률에도 그대로 전달되는지 확인합니다.
+    [Fact]
+    public async Task Export_PreservesFractionalFrameRate()
+    {
+        var asset = Asset();
+        var calls = new List<IReadOnlyList<string>>();
+        var service = Service(async (args, _, _, token) =>
+        {
+            calls.Add(args);
+            if (args[^1] != "-") await File.WriteAllTextAsync(args[^1], "결과", token);
+        });
+        await service.ExportAsync(Project([Clip(asset)]), new Dictionary<Guid, VideoAsset> { [asset.Id] = asset },
+            Path.Combine(_root, "fractional.mp4"), new() { FrameRate = 2997, FrameRateDenominator = 100 });
+        Assert.Contains(calls, args => args.Any(argument => argument.Contains("r=2997/100", StringComparison.Ordinal)));
+    }
+
+    // 잘못된 분모와 실제 FPS 범위는 FFmpeg 실행 전 거절합니다.
+    [Theory]
+    [InlineData(30, 0)]
+    [InlineData(1, 100)]
+    [InlineData(24100, 100)]
+    public async Task Export_RejectsInvalidRationalRate(int numerator, int denominator)
+    {
+        var asset = Asset();
+        var service = Service((_, _, _, _) => throw new InvalidOperationException("실행되면 안 됩니다."));
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => service.ExportAsync(Project([Clip(asset)]),
+            new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, Path.Combine(_root, "invalid.mp4"),
+            new() { FrameRate = numerator, FrameRateDenominator = denominator }));
+    }
+
     // 서로 상쇄되는 배속은 영상·음향을 원속도로 유지하고 출력 여백만 전체 배속으로 변환한다.
     [Fact]
     public async Task EffectiveUnitySpeedExportsWithoutSecondTempoAndPreservesOutputGap()

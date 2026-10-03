@@ -39,6 +39,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     private uint? _pointerId;
     private long _interactionVersion;
     private double? _pendingZoomOffset;
+    private bool _fitToContentPending;
     private bool _applyingZoom;
     private bool _unloaded;
     private bool _disposed;
@@ -139,10 +140,11 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     // 비동기로 준비된 작은 썸네일과 파형만 현재 가시 구간에 반영합니다.
     public void RefreshVisuals() => Render();
 
-    // 지정한 시각의 화면 위치를 보존하면서 확대·축소합니다.
+    // 직접 확대·축소하면 대기 중 자동 맞춤을 취소하고 지정 시각의 화면 위치를 보존합니다.
     public void SetZoom(double value, double? anchorSeconds = null)
     {
         if (!double.IsFinite(value) || value <= 0 || IsInteracting) return;
+        _fitToContentPending = false;
         var anchor = anchorSeconds ?? Playhead.TotalSeconds;
         var screenX = anchor * PixelsPerSecond - (_pendingZoomOffset ?? _scroll.HorizontalOffset);
         PixelsPerSecond = Math.Clamp(value, 0.05, 1600);
@@ -152,9 +154,23 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         ZoomChanged?.Invoke(this, PixelsPerSecond);
     }
 
-    // 새 콘텐츠가 배치되면 펼친 드래그 행과 확대 기준점의 화면 위치를 복원합니다.
+    // 실제 표시 너비가 배치된 뒤 전체 구간을 처음부터 한 번만 맞추도록 예약합니다.
+    public void FitToContent()
+    {
+        if (_disposed || IsInteracting) return;
+        _fitToContentPending = true;
+        _scroll.InvalidateMeasure();
+    }
+
+    // 요청된 전체 맞춤을 한 번 적용하고 펼친 행과 확대 기준점의 화면 위치를 복원합니다.
     private void ApplyPendingZoom(object? sender, object e)
     {
+        if (_fitToContentPending && !_unloaded && !IsInteracting && _scroll.ViewportWidth > HeaderWidth + 35)
+        {
+            SetZoom((VisibleWidth - 35) / Math.Max(1, TotalSeconds), 0);
+            _pendingZoomOffset = 0;
+            return;
+        }
         if (_pendingVerticalOffset is { } vertical && Math.Abs(_scroll.ExtentHeight - _canvas.Height) <= 1)
         {
             _pendingVerticalOffset = null;
@@ -280,7 +296,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         if (!_unloaded) Render();
     }
 
-    // 트랙·눈금·캐시와 같은 행 삽입 또는 새 레이어 안내를 동일한 시간 좌표로 그립니다.
+    // 트랙 헤더와 내용의 아래 경계를 맞추고 눈금·캐시·삽입 안내를 동일한 시간 좌표로 그립니다.
     private void Render()
     {
         if (_unloaded) return;
@@ -398,7 +414,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
             if (_rows.Items[row].Kind != VideoTimelineRowKind.Video) continue;
             var track = _project.Tracks.First(track => track.Id == _rows.Items[row].TrackId);
             var y = RulerHeight + _rows.Top(row);
-            AddRectangle(_scroll.HorizontalOffset, y, HeaderWidth, _rows.RowHeight(row), Brush(40, 40, 44));
+            AddRectangle(_scroll.HorizontalOffset, y, HeaderWidth, _rows.RowHeight(row) - 6, Brush(40, 40, 44));
             AddLabel(track.Name, _scroll.HorizontalOffset + 10, y + 12, HeaderWidth - 20, 12);
             AddLabel(TrackHasAudio(track.Id) ? (_expandedAudioTracks.Contains(track.Id) ? "▾ 접기" : "▸ 펼치기") : "오디오 없음", _scroll.HorizontalOffset + 8, y + 39, 65, 11);
             AddLabel(track.IsMuted ? "음소거 켜짐" : "음소거 꺼짐", _scroll.HorizontalOffset + 72, y + 39, 66, 11);
