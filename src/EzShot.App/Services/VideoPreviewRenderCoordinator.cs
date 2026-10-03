@@ -99,8 +99,16 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         public void Dispose() => Interlocked.Exchange(ref _owner, null)?.ReleaseInteractionPause();
     }
 
-    // 정확한 시각의 캐시 임대를 반환하고 없는 프레임은 한 번만 예약합니다.
-    public async Task<VideoPreviewFrameLease> GetFrameAsync(TimeSpan position, CancellationToken token)
+    // 재생에 필요한 정확한 시각의 캐시 임대를 반환하고 없는 프레임은 한 번만 예약합니다.
+    public Task<VideoPreviewFrameLease> GetFrameAsync(TimeSpan position, CancellationToken token) =>
+        GetRequestedFrameAsync(position, token, currentFrame: false);
+
+    // 정지 화면의 현재 프레임을 재생 대기 요청보다 우선하여 공급합니다.
+    public Task<VideoPreviewFrameLease> GetCurrentFrameAsync(TimeSpan position, CancellationToken token) =>
+        GetRequestedFrameAsync(position, token, currentFrame: true);
+
+    // 요청 종류별 대기자를 같은 프레임 작업에 합치고 선택 렌더만 선점합니다.
+    private async Task<VideoPreviewFrameLease> GetRequestedFrameAsync(TimeSpan position, CancellationToken token, bool currentFrame)
     {
         token.ThrowIfCancellationRequested();
         var frame = Math.Clamp(_plan.FrameIndex(position), 0, _plan.TotalFrames - 1);
@@ -127,7 +135,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                 }
                 _budgetBlocked = false;
                 job.Optional = false;
-                waiter = new Waiter();
+                waiter = new Waiter(currentFrame);
                 job.Waiters.Add(waiter);
                 if (!ReferenceEquals(_active, job)) EnqueueLocked(job);
                 // 먼 탐색만 진행 중 선행 읽기를 취소하고 연속 디코더는 보존합니다.
@@ -253,8 +261,8 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
     // 버전과 등록 순번을 포함해 같은 우선순위에서도 작업 순서를 안정시킵니다.
     private void EnqueueLocked(Pending job)
     {
-        var rank = !job.Optional ? 0 : job.Key.FrameIndex >= _focus ? 1 : 2;
-        _queue.Enqueue((job, ++job.Version), (rank, rank == 2 ? job.Key.FrameIndex : Math.Abs(job.Key.FrameIndex - _focus), ++_sequence));
+        var rank = GetRankLocked(job);
+        _queue.Enqueue((job, ++job.Version), (rank, rank == 3 ? job.Key.FrameIndex : Math.Abs(job.Key.FrameIndex - _focus), ++_sequence));
         if (_queue.Count > _policy.MaximumPendingRequests * 3) RebuildQueueLocked();
     }
 
@@ -265,26 +273,32 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         foreach (var job in _pending.Values)
         {
             if (ReferenceEquals(job, _active)) continue;
-            var rank = !job.Optional ? 0 : job.Key.FrameIndex >= _focus ? 1 : 2;
-            _queue.Enqueue((job, ++job.Version), (rank, rank == 2 ? job.Key.FrameIndex : Math.Abs(job.Key.FrameIndex - _focus), ++_sequence));
+            var rank = GetRankLocked(job);
+            _queue.Enqueue((job, ++job.Version), (rank, rank == 3 ? job.Key.FrameIndex : Math.Abs(job.Key.FrameIndex - _focus), ++_sequence));
         }
     }
+
+    // 살아 있는 현재 화면 요청을 가장 먼저 두고 재생·앞쪽·뒤쪽 선택 작업을 구분합니다.
+    private int GetRankLocked(Pending job) => job.Optional ? job.Key.FrameIndex >= _focus ? 2 : 3 :
+        job.Waiters.Any(waiter => waiter.CurrentFrame && !waiter.Completion.Task.IsCompleted) ? 0 : 1;
 
     // 취소된 대기자만 분리하며 같은 프레임의 다른 요청은 계속 공급합니다.
     private void CancelWaiter(Pending job, Waiter waiter, CancellationToken token)
     {
-        if (!waiter.Completion.TrySetCanceled(token)) return;
         CancellationTokenSource? cancellation = null;
         lock (_sync)
         {
+            if (!waiter.Completion.TrySetCanceled(token)) return;
             if (!_pending.TryGetValue(job.Key, out var current) || !ReferenceEquals(job, current)) return;
             if (job.Waiters.All(w => w.Completion.Task.IsCompleted) && !job.Optional)
             {
                 if (ReferenceEquals(_active, job)) cancellation = job.Cancellation;
                 else _pending.Remove(job.Key);
             }
+            else if (!ReferenceEquals(_active, job)) EnqueueLocked(job);
         }
         CancelSafely(cancellation);
+        _signal.Writer.TryWrite(0);
     }
 
     // 완료·취소가 경합해도 잠금 밖에서 파이프 취소 콜백을 실행합니다.
@@ -360,7 +374,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                 {
                     bool nearby;
                     lock (_sync) nearby = job.Optional && _interactionPauses == 0 && !_cache.Budget.OptionalAllocationsPaused &&
-                        _cache.Count < VideoPreviewFrameCache.MaximumEntries && _window.Contains(job.Key.FrameIndex) && _nearReclaims.Add(job.Key.FrameIndex);
+                        _cache.HasMetadataCapacity && _window.Contains(job.Key.FrameIndex) && _nearReclaims.Add(job.Key.FrameIndex);
                     if (nearby && _cache.TryReclaimForPrefetch(_plan.Profile.FrameBytes))
                         buffer = await _cache.RentAsync(checked((int)_plan.Profile.FrameBytes), true, job.Cancellation!.Token).ConfigureAwait(false);
                     lock (_sync) optional = job.Optional;
@@ -459,8 +473,10 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed class Waiter
+    // 현재 화면 우선 여부와 개별 요청의 완료 상태를 함께 보관합니다.
+    private sealed class Waiter(bool currentFrame)
     {
+        public bool CurrentFrame { get; } = currentFrame;
         public TaskCompletionSource<VideoPreviewFrameLease> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

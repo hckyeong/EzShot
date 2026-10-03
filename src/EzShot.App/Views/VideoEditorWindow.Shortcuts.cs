@@ -23,10 +23,11 @@ public sealed partial class VideoEditorWindow
         e.Handled = TryExecuteVideoShortcut(e.Key, modifiers, focused, e.KeyStatus.WasKeyDown);
     }
 
-    // 입력칸의 편집 키를 보호하고 조각 클립보드·도구·이력을 처리하며 키 반복을 제한합니다.
+    // 입력칸과 진행 중 제스처의 선택을 보호하고 클립보드·도구·이력 및 키 반복을 처리합니다.
     private bool TryExecuteVideoShortcut(VirtualKey key, VirtualKeyModifiers modifiers, DependencyObject? focused, bool isRepeat)
     {
         if (_dialogOpen || _closed || IsVideoShortcutInput(focused)) return false;
+        if (key == VirtualKey.Escape && Timeline.IsInteracting) { Timeline.CancelInteraction(); return true; }
         if (key == VirtualKey.Escape && _effectEyedropper is not null) { CancelEffectEyedropper(); return true; }
         if (key == VirtualKey.Escape && (_effectGesture is not null || _effectTool is not null))
         { SelectEffectTool(null); return true; }
@@ -34,7 +35,11 @@ public sealed partial class VideoEditorWindow
         { CancelPlacementInteraction(); return true; }
         if (key == VirtualKey.Escape && _cropMode) { SetCropMode(false); return true; }
         if (key == VirtualKey.A && modifiers == VirtualKeyModifiers.Control)
-            return _ready && !_workspaceBusy && _placementGesture is null && _marqueeStart is null && SelectAllPlacements(focused);
+        {
+            if (Timeline.IsInteracting || _effectGesture is not null || _placementGesture is not null || _marqueeStart is not null || _panStart is not null || _placementReleasePending)
+                return true;
+            return _ready && !_workspaceBusy && (SelectAllTimelineItems(focused) || SelectAllPlacements(focused));
+        }
         if (key == VirtualKey.Delete && modifiers == VirtualKeyModifiers.None && isRepeat) return true;
         var action = (key, modifiers) switch
         {
@@ -61,7 +66,7 @@ public sealed partial class VideoEditorWindow
             case "play": Play_Click(this, new()); break;
             case "razor": SetRazor(true); break;
             case "select": SetRazor(false); break;
-            case "split": if (!HasMultiplePlacementSelection) Split_Click(this, new()); break;
+            case "split": Split_Click(this, new()); break;
             case "undo": Undo_Click(this, new()); break;
             case "redo": Redo_Click(this, new()); break;
         }

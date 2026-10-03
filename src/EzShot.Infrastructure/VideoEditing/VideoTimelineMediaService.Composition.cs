@@ -73,11 +73,20 @@ public sealed partial class VideoTimelineMediaService
         IReadOnlyDictionary<Guid, VideoAsset> assets, CancellationToken cancellationToken = default) =>
         EnsureCompositionAudioAsync(project, assets, cancellationToken);
 
+    // 원본 파일 버전을 포함한 실제 혼합 오디오 계약을 준비된 재생본과 비교합니다.
+    public static string GetPlaybackAudioKey(VideoTimelineProject project, IReadOnlyDictionary<Guid, VideoAsset> assets)
+    {
+        project = VideoPreviewCanonicalizer.Normalize(project, audio: true);
+        var audible = GetAudibleCompositionClips(project, assets);
+        return audible.Length == 0 ? "silent" : BuildCompositionAudioKey(project, assets, audible);
+    }
+
     // 각 클립의 실효 배속을 한 번 적용한 출력 시간축의 합산 오디오를 제한하여 저장한다.
     public async Task<string?> EnsureCompositionAudioAsync(VideoTimelineProject project,
         IReadOnlyDictionary<Guid, VideoAsset> assets, CancellationToken cancellationToken = default)
     {
         VideoTimelineEditor.Validate(project);
+        project = VideoPreviewCanonicalizer.Normalize(project, audio: true);
         var duration = VideoTimelineLayout.GetDuration(project);
         var audible = GetAudibleCompositionClips(project, assets);
         if (audible.Length == 0) return null;
@@ -133,8 +142,8 @@ public sealed partial class VideoTimelineMediaService
     private static VideoTimelineClip[] GetAudibleCompositionClips(VideoTimelineProject project, IReadOnlyDictionary<Guid, VideoAsset> assets)
     {
         var muted = project.Tracks.Where(track => track.IsMuted).Select(track => track.Id).ToHashSet();
-        return project.Clips.Where(clip => !muted.Contains(clip.TrackId) && assets[clip.AssetId].AudioKind != VideoAudioKind.None)
-            .OrderBy(clip => clip.Id).ToArray();
+        return VideoPreviewCanonicalizer.Normalize(project, audio: true).Clips
+            .Where(clip => !muted.Contains(clip.TrackId) && assets[clip.AssetId].AudioKind != VideoAudioKind.None).ToArray();
     }
 
     // 화면 배치는 제외하고 실효 배속을 결정하는 전체·클립 배속과 소리의 시간축을 캐시 키에 포함한다.
@@ -142,7 +151,7 @@ public sealed partial class VideoTimelineMediaService
         IReadOnlyList<VideoTimelineClip>? audible = null)
     {
         audible ??= GetAudibleCompositionClips(project, assets);
-        var value = new StringBuilder("composition-audio-v5|48000|stereo|gain=1|limit=.95|latency=1|")
+        var value = new StringBuilder("composition-audio-v6|48000|stereo|gain=1|limit=.95|latency=1|")
             .Append(VideoTimelineLayout.GetDuration(project).Ticks)
             .Append('|').Append(project.Settings.PlaybackSpeed.ToString("R", CultureInfo.InvariantCulture));
         foreach (var clip in audible)
@@ -215,11 +224,12 @@ public sealed partial class VideoTimelineMediaService
     // 오디오 경계를 같은 48kHz 샘플 격자로 변환한다.
     private static long AudioSample(double seconds) => checked((long)Math.Round(seconds * 48000, MidpointRounding.AwayFromZero));
 
-    // 활성 구간마다 제한된 수의 원본을 합성하고 완성된 무손실 구간을 최종 형식으로 인코딩한다.
+    // 연속 원본을 미리보기와 같이 정규화한 뒤 무손실 합성 구간을 최종 형식으로 인코딩합니다.
     private async Task ExportCompositionAsync(VideoTimelineProject project, IReadOnlyDictionary<Guid, VideoAsset> assets,
         string outputPath, VideoTimelineExportOptions options, IProgress<FfmpegProgress>? progress, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        project = VideoPreviewCanonicalizer.Normalize(project);
         var target = Path.GetFullPath(outputPath);
         var parent = Path.GetDirectoryName(target)!;
         Directory.CreateDirectory(parent);
@@ -317,12 +327,13 @@ public sealed partial class VideoTimelineMediaService
         }
     }
 
-    // 원본 자르기를 크기 조절 전에 적용하고 네 영상 이하를 444 색 공간에서 합성한다.
+    // 미리보기와 같은 절대 표본 격자로 원본을 선택한 뒤 기존 444 색 공간과 배율로 합성합니다.
     internal static IReadOnlyList<string> BuildCompositionVideoBatch(VideoTimelineProject project,
         IReadOnlyDictionary<Guid, VideoAsset> assets, CompositionInterval interval, IReadOnlyList<VideoTimelineClip> clips,
         string? previous, int width, int height, int numerator, int denominator, double scale, string output)
     {
         var args = CommonArguments();
+        args.AddRange(["-copyts", "-start_at_zero"]);
         var graph = new StringBuilder();
         var input = 0;
         var seconds = (double)interval.Frames * denominator / numerator;
@@ -342,12 +353,10 @@ public sealed partial class VideoTimelineMediaService
             var speed = VideoTimelineLayout.GetEffectiveSpeed(project, clip);
             var outputTime = TimeSpan.FromTicks(checked((long)decimal.Round((decimal)interval.StartFrame * denominator * TimeSpan.TicksPerSecond / numerator)));
             var sourceStart = VideoTimelineLayout.GetSourceTime(project, clip, outputTime).TotalSeconds;
-            // 경계 직전 프레임을 함께 읽고 입력의 상대 PTS를 유지하여 구간 분할로 샘플링 위상이 바뀌지 않게 한다.
+            // 이전 키프레임을 포함하고 컷을 입력 EOF로 만들지 않아 긴 VFR 간격에서도 표본을 보존합니다.
             var preroll = 2d * asset.FrameRateDenominator / asset.FrameRateNumerator;
             var seek = Math.Max(0, sourceStart - preroll);
-            var remaining = Math.Max(.000001, Math.Min(clip.SourceOut.TotalSeconds - seek,
-                seconds * speed + sourceStart - seek + preroll));
-            args.AddRange(["-ss", Number(seek), "-t", Number(remaining), "-i", asset.VideoPath]);
+            args.AddRange(["-ss", Number(seek), "-noaccurate_seek", "-i", asset.VideoPath]);
             var x = Math.Round((placement.X - project.CanvasBounds.X) * scale, MidpointRounding.AwayFromZero);
             var y = Math.Round((placement.Y - project.CanvasBounds.Y) * scale, MidpointRounding.AwayFromZero);
             var contentWidth = Math.Max(1, (int)Math.Round(placement.Width * scale, MidpointRounding.AwayFromZero));
@@ -357,8 +366,11 @@ public sealed partial class VideoTimelineMediaService
                 $"w='max(1,round(if(gt(dar,{contentWidth}/{contentHeight}),{contentWidth},{contentHeight}*dar)))':h='max(1,round(if(gt(dar,{contentWidth}/{contentHeight}),{contentWidth}/dar,{contentHeight})))'";
             var overlayX = placement.Stretch ? Number(x) : $"{Number(x)}+({contentWidth}-overlay_w)/2";
             var overlayY = placement.Stretch ? Number(y) : $"{Number(y)}+({contentHeight}-overlay_h)/2";
-            graph.Append('[').Append(input).Append(":v:0]setpts=(PTS-").Append(Number(sourceStart - seek)).Append("/TB)/").Append(Number(speed))
-                .Append(",fps=").Append(numerator).Append('/').Append(denominator).Append(":start_time=0:eof_action=pass,trim=end_frame=").Append(interval.Frames)
+            graph.Append('[').Append(input).Append(":v:0]settb=AVTB,setpts=(PTS-(")
+                .Append(Number((double)(VideoPreviewCanonicalizer.SourceOriginTicks(clip) / TimeSpan.TicksPerSecond))).Append(")/TB)/").Append(Number(speed))
+                .Append(",fps=").Append(numerator).Append('/').Append(denominator).Append(":start_time=")
+                .Append(Number((double)interval.StartFrame * denominator / numerator)).Append(":eof_action=pass,trim=end_frame=").Append(interval.Frames)
+                .Append(",setpts=PTS-STARTPTS")
                 .Append(VideoCropFilter.Create(placement.Crop))
                 .Append(",scale=").Append(sizing).Append(",setsar=1,format=yuv444p[v").Append(index).Append("];")
                 .Append("[b").Append(index).Append("][v").Append(index).Append("]overlay=x=").Append(overlayX).Append(":y=").Append(overlayY)

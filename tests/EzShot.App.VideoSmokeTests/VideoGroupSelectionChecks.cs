@@ -15,6 +15,10 @@ internal sealed partial class VideoSmokeApplication
     {
         Program.Stage = "복수 선택과 그룹 배치";
         var originalEditor = Editor(window);
+        var timelineControl = Get<VideoTimelineControl>(window, "Timeline");
+        var originalTimelineSelection = timelineControl.Selection.Capture();
+        var originalExplicitSelection = Get<bool>(timelineControl, "_explicitSelection");
+        var originalTimelineFocus = Get<bool>(window, "_timelineSelectionFocus");
         var before = originalEditor.Project;
         var editor = new VideoTimelineEditor(before);
         var editorField = typeof(VideoEditorWindow).GetField("_editor", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -110,6 +114,9 @@ internal sealed partial class VideoSmokeApplication
             aspectField.SetValue(window, originalAspect);
             selection.Clear(); selection.UnionWith(originalIds);
             selectedField.SetValue(window, originalSelected); focusField.SetValue(window, originalFocus);
+            timelineControl.Selection.Restore(originalTimelineSelection);
+            SetTrackMoveField(timelineControl, "_explicitSelection", originalExplicitSelection);
+            SetClipSpeedCheckField(window, "_timelineSelectionFocus", originalTimelineFocus);
             Invoke(window, "RefreshEditor");
             await InvokeTask(window, "SaveProjectAsync");
             await InvokeTask(window, "RebuildProgramAsync");
@@ -125,7 +132,7 @@ internal sealed partial class VideoSmokeApplication
         }
     }
 
-    // 같은 배치를 공유하는 두 컷도 클릭·탐색·복수 선택 시 각각의 영상·오디오 테두리만 강조합니다.
+    // 같은 배치의 개별 컷 선택은 캔버스 토글·탐색·해제로부터 독립적으로 유지합니다.
     private static async Task VerifySplitClipSelectionAsync(VideoEditorWindow window)
     {
         var editor = Editor(window);
@@ -140,33 +147,40 @@ internal sealed partial class VideoSmokeApplication
         var pieces = editor.Project.Clips.Where(clip => clip.PlacementId == primary.PlacementId).OrderBy(clip => clip.Start).ToArray();
         Check(pieces.Length == 2 && pieces.Select(clip => clip.AssetId).Distinct().Count() == 1,
             "분할 검사가 같은 원본·배치를 공유하는 두 컷을 만들지 못했습니다.");
+        timeline.SetTimelineSelection([primary.Id], []);
+        Invoke(window, "HandleTimelineSelection");
         VerifyTimelineClipOutlines(window, primary.Id);
 
-        Invoke(window, "Timeline_Requested", timeline, new VideoTimelineRequest("select", pieces[1].Id, splitTime));
-        await DispatcherTurnAsync();
+        var selectionTime = editor.Project.Playhead;
+        timeline.SetTimelineSelection([pieces[1].Id], []);
+        Invoke(window, "HandleTimelineSelection");
         VerifyTimelineClipOutlines(window, pieces[1].Id);
+        Check(editor.Project.Playhead == selectionTime, "비활성 컷 선택이 현재 시각을 바꿨습니다.");
         var other = VideoTimelineLayout.GetActiveClips(editor.Project, splitTime)
             .First(clip => clip.PlacementId != primary.PlacementId);
         Invoke(window, "TogglePlacementSelection", other.PlacementId);
-        VerifyTimelineClipOutlines(window, pieces[1].Id, other.Id);
+        VerifyTimelineClipOutlines(window, pieces[1].Id);
 
         await InvokeTask(window, "SeekProgramAsync", start);
-        VerifyTimelineClipOutlines(window, pieces[0].Id, other.Id);
+        VerifyTimelineClipOutlines(window, pieces[1].Id);
         await InvokeTask(window, "SeekProgramAsync", splitTime);
-        VerifyTimelineClipOutlines(window, pieces[1].Id, other.Id);
+        VerifyTimelineClipOutlines(window, pieces[1].Id);
         await CaptureLayoutAsync(window);
         File.Copy(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Program.Report)!, "video-editor-layout.png"),
             System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Program.Report)!, "video-split-clip-selection.png"), true);
 
         Invoke(window, "ClearPlacementSelection");
         Invoke(window, "RefreshEditor");
+        VerifyTimelineClipOutlines(window, pieces[1].Id);
+        timeline.SetTimelineSelection([], []);
+        Invoke(window, "HandleTimelineSelection");
         VerifyTimelineClipOutlines(window);
         Check(editor.Undo() && editor.Project.Clips.SequenceEqual(original.Clips), "분할 취소로 원래 클립이 복원되지 않았습니다.");
         Invoke(window, "RefreshEditor");
-        Invoke(window, "Timeline_Requested", timeline, new VideoTimelineRequest("select", primary.Id, start));
-        await DispatcherTurnAsync();
+        timeline.SetTimelineSelection([primary.Id], []);
+        Invoke(window, "HandleTimelineSelection");
         VerifyTimelineClipOutlines(window, primary.Id);
-        Record("동일 원본 분할 조각별 영상·오디오 선택 및 복수 선택·경계 탐색·해제·취소", new { splitPieces = 2, cases = 7 });
+        Record("동일 원본 컷 선택·현재시각 보존·캔버스 선택과 경계 탐색 독립·명시 해제·취소", new { splitPieces = 2, cases = 7 });
     }
 
     // 논리 선택과 실제 영상·오디오 사각형의 강조 수가 같은지 비교합니다.

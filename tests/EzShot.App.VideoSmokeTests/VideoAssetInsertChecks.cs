@@ -1,11 +1,26 @@
 using EzShot.App.Views;
 using EzShot.Core.VideoEditing;
+using EzShot.Core.VideoLibrary;
 using EzShot.Infrastructure.VideoEditing;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 
 internal sealed partial class VideoSmokeApplication
 {
+    // 세 원본의 실제 트랙 이동 후 삽입 좌표만 별도 숨김 창에서 재현합니다.
+    private static async Task AssetInsertOnlyAsync(VideoAsset[] assets)
+    {
+        var window = await OpenAsync();
+        try
+        {
+            foreach (var asset in assets)
+                await RequestAsync(window, "insert", asset.Id, TimeSpan.Zero, Editor(window).Project.Clips.Count + 1);
+            await TimelineTrackMoveAsync(window);
+            await VideoAssetInsertChecksAsync(window);
+        }
+        finally { await CloseAsync(window); await VideoMemoryBudgetClosedChecksAsync(window); }
+    }
+
     // 목록의 첫 드래그부터 기존 행 삽입·스냅·새 행·저장·단일 실행 취소를 검증합니다.
     private static async Task VideoAssetInsertChecksAsync(VideoEditorWindow window)
     {
@@ -54,7 +69,15 @@ internal sealed partial class VideoSmokeApplication
             request = AssetInsertRequest(timeline, source.AssetId, duration, 1, bodyY);
             Check(request.TargetTrackId == target.TrackId && request.Time == end, "겹치는 위치를 가장 가까운 빈 구간으로 안내하지 않았습니다.");
             request = AssetInsertRequest(timeline, source.AssetId, duration, 7.25, bodyY);
-            Check(request.Time == TimeSpan.FromSeconds(7.25), "빈 시간에 삽입할 때 사용자가 둔 간격을 제거했습니다.");
+            var scroll = Get<ScrollViewer>(timeline, "_scroll");
+            Record("스냅 해제 빈 간격 삽입 좌표", new { requestedSeconds = 7.25, actualTicks = request.Time.Ticks,
+                expectedTicks = TimeSpan.FromSeconds(7.25).Ticks, timeline.PixelsPerSecond, scroll.HorizontalOffset,
+                scroll.VerticalOffset, bodyY, pointer = Get<Point>(timeline, "_pointerPoint"),
+                targetTrack = request.TargetTrackId, expectedTrack = target.TrackId, request.LayerIndex,
+                playbackSpeed = editor.Project.Settings.PlaybackSpeed, clips = editor.Project.Clips.Where(c => c.TrackId == target.TrackId).ToArray() });
+            // 포인터 좌표의 단정밀도 반올림을 허용하되 화면 반 픽셀보다 큰 간격 변화는 거부합니다.
+            Check(request.TargetTrackId == target.TrackId && Math.Abs((request.Time - TimeSpan.FromSeconds(7.25)).TotalSeconds) * timeline.PixelsPerSecond <= .5,
+                $"빈 시간 삽입 위치가 반 픽셀 이상 달라졌습니다: 요청 72500000틱, 결과 {request.Time.Ticks}틱, 배율 {timeline.PixelsPerSecond:R}.");
             request = AssetInsertRequest(timeline, source.AssetId, duration, 0, 28 + rows.Top(row));
             Check(request.TargetTrackId is null && request.LayerIndex is not null, "행 경계의 드롭이 새 트랙 추가로 구분되지 않았습니다.");
             timeline.CancelInteraction();

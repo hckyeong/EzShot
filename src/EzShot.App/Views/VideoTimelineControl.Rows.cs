@@ -47,5 +47,5 @@ public sealed partial class VideoTimelineControl
     // 오디오가 없는 트랙의 펼침 입력을 비활성화합니다.
     private bool TrackHasAudio(Guid id) => (_trackClips.GetValueOrDefault(id) ?? []).Any(clip => AssetHasAudio?.Invoke(clip.AssetId) == true);
     // 원본이나 공유 배치가 같아도 개별 컷의 식별자로만 선택 테두리를 판별합니다.
-    private bool IsClipSelected(VideoTimelineClip clip) => clip.Id == _selected || _selectedPlacementClipIds.Contains(clip.Id);
+    private bool IsClipSelected(VideoTimelineClip clip) => _explicitSelection ? Selection.SelectedClipIds.Contains(clip.Id) : clip.Id == _selected || _selectedPlacementClipIds.Contains(clip.Id);
 }

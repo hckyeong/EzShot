@@ -3,14 +3,22 @@ namespace EzShot.Core.VideoEditing;
 public sealed partial class VideoTimelineEditor
 {
     private VideoTimelineProject project;
-    private readonly Stack<VideoTimelineProject> undo = new();
-    private readonly Stack<VideoTimelineProject> redo = new();
+    // 편집 스냅샷과 선택 상태 복원에 사용하는 이력 식별자를 함께 보관합니다.
+    private sealed record HistoryEntry(long Id, VideoTimelineProject Project);
+    private static long nextHistoryId;
+    private readonly Stack<HistoryEntry> undo = new();
+    private readonly Stack<HistoryEntry> redo = new();
+    // 보기 변경과 분리된 현재 편집 이력의 비직렬화 식별자를 반환한다.
+    public long CurrentHistoryId { get; private set; } = Interlocked.Increment(ref nextHistoryId);
+    // 현재 상태와 실행 취소·다시 실행에 남은 식별자의 독립 집합을 반환한다.
+    public IReadOnlySet<long> RetainedHistoryIds => undo.Select(entry => entry.Id).Concat(redo.Select(entry => entry.Id))
+        .Append(CurrentHistoryId).ToHashSet();
     public VideoTimelineProject Project => project;
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
     public TimeSpan Duration => VideoTimelineLayout.GetDuration(project);
-    public IReadOnlySet<Guid> UsedAssetIds => project.Clips.Concat(undo.SelectMany(p => p.Clips))
-        .Concat(redo.SelectMany(p => p.Clips)).Select(c => c.AssetId).ToHashSet();
+    public IReadOnlySet<Guid> UsedAssetIds => project.Clips.Concat(undo.SelectMany(entry => entry.Project.Clips))
+        .Concat(redo.SelectMany(entry => entry.Project.Clips)).Select(c => c.AssetId).ToHashSet();
 
     // 복구한 프로젝트의 시간과 식별자를 검증한다.
     public VideoTimelineEditor(VideoTimelineProject project)
@@ -309,13 +317,15 @@ public sealed partial class VideoTimelineEditor
     // 현재 표시 상태를 유지하며 취소한 편집을 다시 적용한다.
     public bool Redo() => Restore(redo, undo);
     // 편집 스냅샷을 복원하며 별도의 표시 상태를 유지한다.
-    private bool Restore(Stack<VideoTimelineProject> from, Stack<VideoTimelineProject> to)
+    private bool Restore(Stack<HistoryEntry> from, Stack<HistoryEntry> to)
     {
         if (from.Count == 0) return false;
-        to.Push(project);
-        var state = from.Pop();
+        to.Push(new(CurrentHistoryId, project));
+        var entry = from.Pop();
+        var state = entry.Project;
         project = Copy(clips: state.Clips, tracks: state.Tracks, placements: state.Placements, settings: state.Settings, effects: state.Effects, effectTracks: state.EffectTracks,
             backgroundColor: state.BackgroundColor, retainedCanvasBounds: state.RetainedCanvasBounds, restoreBounds: true, layerOrder: state.LayerOrder);
+        CurrentHistoryId = entry.Id;
         SetViewState(project.Playhead, project.PixelsPerSecond);
         return true;
     }
@@ -326,9 +336,10 @@ public sealed partial class VideoTimelineEditor
         if (project.Settings == next.Settings && project.Clips.SequenceEqual(next.Clips) && project.Tracks.SequenceEqual(next.Tracks) && project.Placements.SequenceEqual(next.Placements) &&
             project.Effects.SequenceEqual(next.Effects) && project.EffectTracks.SequenceEqual(next.EffectTracks) &&
             project.BackgroundColor == next.BackgroundColor && project.RetainedCanvasBounds == next.RetainedCanvasBounds && project.LayerOrder.SequenceEqual(next.LayerOrder)) return false;
-        undo.Push(project);
+        undo.Push(new(CurrentHistoryId, project));
         redo.Clear();
         project = next;
+        CurrentHistoryId = Interlocked.Increment(ref nextHistoryId);
         SetViewState(project.Playhead, project.PixelsPerSecond);
         return true;
     }

@@ -176,7 +176,7 @@ internal sealed partial class VideoSmokeApplication
         Record("사각형 여덟 손잡이·선 두 끝점·화살표 방향 교차 및 단일 실행 취소", new { arrow.Id });
     }
 
-    // 저장이 대기하는 이전 확정이 새 조작의 표시 프레임과 수명을 지우지 않는지 검증한다.
+    // 저장과 미리보기가 병렬 시작해도 이전 확정 완료가 새 효과 조작을 보존하는지 확인합니다.
     private static async Task CheckPendingEffectCommitRevisionAsync(VideoEditorWindow window)
     {
         var gate = Get<SemaphoreSlim>(window, "_saveGate");
@@ -188,6 +188,7 @@ internal sealed partial class VideoSmokeApplication
             Invoke(window, "SelectEffectTool", VideoEffectKind.Rectangle);
             Invoke(window, "BeginEffectGesture", EffectScreenPoint(window, 25, 25));
             Invoke(window, "UpdateEffectGesture", EffectScreenPoint(window, 75, 65), false, false);
+            var previewVersion = Get<int>(window, "_previewVersion");
             pending = InvokeTask(window, "CompleteEffectGestureAsync");
             Check(!pending.IsCompleted, "이전 효과 확정이 저장 대기 상태에 진입하지 않았습니다.");
             Invoke(window, "SelectEffectTool", VideoEffectKind.Arrow);
@@ -200,7 +201,6 @@ internal sealed partial class VideoSmokeApplication
             var version = Get<int>(window, "_effectDraftVersion");
             Check(displayed.Length > 0 && Get<Canvas>(window, "InteractionSurface").Visibility == Visibility.Visible,
                 "새 조작의 실제 합성 프레임이 준비되지 않았습니다.");
-            var previewVersion = Get<int>(window, "_previewVersion");
             gate.Release(); held = false;
             await pending.WaitAsync(TimeSpan.FromSeconds(60));
             Check(Get<int>(window, "_previewVersion") > previewVersion, "이전 확정이 실제 미리보기 재준비 경로를 실행하지 않았습니다.");

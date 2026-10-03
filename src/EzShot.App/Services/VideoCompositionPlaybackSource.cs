@@ -33,6 +33,22 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
     public Task Completion => _drained.Task;
     public event EventHandler<Exception>? Failed;
 
+    // 연결 전 시작 인덱스를 정해 재생기 초기화가 불필요한 0초 프레임을 요구하지 않게 합니다.
+    internal void SetInitialPosition(TimeSpan position)
+    {
+        lock (_stateLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_activeRequests != 0 || _version != 0) throw new InvalidOperationException("연결 전에만 시작 위치를 지정할 수 있습니다.");
+            var ticks = Math.Clamp(position.Ticks, 0, _duration.Ticks);
+            _videoIndex = (long)decimal.Round((decimal)ticks * _fpsNumerator /
+                ((decimal)TimeSpan.TicksPerSecond * _fpsDenominator), 0, MidpointRounding.AwayFromZero);
+            if (VideoTime(_videoIndex) > _duration) _videoIndex = Math.Max(0, _videoIndex - 1);
+            _startPosition = VideoTime(_videoIndex);
+            _audioIndex = (long)decimal.Floor((decimal)_startPosition.Ticks * AudioRate / TimeSpan.TicksPerSecond);
+        }
+    }
+
     // 조작 중 진행 중인 공급만 취소하고 요청 지연 객체는 재개 때까지 유지합니다.
     public IDisposable AcquireInteractionPause()
     {

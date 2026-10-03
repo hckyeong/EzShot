@@ -10,7 +10,7 @@ using Windows.Graphics;
 
 internal sealed partial class VideoSmokeApplication
 {
-    // 실제 숨김 창에서 목표 길이·자동 맞춤과 차가운 캐시·완성 캐시 출력을 검사합니다.
+    // 실제 숨김 창에서 선택 조각의 목표 길이·자동 맞춤과 빈 캐시·완성 캐시 출력을 검사합니다.
     private static async Task ExportEnhancementsAsync(VideoAsset[] assets)
     {
         var window = await OpenAsync();
@@ -27,7 +27,7 @@ internal sealed partial class VideoSmokeApplication
             Check(input.IsEnabled, "목표 길이 입력이 비활성입니다.");
             var revision = Get<long>(window, "_revision");
             input.Value = 2; input.Text = "2";
-            SetClipSpeedCheckField(window, "_clipDurationTarget", clip.Id);
+            SetClipSpeedCheckField(window, "_clipDurationTarget", new[] { clip.Id });
             await InvokeTask(window, "ApplyClipDurationAsync");
             Check(Math.Abs(editor.Duration.TotalSeconds - 2) < .00001 && editor.Project.Clips[0].PlaybackSpeed == 2.5,
                 "목표 길이에서 배속이 정확하게 계산되지 않았습니다.");

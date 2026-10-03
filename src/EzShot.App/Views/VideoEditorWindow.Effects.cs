@@ -126,6 +126,7 @@ public sealed partial class VideoEditorWindow
     {
         if (_editor.Project.Effects.FirstOrDefault(e => e.Id == id) is not { } effect) return;
         CancelEffectInteraction();
+        _timelineSelectionFocus = false;
         _effectTool = null; _selectedEffectId = id; _effectStyle = effect.Style;
         ClearPlacementSelection();
         if (_cropMode) SetCropMode(false);

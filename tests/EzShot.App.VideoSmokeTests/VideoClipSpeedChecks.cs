@@ -35,7 +35,7 @@ internal sealed partial class VideoSmokeApplication
         var revision = Get<long>(window, "_revision");
         input.Value = .5;
         input.Text = .5.ToString(CultureInfo.InvariantCulture);
-        SetClipSpeedCheckField(window, "_clipSpeedTarget", first.Id);
+        SetClipSpeedCheckField(window, "_clipSpeedTarget", new[] { first.Id });
         Check(ReferenceEquals(editor.Project, beforeSpeed) || editor.Project.Clips.SequenceEqual(beforeSpeed.Clips), "미확정 입력이 편집본을 변경했습니다.");
         await InvokeTask(window, "ApplyClipSpeedAsync");
         await UntilAsync(() => Get<bool>(window, "_previewReady") && Get<long>(window, "_savedRevision") == Get<long>(window, "_revision"), window);

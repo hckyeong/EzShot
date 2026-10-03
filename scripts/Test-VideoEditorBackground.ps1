@@ -8,6 +8,11 @@
     [switch] $RecordingOwnerOnly,
     [switch] $CanvasResolutionOnly,
     [switch] $TimelineFitOnly,
+    [switch] $CpuPreviewOnly,
+    [switch] $AssetInsertOnly,
+    [switch] $TimelineSnappingOnly,
+    [switch] $CpuPreviewEndOnly,
+    [switch] $CpuPreviewBenchmarkOnly,
     [string] $WorkspaceSource = '',
     [ValidateRange(30, 3600)][int] $TimeoutSeconds = 600,
     [string] $WindowsSdkPath = ''
@@ -125,6 +130,11 @@ try {
     if ($RecordingOwnerOnly) { $arguments += '--recording-owner-only' }
     if ($CanvasResolutionOnly) { $arguments += '--canvas-resolution-only' }
     if ($TimelineFitOnly) { $arguments += '--timeline-fit-only' }
+    if ($CpuPreviewOnly) { $arguments += '--cpu-preview-only' }
+    if ($AssetInsertOnly) { $arguments += '--asset-insert-only' }
+    if ($TimelineSnappingOnly) { $arguments += '--timeline-snapping-only' }
+    if ($CpuPreviewEndOnly) { $arguments += '--cpu-preview-end-only' }
+    if ($CpuPreviewBenchmarkOnly) { $arguments += '--cpu-preview-benchmark-only' }
     $process = Start-Process -FilePath $executable -ArgumentList ($arguments -join ' ') -WorkingDirectory $runnerPath -WindowStyle Hidden -PassThru
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
         $running = Get-Process -Id $process.Id -ErrorAction SilentlyContinue

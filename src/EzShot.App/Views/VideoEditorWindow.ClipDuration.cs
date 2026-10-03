@@ -9,7 +9,7 @@ namespace EzShot.App.Views;
 
 public sealed partial class VideoEditorWindow
 {
-    private Guid? _clipDurationTarget;
+    private Guid[]? _clipDurationTarget;
     private bool _updatingClipDuration;
     private bool _clipDurationPointerDown;
     private bool _clipDurationPointerChanged;
@@ -25,24 +25,31 @@ public sealed partial class VideoEditorWindow
         ClipDurationInput.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(ClipDuration_PointerCanceled), true);
     }
 
-    // 선택한 클립의 확정 길이를 표시하고 단일 선택일 때만 입력을 활성화합니다.
+    // 선택한 클립의 확정 길이를 표시하고 선택된 영상 조각의 입력을 활성화합니다.
     private void RefreshClipDuration()
     {
-        var clip = _editor.Project.Clips.FirstOrDefault(c => c.Id == _selectedClip);
-        var enabled = _ready && clip is not null && !HasMultiplePlacementSelection;
+        var ids = ClipPropertySelectionIds();
+        var clips = _editor.Project.Clips.Where(c => ids.Contains(c.Id)).ToArray();
+        var clip = clips.FirstOrDefault();
+        var enabled = _ready && clip is not null;
         ClipDurationInput.IsEnabled = enabled;
-        if (_clipDurationTarget is { } target && target == clip?.Id && enabled) return;
+        if (_clipDurationTarget is not null && enabled) return;
         _clipDurationTarget = null;
         _updatingClipDuration = true;
-        try { ClipDurationInput.Value = clip is null ? 0 : VideoTimelineLayout.GetClipDuration(_editor.Project, clip).TotalSeconds; }
+        try
+        {
+            var values = clips.Select(c => VideoTimelineLayout.GetClipDuration(_editor.Project, c).TotalSeconds).Distinct().ToArray();
+            ClipDurationInput.PlaceholderText = values.Length > 1 ? "여러 값" : "";
+            ClipDurationInput.Value = values.Length > 1 ? double.NaN : values.FirstOrDefault();
+        }
         finally { _updatingClipDuration = false; }
         UpdateClipDurationTooltip(clip, clip is null ? 0 : VideoTimelineLayout.GetClipDuration(_editor.Project, clip).TotalSeconds);
     }
 
-    // 입력을 시작한 클립을 고정해 선택 변경 시 다른 클립의 길이가 바뀌지 않게 합니다.
+    // 입력을 시작한 조각 집합을 고정해 선택 변경 시 다른 조각의 길이가 바뀌지 않게 합니다.
     private void ClipDurationInput_GotFocus(object sender, RoutedEventArgs args)
     {
-        if (_clipDurationTarget is null && ClipDurationInput.IsEnabled) _clipDurationTarget = _selectedClip;
+        if (_clipDurationTarget is null && ClipDurationInput.IsEnabled) _clipDurationTarget = ClipPropertySelectionIds();
     }
 
     // 직접 입력의 포커스 이탈은 마지막 값 한 번만 확정합니다.
@@ -52,17 +59,17 @@ public sealed partial class VideoEditorWindow
     private void ClipDurationInput_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
         if (_updatingClipDuration || !_ready) return;
-        _clipDurationTarget ??= _selectedClip;
+        _clipDurationTarget ??= ClipPropertySelectionIds();
         if (_clipDurationPointerDown) _clipDurationPointerChanged = true;
-        var clip = _editor.Project.Clips.FirstOrDefault(c => c.Id == (_clipDurationTarget ?? _selectedClip));
+        var clip = _editor.Project.Clips.FirstOrDefault(c => c.Id == (_clipDurationTarget?.FirstOrDefault() ?? _selectedClip));
         UpdateClipDurationTooltip(clip, args.NewValue);
     }
 
     // 목표 길이는 출력 초 단위이며 확정할 때 같은 트랙의 후속 간격을 유지합니다.
     private void UpdateClipDurationTooltip(VideoTimelineClip? clip, double seconds)
     {
-        ToolTipService.SetToolTip(ClipDurationInput, clip is null ? "클립 하나를 선택하세요" :
-            "원하는 재생 길이를 초 단위로 입력하세요. 배속을 자동 계산하고 같은 트랙의 뒤쪽 클립도 이동합니다.");
+        ToolTipService.SetToolTip(ClipDurationInput, clip is null ? "영상 조각을 선택하세요" :
+            $"선택 영상 {ClipPropertySelectionIds().Length}개의 길이를 각각 입력한 초로 맞춥니다. 배속을 자동 계산하고 뒤쪽 클립도 이동합니다. 효과 {(UsesTimelineSelection ? Timeline.Selection.SelectedEffectIds.Count : 0)}개는 제외합니다.");
     }
 
     // Enter는 목표 길이를 확정하고 Esc는 입력만 취소해 편집창 닫기로 전파하지 않습니다.
@@ -84,7 +91,7 @@ public sealed partial class VideoEditorWindow
     private void ClipDuration_PointerPressed(object sender, PointerRoutedEventArgs args)
     {
         if (!args.GetCurrentPoint(ClipDurationInput).Properties.IsLeftButtonPressed) return;
-        _clipDurationTarget = _selectedClip;
+        _clipDurationTarget = ClipPropertySelectionIds();
         _clipDurationPointerDown = true;
         _clipDurationPointerChanged = false;
     }
@@ -111,13 +118,14 @@ public sealed partial class VideoEditorWindow
     // 원본 구간과 시작 시각을 보존하는 목표 길이 명령을 저장·미리보기 경로에 연결합니다.
     private async Task ApplyClipDurationAsync()
     {
-        if (_updatingClipDuration || _clipDurationTarget is not { } id) return;
+        if (_updatingClipDuration || _clipDurationTarget is not { } ids) return;
         _clipDurationTarget = null;
         _clipDurationPointerDown = _clipDurationPointerChanged = false;
-        if (!_ready || HasMultiplePlacementSelection || !_editor.Project.Clips.Any(c => c.Id == id)) { RefreshClipDuration(); return; }
+        if (!_ready || ids.Length == 0 || ids.Any(id => !_editor.Project.Clips.Any(c => c.Id == id))) { RefreshClipDuration(); return; }
         var focused = FocusManager.GetFocusedElement(EditorRoot.XamlRoot) as DependencyObject;
         var text = focused is TextBox input && IsInside(focused, ClipDurationInput) ? input.Text : ClipDurationInput.Text;
-        await RunEditAsync(() => _editor.SetClipDuration(id, ParseClipDuration(text)));
+        if (string.IsNullOrWhiteSpace(text)) { RefreshClipDuration(); return; }
+        await RunEditAsync(() => _editor.SetClipsDuration(ids, ParseClipDuration(text)));
         RefreshClipDuration();
     }
 

@@ -64,10 +64,10 @@ public sealed partial class VideoTimelineControl
     // 가로 이동은 접힌 원본 행을 유지하고 상하 6 DIP 이동에서만 원본 행 좌표를 보정하며 펼칩니다.
     private void ExpandEffectsForDrag()
     {
-        if (!_effectsCollapsed || (_assetDrag is null && _operation is not ("move" or "effect-move" or "reorder-layer"))) return;
+        if (!_effectsCollapsed || (_assetDrag is null && _operation is not ("move" or "effect-move" or "group-move" or "reorder-layer"))) return;
         if (_assetDrag is null && Math.Abs(_pointerPoint.Y - _pressPoint.Y) < 6) return;
         var source = _pressedClip?.TrackId ?? _pressedEffect?.TrackId ?? _pressedTrack;
-        var previousRow = source is { } id ? _rows.FindTrack(id) : -1;
+        var previousRow = _pressedEffect is not null ? _rows.FindTrack(Guid.Empty) : source is { } id ? _rows.FindTrack(id) : -1;
         var previousTop = previousRow >= 0 ? _rows.Top(previousRow) : 0;
         _effectsCollapsed = false;
         RebuildRows();

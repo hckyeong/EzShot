@@ -29,8 +29,14 @@ internal sealed partial class VideoSmokeApplication
     // 숨김 창에서 실제 조각 복사·잘라내기·붙여넣기와 메뉴·단축키·이력을 검증합니다.
     private static async Task VideoTimelineClipboardChecksAsync(VideoEditorWindow window, VideoAsset asset)
     {
+        await CheckTimelineMultiSelectionAsync(window, asset);
         Program.Stage = "선택 조각 클립보드";
         var originalEditor = Editor(window);
+        var timeline = Get<VideoTimelineControl>(window, "Timeline");
+        var originalTimelineClips = timeline.Selection.SelectedClipIds.ToArray();
+        var originalTimelineEffects = timeline.Selection.SelectedEffectIds.ToArray();
+        var originalTimelineFocus = Get<bool>(window, "_timelineSelectionFocus");
+        var originalExplicitSelection = Get<bool>(timeline, "_explicitSelection");
         var originalClipboard = Get<IVideoTimelineClipboard>(window, "_timelineClipboard");
         var originalClip = Get<Guid?>(window, "_selectedClip");
         var originalEffect = Get<Guid?>(window, "_selectedEffectId");
@@ -113,6 +119,9 @@ internal sealed partial class VideoSmokeApplication
             Invoke(window, "ClearPlacementSelection");
             SetClipSpeedCheckField(window, "_selectedClip", originalClip);
             SetClipSpeedCheckField(window, "_selectedEffectId", originalEffect);
+            SetClipSpeedCheckField(window, "_timelineSelectionFocus", originalTimelineFocus);
+            timeline.Selection.Replace(originalTimelineClips, originalTimelineEffects);
+            SetTrackMoveField(timeline, "_explicitSelection", originalExplicitSelection);
             Invoke(window, "RefreshEditor");
             await InvokeTask(window, "RebuildProgramAsync");
             await InvokeTask(window, "SaveProjectAsync");

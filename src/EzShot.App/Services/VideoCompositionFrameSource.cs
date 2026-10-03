@@ -47,12 +47,14 @@ internal sealed class VideoCompositionFrameSource : IDisposable
     {
         if (width <= 0 || height <= 0 || (long)width * height > VideoPreviewQuality.MaximumFrameBytes / 4)
             throw new ArgumentException("미리보기 프레임 크기가 허용 범위를 벗어납니다.");
+        project = VideoPreviewCanonicalizer.Normalize(project);
         _ffmpeg = ffmpeg; _project = project; _paths = paths; _width = width; _height = height; _assets = assets;
         _singleFrame = singleFrame;
         _totalFrames = Math.Max(Math.Max(1, FrameIndex(VideoTimelineLayout.GetDuration(project))),
             project.Effects.Count == 0 ? 0 : project.Effects.Max(e => EffectFrameIndex(e.End)));
         _boundaries = project.Clips.SelectMany(c => new[] { FrameIndex(VideoTimelineLayout.GetClipStart(project, c)), FrameIndex(VideoTimelineLayout.GetClipEnd(project, c)) })
-            .Concat(project.Effects.SelectMany(e => new[] { EffectFrameIndex(e.Start), EffectFrameIndex(e.End) }))
+            .Concat(project.Effects.Where(e => e.IsVisible && e.Style.Opacity > 0 && project.EffectTracks.Any(t => t.Id == e.TrackId && t.IsVisible))
+                .SelectMany(e => new[] { EffectFrameIndex(e.Start), EffectFrameIndex(e.End) }))
             .Append(0).Append(_totalFrames).Distinct().Order().ToArray();
     }
 
@@ -137,7 +139,7 @@ internal sealed class VideoCompositionFrameSource : IDisposable
         finally { _gate.Release(); }
     }
 
-    // 활성 구간에서 배속과 원본 자르기를 적용한 뒤 요청한 미리보기 크기로 합성합니다.
+    // 절대 원본 PTS를 공통 출력 격자에 맞춰 탐색과 연속 디코딩의 샘플링 위상을 유지합니다.
     private void StartDecoder(long frame)
     {
         var project = _project;
@@ -149,20 +151,16 @@ internal sealed class VideoCompositionFrameSource : IDisposable
         var fps = $"{project.Settings.FrameRateNumerator}/{project.Settings.FrameRateDenominator}";
         var duration = (double)(_segmentEnd - frame) * project.Settings.FrameRateDenominator / project.Settings.FrameRateNumerator;
         var pipeName = "EzShot-preview-" + Guid.NewGuid().ToString("N");
-        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-filter_complex_threads", "1" };
-        var offsets = new List<double>();
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-copyts", "-start_at_zero", "-filter_complex_threads", "1" };
         foreach (var clip in active)
         {
-            var speed = VideoTimelineLayout.GetEffectiveSpeed(project, clip);
             var outputTime = TimeSpan.FromTicks((long)decimal.Round((decimal)frame * project.Settings.FrameRateDenominator * TimeSpan.TicksPerSecond / project.Settings.FrameRateNumerator, 0, MidpointRounding.AwayFromZero));
             var sourceStart = VideoTimelineLayout.GetSourceTime(project, clip, outputTime).TotalSeconds;
             var asset = _assets?.GetValueOrDefault(clip.AssetId);
             var preroll = asset is null ? 2d * project.Settings.FrameRateDenominator / project.Settings.FrameRateNumerator : 2d * asset.FrameRateDenominator / asset.FrameRateNumerator;
             var seek = Math.Max(0, sourceStart - preroll);
-            var remaining = Math.Max(.000001, Math.Min(clip.SourceOut.TotalSeconds - seek,
-                duration * speed + sourceStart - seek + preroll));
-            offsets.Add(sourceStart - seek);
-            args.AddRange(["-threads", "1", "-ss", Number(seek), "-t", Number(remaining), "-i", _paths[clip.AssetId]]);
+            // 컷을 인위적인 입력 EOF로 만들지 않고 이전 키프레임부터 읽어 VFR의 긴 표본 간격도 보존합니다.
+            args.AddRange(["-threads", "1", "-ss", Number(seek), "-noaccurate_seek", "-i", _paths[clip.AssetId]]);
         }
         var filter = new StringBuilder($"color=c={VideoEffectFilter.Background(project.BackgroundColor)}:s={_width}x{_height}:r={fps}:d={Number(duration)},format=bgra[b0];");
         var bounds = project.CanvasBounds;
@@ -185,8 +183,10 @@ internal sealed class VideoCompositionFrameSource : IDisposable
                 var w = Math.Max(1, (int)Math.Round(placement.Width * _width / bounds.Width, MidpointRounding.AwayFromZero));
                 var h = Math.Max(1, (int)Math.Round(placement.Height * _height / bounds.Height, MidpointRounding.AwayFromZero));
                 var sizing = placement.Stretch ? $"{w}:{h}" : $"w='max(1,round(min({w},{h}*dar)))':h='max(1,round(min({h},{w}/dar)))'";
-                filter.Append('[').Append(index).Append(":v:0]setpts=(PTS-").Append(Number(offsets[index])).Append("/TB)/").Append(Number(VideoTimelineLayout.GetEffectiveSpeed(project, clip))).Append(",fps=").Append(fps)
-                    .Append(":start_time=0:eof_action=pass,trim=end_frame=").Append(_segmentEnd - frame)
+                filter.Append('[').Append(index).Append(":v:0]settb=AVTB,setpts=(PTS-(").Append(Number((double)(VideoPreviewCanonicalizer.SourceOriginTicks(clip) / TimeSpan.TicksPerSecond))).Append(")/TB)/")
+                    .Append(Number(VideoTimelineLayout.GetEffectiveSpeed(project, clip))).Append(",fps=").Append(fps)
+                    .Append(":start_time=").Append(Number((double)frame * project.Settings.FrameRateDenominator / project.Settings.FrameRateNumerator))
+                    .Append(":eof_action=pass,trim=end_frame=").Append(_segmentEnd - frame).Append(",setpts=PTS-STARTPTS")
                     .Append(EzShot.Infrastructure.VideoEditing.VideoCropFilter.Create(placement.Crop, preview: true))
                     .Append(",scale=").Append(sizing).Append(":flags=bilinear,setsar=1,format=bgra[v").Append(index).Append("];")
                     .Append('[').Append(composed).Append("][v").Append(index).Append("]overlay=x=").Append(Number(x));

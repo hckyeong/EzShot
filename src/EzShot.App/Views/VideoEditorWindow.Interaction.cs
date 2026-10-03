@@ -83,11 +83,10 @@ public sealed partial class VideoEditorWindow
         return session;
     }
 
-    // 새 재생기가 등록되기 전에도 기존 조작의 공급 보류 상태를 상속합니다.
+    // 조작 보류를 상속하며 초기 보류 해제는 현재 프레임 표시 완료 쪽에서 수행합니다.
     private void AttachInteractionCoordinator(VideoPreviewRenderCoordinator coordinator)
     {
         if (_canvasInteraction is { Committed: false } session) session.Pauses.Add(coordinator.AcquireInteractionPause());
-        coordinator.ReleaseInitialInteractionPause();
     }
 
     // 원본은 조작당 한 번 준비하고 같은 픽셀을 사용하는 합성기를 작업자에서 구성합니다.

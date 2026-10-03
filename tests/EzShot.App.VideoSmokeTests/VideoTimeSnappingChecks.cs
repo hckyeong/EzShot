@@ -1,12 +1,26 @@
 using System.Reflection;
 using EzShot.App.Views;
 using EzShot.Core.VideoEditing;
+using EzShot.Core.VideoLibrary;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 
 internal sealed partial class VideoSmokeApplication
 {
+    // 자르기 안내와 스냅 검사만 세 원본을 가진 숨김 창에서 실행합니다.
+    private static async Task TimelineSnappingOnlyAsync(VideoAsset[] assets)
+    {
+        var window = await OpenAsync();
+        try
+        {
+            foreach (var asset in assets)
+                await RequestAsync(window, "insert", asset.Id, TimeSpan.Zero, Editor(window).Project.Clips.Count + 1);
+            await TimelineTimeSnappingAsync(window);
+        }
+        finally { await CloseAsync(window); await VideoMemoryBudgetClosedChecksAsync(window); }
+    }
+
     // 실제 컨트롤에서 전체 시간축의 자르기 안내와 경계 스냅·분할·저장·복구를 검증합니다.
     private static async Task TimelineTimeSnappingAsync(VideoEditorWindow window)
     {
@@ -57,7 +71,7 @@ internal sealed partial class VideoSmokeApplication
             var guide = Get<Microsoft.UI.Xaml.Shapes.Line>(timeline, "_cutGuide");
             Check(guide.Visibility == Visibility.Visible && Math.Abs(guide.X1 - 140 - head.TotalSeconds * timeline.PixelsPerSecond) < .001,
                 "자르기 예정선이 재생 시각과 일치하지 않습니다.");
-            TimelineRazorHover(timeline, raw, row, head);
+            await TimelineRazorHoverAsync(window, timeline, raw, row, head);
             timeline.SnapEnabled = false;
             await CaptureLayoutAsync(window);
             var guideCapture = Path.Combine(Path.GetDirectoryName(Program.Report)!, "video-editor-layout.png");
@@ -90,7 +104,7 @@ internal sealed partial class VideoSmokeApplication
     }
 
     // 클릭하지 않은 포인터가 영상·오디오·여백을 지나도 전체 높이의 예정선을 유지하는지 확인합니다.
-    private static void TimelineRazorHover(VideoTimelineControl timeline, double seconds, int row, TimeSpan head)
+    private static async Task TimelineRazorHoverAsync(VideoEditorWindow window, VideoTimelineControl timeline, double seconds, int row, TimeSpan head)
     {
         var scroll = Get<ScrollViewer>(timeline, "_scroll");
         var guide = Get<Microsoft.UI.Xaml.Shapes.Line>(timeline, "_cutGuide");
@@ -106,9 +120,14 @@ internal sealed partial class VideoSmokeApplication
                 "자르기 예정선이 표시된 타임라인 전체 높이를 덮지 않습니다.");
         }
         var project = Get<VideoTimelineProject>(timeline, "_project");
-        var emptyTime = VideoTimelineLayout.GetDuration(project).TotalSeconds + .5;
+        var previousOffset = scroll.HorizontalOffset;
+        var emptyTime = VideoTimelineLayout.GetDuration(project).TotalSeconds + Math.Min(.5, 40 / timeline.PixelsPerSecond);
+        // 전체 내용의 끝 여백으로 이동해 현재 배율이나 이전 검사의 스크롤 상태와 무관하게 검사합니다.
+        scroll.ChangeView(scroll.ScrollableWidth, null, null, true);
+        await UntilAsync(() => Math.Abs(scroll.HorizontalOffset - scroll.ScrollableWidth) < .5, window);
         var emptyX = 140 + emptyTime * timeline.PixelsPerSecond - scroll.HorizontalOffset;
-        Check(emptyX < scroll.ViewportWidth, "빈 시간 검사 위치가 표시 영역을 벗어났습니다.");
+        Check(emptyX >= 140 && emptyX < scroll.ViewportWidth,
+            $"빈 시간 검사 위치가 표시 영역을 벗어났습니다: X={emptyX}, 너비={scroll.ViewportWidth}, 배율={timeline.PixelsPerSecond}, 스크롤={scroll.HorizontalOffset}.");
         Invoke(timeline, "UpdateRazorPointer", new Point(emptyX, 60));
         Check(guide.Visibility == Visibility.Visible && Math.Abs(guide.X1 - emptyX - scroll.HorizontalOffset) < .001,
             "클립이 없는 시간의 자르기 예정선이 포인터를 따라오지 않습니다.");
@@ -116,6 +135,8 @@ internal sealed partial class VideoSmokeApplication
         Check(guide.Visibility == Visibility.Collapsed, "선택 도구에서 자르기 예정선이 남았습니다.");
         timeline.RazorMode = true;
         Check(guide.Visibility == Visibility.Visible, "마우스를 움직이지 않고 자르기로 전환하면 예정선이 사라집니다.");
+        scroll.ChangeView(previousOffset, null, null, true);
+        await UntilAsync(() => Math.Abs(scroll.HorizontalOffset - previousOffset) < .5, window);
         foreach (var outside in new[] { new Point(139, 60), new Point(scroll.ViewportWidth, 60),
             new Point(x, -1), new Point(x, scroll.ViewportHeight) })
         {

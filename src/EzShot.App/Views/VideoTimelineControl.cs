@@ -266,9 +266,12 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _assetDuration = duration;
     }
 
-    // 취소 또는 포인터 손실 시 확정 전 시각과 트랙 이동 후보를 모두 버립니다.
+    // 취소 시 사각 선택의 주 선택·범위 기준을 복원하고 확정 전 이동 후보를 버립니다.
     public void CancelInteraction()
     {
+        if (_operation == "marquee" && _marqueeSnapshot is { } snapshot) { Selection.Restore(snapshot); NotifySelection(); }
+        _marqueeSnapshot = null;
+        _releaseSelection = null;
         var wasTrimming = _operation is "trim-start" or "trim-end";
         _interactionVersion++;
         _operation = null;
@@ -306,6 +309,9 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
             : _pressedEffect is { } effect ? (effect.End - effect.Start).TotalSeconds
             : _pressedClip is null ? 0 : VideoTimelineLayout.GetClipDuration(_project, _pressedClip).TotalSeconds;
         var extent = _dragging ? Math.Max(TotalSeconds, _target + draggedLength) : TotalSeconds;
+        if (_dragging && _operation == "group-move")
+            extent = Math.Max(extent, _project.Clips.Where(c => Selection.SelectedClipIds.Contains(c.Id)).Select(c => VideoTimelineLayout.GetClipEnd(_project, c).TotalSeconds)
+                .Concat(_project.Effects.Where(e => Selection.SelectedEffectIds.Contains(e.Id)).Select(e => e.End.TotalSeconds)).DefaultIfEmpty(0).Max() + _groupDelta);
         _canvas.Width = HeaderWidth + Math.Max(VisibleWidth, Math.Min(16_000_000, extent * PixelsPerSecond + 120));
         _canvas.Height = Math.Max(158, RulerHeight + Math.Max(84, _rows.Height) + 24 +
             (_dragging && _operation == "move" && _moveTrackInsertionIndex == 0 ? 84 : 0));
@@ -356,6 +362,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
             }
         }
         RenderEffects(left, right);
+        RenderTimelineMarquee();
         if (!_project.HasContent)
             AddLabel("오른쪽 영상 목록에서 영상을 끌어 놓으세요", left + 24, top + 62, VisibleWidth - 40, 14);
         if (_dragging && _pointerPoint.Y + _scroll.VerticalOffset >= RulerHeight + _rows.Top(0))
@@ -550,11 +557,12 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
             e.Handled = true;
             return;
         }
-        if (_pressPoint.Y < RulerHeight || hit.Clip is null || IsPlayheadHit(_pressPoint))
+        if (_pressPoint.Y < RulerHeight || IsPlayheadHit(_pressPoint))
         {
             _operation = "seek";
             RequestSeek(time);
         }
+        else if (hit.Clip is null) BeginTimelineMarquee(pointer.Position);
         else if (RazorMode)
         {
             var request = ResolveRazorRequest(hit.Clip, time);
@@ -570,8 +578,11 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
             var width = VideoTimelineLayout.GetClipDuration(_project, hit.Clip).TotalSeconds * PixelsPerSecond;
             var offset = pointer.Position.X - HeaderWidth - hit.Start * PixelsPerSecond;
             var handle = (pointer.Position.Y - _rows.Top(row)) is >= 28 and <= 84 ? Math.Min(8, width / 3) : 0;
+            PressSelection(new(hit.Clip.Id, false));
+            if (SelectionCount > 1) handle = 0;
             _operation = offset < handle ? "trim-start" : offset > width - handle ? "trim-end" : "move";
-            Requested?.Invoke(this, new("select", hit.Clip.Id, TimeSpan.FromSeconds(time)));
+            if (!Selection.SelectedClipIds.Contains(hit.Clip.Id)) _operation = "selection-only";
+            else if (SelectionCount > 1) _operation = "group-move";
         }
         if (_operation is not null && _canvas.CapturePointer(e.Pointer))
         {
@@ -589,6 +600,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     {
         if (_operation is null) return;
         if (_pointerId != e.Pointer.PointerId) return;
+        if (_operation == "selection-only") { e.Handled = true; return; }
         _pointerPoint = e.GetCurrentPoint(_scroll).Position;
         if (_operation == "seek")
             RequestSeek((_pointerPoint.X + _scroll.HorizontalOffset - HeaderWidth) / PixelsPerSecond);
@@ -608,11 +620,23 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _pointerPoint = e.GetCurrentPoint(_scroll).Position;
         if (_operation == "seek") RequestSeek((_pointerPoint.X + _scroll.HorizontalOffset - HeaderWidth) / PixelsPerSecond);
         if (_dragging) UpdateDragTarget();
+        if (_operation == "marquee")
+        {
+            if (!_dragging) { Selection.Clear(); NotifySelection(); }
+            _operation = null;
+        }
+        else if (!_dragging && _releaseSelection is { } single)
+        {
+            Selection.Select(single, OrderedSelectionItems()); NotifySelection();
+        }
+        var groupRequest = _dragging && _operation == "group-move"
+            ? new VideoTimelineRequest("group-move", Guid.Empty, TimeSpan.FromSeconds(_groupDelta), TrackIndex: _groupTrackOffset, PreserveTime: _groupVerticalBlocked) : null;
         var clipRequest = CreateClipDragRequest();
         var effectRequest = CreateEffectDragRequest();
         var reorderRequest = CreateLayerReorderRequest();
         CancelInteraction();
-        if (reorderRequest is not null)
+        if (groupRequest is not null) Requested?.Invoke(this, groupRequest);
+        else if (reorderRequest is not null)
         {
             Requested?.Invoke(this, reorderRequest);
         }
@@ -636,6 +660,9 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     // 이동·신규 삽입의 목적 트랙과 시각을 계산하고 경계 스냅 및 해당 트랙의 빈 공간을 적용합니다.
     private void UpdateDragTarget()
     {
+        if (_operation == "selection-only") return;
+        if (_operation == "marquee") { UpdateTimelineMarquee(); return; }
+        if (_operation == "group-move") { UpdateGroupDragTarget(); return; }
         if (_operation?.StartsWith("effect-", StringComparison.Ordinal) == true) { UpdateEffectDragTarget(); return; }
         ExpandEffectsForDrag();
         if (_effectsCollapsed && _operation == "reorder-layer") { Render(); return; }

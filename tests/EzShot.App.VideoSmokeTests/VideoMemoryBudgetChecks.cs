@@ -152,6 +152,7 @@ internal sealed partial class VideoSmokeApplication
     {
         await Get<Task>(window, "_previewCleanupTask").WaitAsync(TimeSpan.FromSeconds(15));
         var controller = Get<object>(window, "_previewMemoryController");
+        CheckStillPreviewReleased(window);
         Check(Get<bool>(window, "_memoryBudgetDisposed"), "닫힌 창의 RAM 입력 수명이 종료되지 않았습니다.");
         Check(!HasMemoryUiSubscription(controller, window), "공유 RAM 컨트롤러에 닫힌 창의 알림 구독이 남았습니다.");
         var cache = Get<object>(window, "_previewFrameCache");
