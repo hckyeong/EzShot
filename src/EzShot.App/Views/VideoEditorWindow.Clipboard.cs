@@ -13,6 +13,7 @@ public sealed partial class VideoEditorWindow
     // 타임라인은 선택 조각만, 캔버스 복수 선택은 현재 강조된 각 영상 조각만 반환합니다.
     private (Guid[] clips, Guid[] effects) ClipboardSelectionIds()
     {
+        if (UsesTimelineSelection) return (Timeline.Selection.SelectedClipIds.ToArray(), Timeline.Selection.SelectedEffectIds.ToArray());
         if (_selectedEffectId is { } effect && SelectedEffect() is not null) return ([], [effect]);
         if (HasMultiplePlacementSelection)
             return (VideoTimelineLayout.GetActiveClips(_editor.Project, _editor.Project.Playhead)
@@ -44,6 +45,7 @@ public sealed partial class VideoEditorWindow
     private async Task ExecuteTimelineClipboardAsync(string action)
     {
         if (!CanUseTimelineClipboard()) return;
+        RefreshTimelineSelection();
         _workspaceBusy = true;
         try
         {
@@ -80,7 +82,10 @@ public sealed partial class VideoEditorWindow
                 _selectedEffectId = addedEffects.LastOrDefault()?.Id;
                 _selectedClip = addedClips.LastOrDefault()?.Id;
                 _selectedPlacementIds.UnionWith(addedClips.Select(clip => clip.PlacementId));
+                Timeline.Selection.Replace(addedClips.Select(c => c.Id), addedEffects.Select(e => e.Id));
+                _timelineSelectionFocus = true; _canvasSelectionFocus = false;
                 await CommitChangeAsync(changed);
+                Timeline.SetTimelineSelection(Timeline.Selection.SelectedClipIds.ToArray(), Timeline.Selection.SelectedEffectIds.ToArray());
                 StatusText.Text = "현재 시간의 새 레이어에 붙여넣었습니다. Ctrl+Z로 실행 취소";
             }
         }

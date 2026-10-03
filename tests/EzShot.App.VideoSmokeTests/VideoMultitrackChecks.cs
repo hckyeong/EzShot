@@ -62,6 +62,7 @@ internal sealed partial class VideoSmokeApplication
             await MultitrackResizeChecksAsync(window);
             await VideoCropChecksAsync(window);
             await VideoGroupSelectionChecksAsync(window);
+            await VideoPreviewStartupChecksAsync(window);
             await VideoPreviewQualityChecksAsync(window);
             await VideoPreviewFrameRateChecksAsync(window);
             await VideoCacheIndicatorChecksAsync(window);

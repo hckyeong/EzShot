@@ -29,6 +29,11 @@ internal static class Program
     internal static bool RecordingOwnerOnly;
     internal static bool CanvasResolutionOnly;
     internal static bool TimelineFitOnly;
+    internal static bool CpuPreviewOnly;
+    internal static bool AssetInsertOnly;
+    internal static bool TimelineSnappingOnly;
+    internal static bool CpuPreviewEndOnly;
+    internal static bool CpuPreviewBenchmarkOnly;
 
     // 별도 작업 폴더에서 실제 제품의 숨김 WinUI 검사를 시작합니다.
     [STAThread]
@@ -41,6 +46,11 @@ internal static class Program
         RecordingOwnerOnly = args.Contains("--recording-owner-only");
         CanvasResolutionOnly = args.Contains("--canvas-resolution-only");
         TimelineFitOnly = args.Contains("--timeline-fit-only");
+        CpuPreviewOnly = args.Contains("--cpu-preview-only");
+        AssetInsertOnly = args.Contains("--asset-insert-only");
+        TimelineSnappingOnly = args.Contains("--timeline-snapping-only");
+        CpuPreviewEndOnly = args.Contains("--cpu-preview-end-only");
+        CpuPreviewBenchmarkOnly = args.Contains("--cpu-preview-benchmark-only");
         Report = Path.GetFullPath(args[0]); Workspace = Path.GetFullPath(args[1]); Samples = Path.GetFullPath(args[2]);
         try
         {
@@ -92,6 +102,31 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         PreventTestWindowActivation(lifetime);
         try
         {
+            if (Program.TimelineSnappingOnly)
+            {
+                await TimelineSnappingOnlyAsync(await SeedAsync());
+                return;
+            }
+            if (Program.AssetInsertOnly)
+            {
+                await AssetInsertOnlyAsync(await SeedAsync());
+                return;
+            }
+            if (Program.CpuPreviewBenchmarkOnly)
+            {
+                await CpuPreviewBenchmarkAsync();
+                return;
+            }
+            if (Program.CpuPreviewEndOnly)
+            {
+                await CpuPreviewEndAsync(await SeedAsync());
+                return;
+            }
+            if (Program.CpuPreviewOnly)
+            {
+                await CpuPreviewAsync(await SeedAsync());
+                return;
+            }
             if (Program.TimelineFitOnly)
             {
                 await TimelineFitAsync(await SeedAsync());
@@ -664,7 +699,7 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         finally { CheckFocus(); }
     }
 
-    // 파일 공유 잠금으로 자동 저장 실패를 유도하고 원본 저장본과 재시도를 확인합니다.
+    // 자동 저장 실패 시 원본을 보존하고 재시도는 저장·미리보기 완료로 확인합니다.
     private static async Task SaveFailureAsync(VideoEditorWindow window)
     {
         Program.Stage = "자동 저장 실패와 재시도";
@@ -682,32 +717,41 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
             Check(!Get<bool>(window, "_closed"), "자동 저장 실패에도 편집창이 닫혔습니다.");
             Check((await File.ReadAllBytesAsync(path)).SequenceEqual(original), "닫기 저장 실패 후 기존 프로젝트가 변경됐습니다.");
         }
-        var opened = _opened;
+        var retryRevision = Get<long>(window, "_revision");
         Invoke(window, "Redo_Click", window, new RoutedEventArgs());
-        await UntilAsync(() => Get<long>(window, "_savedRevision") == Get<long>(window, "_revision") && _opened > opened && Get<bool>(window, "_previewReady"), window);
+        await UntilAsync(() => IsEditorCommitComplete(window, retryRevision), window);
         Record("자동 저장 실패 복구", new { preserved = true, closePrevented = true, retried = true });
     }
 
-    // 실제 타임라인 요청 처리기의 비동기 저장·미리보기 완료 상태를 기다립니다.
+    // 실제 시간축 편집의 저장·미리보기 완료를 기다리며 동등한 재생 소스 재사용을 허용합니다.
     private static async Task RequestAsync(VideoEditorWindow window, string action, Guid id, TimeSpan time, int count)
     {
         Program.Stage = "타임라인 " + action;
         var revision = Get<long>(window, "_revision");
-        var opened = _opened;
         Invoke(window, "Timeline_Requested", Get<VideoTimelineControl>(window, "Timeline"), new VideoTimelineRequest(action, id, time));
-        await UntilAsync(() => Get<long>(window, "_revision") > revision && Get<long>(window, "_savedRevision") == Get<long>(window, "_revision") && _opened > opened && Get<bool>(window, "_previewReady"), window);
+        await UntilAsync(() => IsEditorCommitComplete(window, revision), window);
         Check(Editor(window).Project.Clips.Count == count, "편집 후 클립 개수가 다릅니다.");
         Record(Program.Stage, new { count, revision = Get<long>(window, "_revision") });
     }
 
-    // 버튼의 실제 이벤트 처리기에서 편집과 미리보기 갱신을 확인합니다.
+    // 버튼 편집은 내용 개수·새 저장 버전·미리보기 완료로 검증하고 재개방을 강제하지 않습니다.
     private static async Task ButtonEditAsync(VideoEditorWindow window, string handler, int count)
     {
         Program.Stage = handler;
-        var opened = _opened;
+        var revision = Get<long>(window, "_revision");
         Invoke(window, handler, window, new RoutedEventArgs());
-        await UntilAsync(() => Editor(window).Project.Clips.Count == count && _opened > opened && Get<bool>(window, "_previewReady"), window);
+        await UntilAsync(() => Editor(window).Project.Clips.Count == count && IsEditorCommitComplete(window, revision), window);
         Record(handler, new { count });
+    }
+
+    // 저장된 새 편집과 미리보기 작업 완료를 확인하고 빈 프로젝트는 빈 화면 완료 신호를 사용합니다.
+    private static bool IsEditorCommitComplete(VideoEditorWindow window, long previousRevision)
+    {
+        var revision = Get<long>(window, "_revision");
+        if (revision <= previousRevision || Get<long>(window, "_savedRevision") != revision ||
+            !Get<Task>(window, "_programPreviewTask").IsCompletedSuccessfully) return false;
+        return Editor(window).Project.HasContent ? Get<bool>(window, "_previewReady")
+            : Get<TaskCompletionSource<bool>?>(window, "_previewCompletion")?.Task.IsCompletedSuccessfully == true;
     }
 
     // 제품 탐색 경로에서 실제 완료 이벤트와 시간 매핑을 확인합니다.

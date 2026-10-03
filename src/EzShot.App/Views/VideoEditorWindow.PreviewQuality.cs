@@ -51,7 +51,7 @@ public sealed partial class VideoEditorWindow
     // 화질과 FPS의 공통 전환 경로를 사용해 동시에 변경해도 최신 선택을 보존합니다.
     private Task ChangePreviewQualityAsync(int divisor) => ChangePreviewSettingsAsync(divisor, _previewFrameRateLimit);
 
-    // 최신 화질·FPS만 반영하고 재생 위치·상태를 보존하며 실패하면 직전 설정으로 복원합니다.
+    // 유효 프로필이 같아 공급기를 유지해도 설정을 저장하고 실패하면 직전 화질·FPS로 복원합니다.
     private async Task ChangePreviewSettingsAsync(int divisor, int frameRateLimit)
     {
         if (frameRateLimit is < 0 or > VideoPreviewFrameRate.MaximumLimit) throw new ArgumentOutOfRangeException(nameof(frameRateLimit));
@@ -78,11 +78,17 @@ public sealed partial class VideoEditorWindow
             _previewFrameRateLimit = frameRateLimit;
             RefreshPreviewQualityInput();
             RefreshPreviewFrameRateInput();
-            var version = _previewVersion + 1;
-            _resumePreviewVersion = _qualityResumeWanted ? version : -1;
+            var previousVersion = _previewVersion;
+            _resumePreviewVersion = _qualityResumeWanted ? previousVersion + 1 : -1;
             if (sourceId is { } source) await ShowSourceAsync(source);
             else await RebuildProgramAsync();
-            if (_closed || request != _qualityRequest || version != _previewVersion) return;
+            if (_closed || request != _qualityRequest) return;
+            var version = _previewVersion;
+            if (version == previousVersion && _qualityResumeWanted && _previewReady)
+            {
+                _resumePreviewVersion = -1;
+                StartPreparedPlayback();
+            }
             bool opened;
             try { opened = _previewCompletion is null || await _previewCompletion.Task.WaitAsync(TimeSpan.FromSeconds(60), _lifetime.Token); }
             catch (OperationCanceledException) { return; }

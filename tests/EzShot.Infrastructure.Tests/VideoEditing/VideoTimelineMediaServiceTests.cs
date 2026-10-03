@@ -7,6 +7,37 @@ namespace EzShot.Infrastructure.Tests.VideoEditing;
 
 public sealed class VideoTimelineMediaServiceTests : IDisposable
 {
+    // 연속 컷은 템포 처리와 출력 디코더를 추가로 나누지 않고 같은 오디오 계약을 재사용합니다.
+    [Theory]
+    [InlineData(.5)]
+    [InlineData(1)]
+    [InlineData(1.5)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task ContinuousCutSharesAudioAndOneExportVideoSpan(double speed)
+    {
+        var asset = Asset() with { Duration = TimeSpan.FromSeconds(4), AudioKind = VideoAudioKind.Embedded };
+        var project = Project([Clip(asset) with { PlaybackSpeed = speed }]);
+        var editor = new VideoTimelineEditor(project);
+        Assert.True(editor.Split(TimeSpan.FromSeconds(1), project.Clips[0].Id));
+        var split = editor.Project;
+        var assets = new Dictionary<Guid, VideoAsset> { [asset.Id] = asset };
+        Assert.Equal(VideoTimelineMediaService.GetPlaybackAudioKey(project, assets), VideoTimelineMediaService.GetPlaybackAudioKey(split, assets));
+        var calls = new List<IReadOnlyList<string>>();
+        var service = Service(async (args, _, _, token) =>
+        {
+            calls.Add(args);
+            if (args[^1] != "-") await File.WriteAllTextAsync(args[^1], "결과", token);
+        });
+        var audio = await service.EnsurePlaybackAudioAsync(project, assets);
+        var count = calls.Count;
+        Assert.Equal(audio, await service.EnsurePlaybackAudioAsync(split, assets));
+        Assert.Equal(count, calls.Count);
+        await service.ExportAsync(split, assets, Path.Combine(_root, "continuous.mp4"), new());
+        Assert.Single(calls.Where(call => call.Contains("ffv1")));
+        Assert.Single(calls.Where(call => call.Contains("pcm_f32le")));
+    }
+
     // 소수 FPS의 분모가 합성 구간의 프레임률에도 그대로 전달되는지 확인합니다.
     [Fact]
     public async Task Export_PreservesFractionalFrameRate()

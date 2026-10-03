@@ -7,6 +7,60 @@ public sealed class VideoPreviewMemoryControllerTests
     private const long MiB = 1024L * 1024;
     private const long Total = 8 * 1024 * MiB;
 
+    // 기존 표시 예약을 유지한 같은 크기 재빌드는 한 세션분 예산만으로 완료됩니다.
+    [Fact]
+    public async Task RetainedDisplayReservationIsNotCountedAsNewFreeSpace()
+    {
+        using var controller = Create(() => Healthy());
+        await controller.SetPercentAsync(1);
+        var frame = controller.Managed.LimitBytes / 7;
+        var previous = await controller.RegisterSessionAsync(frame, false, scratchBytes: frame * 3);
+        using var display = await controller.Managed.ReserveAsync(frame * 3, default);
+        previous.Dispose();
+        var replacement = await controller.RegisterSessionAsync(frame, false, scratchBytes: frame * 3,
+            retainedBytes: frame * 3).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(frame * 7, controller.Managed.OptionalReserveBytes);
+        Assert.Equal(frame * 3, controller.Managed.UsedBytes);
+        using var supply = await controller.Managed.ReserveAsync(frame * 4, default);
+        Assert.True(controller.Managed.UsedBytes <= controller.Managed.LimitBytes);
+        replacement.Dispose(); supply.Dispose(); display.Dispose();
+        Assert.Equal(0, controller.Managed.OptionalReserveBytes);
+        Assert.Equal(0, controller.Managed.UsedBytes);
+    }
+
+    // 닫기로 등록 대기를 취소해도 표시 예약은 소유자에게 남고 임시 세션 보호치는 제거됩니다.
+    [Fact]
+    public async Task CancellingRegistrationWithRetainedDisplayReturnsOnlySessionProtection()
+    {
+        using var controller = Create(() => Healthy());
+        await controller.SetPercentAsync(1);
+        var frame = controller.Managed.LimitBytes / 7;
+        using var display = await controller.Managed.ReserveAsync(frame * 3, default);
+        using var held = await controller.Managed.ReserveAsync(frame, default);
+        using var closing = new CancellationTokenSource();
+        var registering = controller.RegisterSessionAsync(frame, false, closing.Token,
+            scratchBytes: frame * 3, retainedBytes: frame * 3);
+        Assert.False(registering.IsCompleted);
+        closing.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => registering.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(0, controller.Managed.OptionalReserveBytes);
+        Assert.Equal(frame * 4, controller.Managed.UsedBytes);
+        held.Dispose(); display.Dispose();
+        Assert.Equal(0, controller.Managed.UsedBytes);
+    }
+
+    // 표시 예약은 현재 세션의 작업 공간 범위 안에서만 차감할 수 있습니다.
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(4)]
+    public async Task RejectsRetainedBytesOutsideScratch(long retained)
+    {
+        using var controller = Create(() => Healthy());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => controller.RegisterSessionAsync(1, false,
+            scratchBytes: 3, retainedBytes: retained));
+        Assert.Equal(0, controller.Managed.OptionalReserveBytes);
+    }
+
     // 효과 작업 공간을 필수 보호치에만 더하고 세션 반환 시 함께 해제합니다.
     [Fact]
     public async Task EffectScratchIsProtectedWithoutIncreasingNativeFrameLimit()

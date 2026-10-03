@@ -6,6 +6,101 @@ namespace EzShot.Core.Tests.VideoEditing;
 
 public sealed class VideoPreviewRenderCoordinatorTests
 {
+    // 초기 보류에서도 현재 화면은 대기 재생보다 먼저 공급하되 진행 중 재생은 취소하지 않는다.
+    [Fact]
+    public async Task CurrentFrameRunsBeforeQueuedPlaybackWithoutCancellingActivePlayback()
+    {
+        using var cache = new VideoPreviewFrameCache(new(80));
+        var renderer = new ControlledRenderer(); var plan = Plan();
+        using var coordinator = new VideoPreviewRenderCoordinator(plan, cache, renderer.RenderAsync, startPaused: true);
+        var playing = coordinator.GetFrameAsync(TimeSpan.Zero, CancellationToken.None);
+        var active = await renderer.NextAsync();
+        var queued = coordinator.GetFrameAsync(plan.PositionAt(1), CancellationToken.None);
+        var current = coordinator.GetCurrentFrameAsync(plan.PositionAt(100), CancellationToken.None);
+        Assert.False(active.Token.IsCancellationRequested);
+        active.Finish.TrySetResult();
+        using var playingLease = await playing.WaitAsync(TimeSpan.FromSeconds(3));
+        var selected = await renderer.NextAsync();
+        Assert.Equal(100, plan.FrameIndex(selected.Position));
+        selected.Finish.TrySetResult();
+        using var currentLease = await current.WaitAsync(TimeSpan.FromSeconds(3));
+        var playback = await renderer.NextAsync();
+        Assert.Equal(1, plan.FrameIndex(playback.Position));
+        playback.Finish.TrySetResult();
+        using var queuedLease = await queued.WaitAsync(TimeSpan.FromSeconds(3));
+        using var quiet = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => renderer.NextAsync(quiet.Token));
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    // 현재 화면이 다른 선택 렌더를 선점하면 취소된 버퍼를 반환하고 요청 프레임을 공급한다.
+    [Fact]
+    public async Task CurrentFramePreemptsActiveOptionalRender()
+    {
+        using var cache = new VideoPreviewFrameCache(new(80));
+        var renderer = new ControlledRenderer(); var plan = Plan();
+        using var coordinator = new VideoPreviewRenderCoordinator(plan, cache, renderer.RenderAsync);
+        coordinator.SetPosition(TimeSpan.Zero);
+        var optional = await renderer.NextAsync();
+        var requested = coordinator.GetCurrentFrameAsync(plan.PositionAt(100), CancellationToken.None);
+        var current = await renderer.NextAsync();
+        Assert.True(optional.Token.IsCancellationRequested);
+        Assert.Equal(100, plan.FrameIndex(current.Position));
+        current.Finish.TrySetResult();
+        using var lease = await requested.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(cache.Budget.PeakBytes <= cache.Budget.LimitBytes);
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    // 같은 키의 현재 요청이 취소되어도 진행 중 재생 대기자와 공유 렌더는 유지한다.
+    [Fact]
+    public async Task CancellingCurrentFramePreservesSharedPlaybackWaiter()
+    {
+        using var cache = new VideoPreviewFrameCache(new(32));
+        var renderer = new ControlledRenderer();
+        using var coordinator = new VideoPreviewRenderCoordinator(Plan(), cache, renderer.RenderAsync, startPaused: true);
+        using var cancellation = new CancellationTokenSource();
+        var current = coordinator.GetCurrentFrameAsync(TimeSpan.Zero, cancellation.Token);
+        var active = await renderer.NextAsync();
+        var playback = coordinator.GetFrameAsync(TimeSpan.Zero, CancellationToken.None);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => current);
+        Assert.False(active.Token.IsCancellationRequested);
+        active.Finish.TrySetResult();
+        using var lease = await playback.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(1, coordinator.RenderedFrames);
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    // 취소된 현재 우선순위를 제거하여 남은 같은 키 재생 요청을 일반 재생 순서로 낮춘다.
+    [Fact]
+    public async Task CancellingQueuedCurrentFrameDemotesSharedPlaybackRequest()
+    {
+        using var cache = new VideoPreviewFrameCache(new(80));
+        var renderer = new ControlledRenderer(); var plan = Plan();
+        using var coordinator = new VideoPreviewRenderCoordinator(plan, cache, renderer.RenderAsync, startPaused: true);
+        using var cancellation = new CancellationTokenSource();
+        var playing = coordinator.GetFrameAsync(TimeSpan.Zero, CancellationToken.None);
+        var active = await renderer.NextAsync();
+        var far = coordinator.GetFrameAsync(plan.PositionAt(100), CancellationToken.None);
+        var current = coordinator.GetCurrentFrameAsync(plan.PositionAt(100), cancellation.Token);
+        var near = coordinator.GetFrameAsync(plan.PositionAt(1), CancellationToken.None);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => current);
+        active.Finish.TrySetResult();
+        using var playingLease = await playing.WaitAsync(TimeSpan.FromSeconds(3));
+        var next = await renderer.NextAsync();
+        Assert.Equal(1, plan.FrameIndex(next.Position));
+        next.Finish.TrySetResult();
+        using var nearLease = await near.WaitAsync(TimeSpan.FromSeconds(3));
+        var remaining = await renderer.NextAsync();
+        Assert.Equal(100, plan.FrameIndex(remaining.Position));
+        remaining.Finish.TrySetResult();
+        using var farLease = await far.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(3, coordinator.RenderedFrames);
+        coordinator.Dispose(); await coordinator.Completion.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
     // 초기 보류를 임대로 인계하면 중첩 임대가 모두 반환될 때까지 선택 렌더가 시작되지 않는다.
     [Fact]
     public async Task InitialAndNestedInteractionPausesResumeOnlyAfterLastRelease()

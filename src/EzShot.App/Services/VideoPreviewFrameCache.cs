@@ -8,7 +8,7 @@ internal sealed class VideoPreviewFrameCache : IDisposable
     private readonly object _sync = new();
     private readonly Dictionary<VideoPreviewFrameKey, Entry> _entries = [];
     private readonly LinkedList<Entry> _lru = [];
-    private readonly VideoPreviewFrameIndex _index = new();
+    private VideoPreviewFrameIndex _index = new();
     internal const int MaximumEntries = 262_144;
     internal const int MaximumIndexPages = 16_384;
     private readonly Dictionary<int, Stack<OwnedBuffer>> _pool = [];
@@ -30,7 +30,9 @@ internal sealed class VideoPreviewFrameCache : IDisposable
     public int IndexPageCount { get { lock (_sync) return _index.PageCount; } }
     public long IndexBytes { get { lock (_sync) return _index.PageCount * 512L; } }
     public long Revision { get { lock (_sync) return _revision; } }
-    public bool HasMetadataCapacity { get { lock (_sync) return _entries.Count < MaximumEntries && _index.PageCount < MaximumIndexPages; } }
+    // 과거 항목을 회수할 수 있는 경우도 새 프레임의 메타데이터 여유로 계산합니다.
+    public bool HasMetadataCapacity { get { lock (_sync) return _index.PageCount < MaximumIndexPages &&
+        (_entries.Count < MaximumEntries || _lru.Any(e => !e.Active && e.References == 0)); } }
     public VideoPreviewMemoryBudget Budget => _budget;
     public Task Completion => _completion.Task;
 
@@ -41,7 +43,7 @@ internal sealed class VideoPreviewFrameCache : IDisposable
         _registration = _budget.RegisterReclaimer(GetReclaimCandidate, ReclaimCandidate);
     }
 
-    // 새 편집 스냅샷에서도 같은 픽셀인 항목만 남깁니다.
+    // 과거 버퍼는 같은 예산에 보관하고 현재 계획의 완성 인덱스만 다시 구성합니다.
     public void ApplyPlan(VideoPreviewRenderPlan plan)
     {
         lock (_sync)
@@ -49,9 +51,41 @@ internal sealed class VideoPreviewFrameCache : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             _plan = plan;
             _revision++;
-            foreach (var entry in _entries.Values.Where(e => !plan.IsValid(e.Key)).ToArray()) Remove(entry);
-            ClearPool();
+            _index = new();
+            var pages = new HashSet<long>();
+            foreach (var entry in _entries.Values.ToArray())
+            {
+                entry.Active = plan.IsValid(entry.Key);
+                if (!entry.Active) continue;
+                var page = entry.Key.FrameIndex >> 12;
+                if (pages.Count >= MaximumIndexPages && !pages.Contains(page)) { entry.Active = false; Remove(entry); continue; }
+                pages.Add(page);
+                _index.Add(entry.Key.FrameIndex);
+            }
+            foreach (var length in _pool.Keys.Where(length => length != plan.Profile.FrameBytes).ToArray())
+            {
+                foreach (var buffer in _pool[length]) { buffer.Dispose(); _pooled--; }
+                _pool.Remove(length);
+            }
         }
+    }
+
+    // 빈 편집본에서도 되돌리기용 픽셀을 유지하되 현재 완성 표시는 비웁니다.
+    public void Deactivate()
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _plan = null; _index = new(); _revision++;
+            foreach (var entry in _entries.Values) entry.Active = false;
+        }
+    }
+
+    // 삭제한 원본을 사용하는 현재·과거 프레임을 제거하고 기존 임대의 수명은 보존합니다.
+    public void InvalidateSource(Guid assetId)
+    {
+        lock (_sync)
+            foreach (var entry in _entries.Values.Where(e => e.Sources.Contains(assetId)).ToArray()) Remove(entry);
     }
 
     // 빈 프로젝트나 삭제된 소스의 픽셀을 창이 열린 동안에도 정리합니다.
@@ -75,7 +109,7 @@ internal sealed class VideoPreviewFrameCache : IDisposable
     // 존재 여부만 확인하며 실제 사용 순서나 적중 통계를 바꾸지 않습니다.
     public bool Contains(VideoPreviewFrameKey key)
     {
-        lock (_sync) return !_disposed && _entries.ContainsKey(key);
+        lock (_sync) return !_disposed && _plan?.IsValid(key) == true && _entries.ContainsKey(key);
     }
 
     // 변경된 경우에만 완성 프레임의 연속 구간을 복사하며 픽셀·임대·적중 통계는 건드리지 않습니다.
@@ -153,7 +187,14 @@ internal sealed class VideoPreviewFrameCache : IDisposable
         {
             if (_disposed) { buffer.Dispose(); throw new ObjectDisposedException(nameof(VideoPreviewFrameCache)); }
             if (_entries.TryGetValue(key, out var existing)) { Recycle(buffer); return Acquire(existing); }
-            var entry = new Entry(key, buffer) { Retained = _plan?.IsValid(key) == true && HasMetadataCapacity };
+            while (_entries.Count >= MaximumEntries)
+            {
+                var old = _lru.FirstOrDefault(e => !e.Active && e.References == 0);
+                if (old is null) break;
+                Remove(old);
+            }
+            var entry = new Entry(key, buffer) { Retained = _plan?.IsValid(key) == true && HasMetadataCapacity,
+                Active = _plan?.IsValid(key) == true, Sources = _plan?.GetSources(key).ToArray() ?? [] };
             if (entry.Retained) { _entries.Add(key, entry); _index.Add(key.FrameIndex); entry.Node = _lru.AddFirst(entry); _revision++; }
             return Acquire(entry);
         }
@@ -200,7 +241,7 @@ internal sealed class VideoPreviewFrameCache : IDisposable
     private void Remove(Entry entry, bool recycle = false)
     {
         _entries.Remove(entry.Key);
-        _index.Remove(entry.Key.FrameIndex);
+        if (entry.Active) _index.Remove(entry.Key.FrameIndex);
         _revision++;
         entry.Retained = false;
         if (entry.Node is not null) { _lru.Remove(entry.Node); entry.Node = null; }
@@ -235,15 +276,18 @@ internal sealed class VideoPreviewFrameCache : IDisposable
         {
             if (_pooled > 0) return (0, false);
             var entry = FindCandidate(false) ?? FindCandidate(true);
-            return entry is null ? null : (entry.Sequence, _window.Contains(entry.Key.FrameIndex));
+            return entry is null ? null : (entry.Sequence, entry.Active && _window.Contains(entry.Key.FrameIndex));
         }
     }
 
     // 실사용 순서를 유지한 목록에서 보호 여부에 맞는 회수 후보를 찾습니다.
     private Entry? FindCandidate(bool protect)
     {
+        if (!protect)
+            foreach (var entry in _lru)
+                if (entry.References == 0 && !entry.Active) return entry;
         foreach (var entry in _lru)
-            if (entry.References == 0 && _window.Contains(entry.Key.FrameIndex) == protect) return entry;
+            if (entry.References == 0 && entry.Active && _window.Contains(entry.Key.FrameIndex) == protect) return entry;
         return null;
     }
 
@@ -284,7 +328,7 @@ internal sealed class VideoPreviewFrameCache : IDisposable
     {
         lock (_sync)
         {
-            foreach (var entry in _lru.Where(e => e.References == 0 && !_window.Contains(e.Key.FrameIndex)).ToArray()) Remove(entry, recycle: true);
+            foreach (var entry in _lru.Where(e => e.References == 0 && (!e.Active || !_window.Contains(e.Key.FrameIndex))).ToArray()) Remove(entry, recycle: true);
         }
     }
 
@@ -326,6 +370,8 @@ internal sealed class VideoPreviewFrameCache : IDisposable
         public int References;
         public long Sequence;
         public bool Retained;
+        public bool Active;
+        public Guid[] Sources = [];
         public LinkedListNode<Entry>? Node;
     }
 }

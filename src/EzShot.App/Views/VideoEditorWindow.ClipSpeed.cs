@@ -9,7 +9,7 @@ namespace EzShot.App.Views;
 
 public sealed partial class VideoEditorWindow
 {
-    private Guid? _clipSpeedTarget;
+    private Guid[]? _clipSpeedTarget;
     private bool _updatingClipSpeed;
     private bool _clipSpeedPointerDown;
     private bool _clipSpeedPointerChanged;
@@ -30,22 +30,29 @@ public sealed partial class VideoEditorWindow
     private void RefreshClipSpeed()
     {
         RefreshClipDuration();
-        var clip = _editor.Project.Clips.FirstOrDefault(c => c.Id == _selectedClip);
-        var enabled = _ready && clip is not null && !HasMultiplePlacementSelection;
+        var ids = ClipPropertySelectionIds();
+        var clips = _editor.Project.Clips.Where(c => ids.Contains(c.Id)).ToArray();
+        var clip = clips.FirstOrDefault();
+        var enabled = _ready && clip is not null;
         ClipSpeedInput.IsEnabled = enabled;
         PlacementResetButton.IsEnabled = !HasMultiplePlacementSelection;
-        if (_clipSpeedTarget is { } target && target == clip?.Id && enabled) return;
+        if (_clipSpeedTarget is not null && enabled) return;
         _clipSpeedTarget = null;
         _updatingClipSpeed = true;
-        try { ClipSpeedInput.Value = clip?.PlaybackSpeed ?? 1; }
+        try
+        {
+            var values = clips.Select(c => c.PlaybackSpeed).Distinct().ToArray();
+            ClipSpeedInput.PlaceholderText = values.Length > 1 ? "여러 값" : "";
+            ClipSpeedInput.Value = values.Length > 1 ? double.NaN : values.FirstOrDefault();
+        }
         finally { _updatingClipSpeed = false; }
         UpdateClipSpeedTooltip(clip, clip?.PlaybackSpeed ?? 1);
     }
 
-    // 입력을 시작한 클립을 고정해 선택 변경 시 다른 클립의 배속이 바뀌지 않게 합니다.
+    // 입력을 시작한 조각 집합을 고정해 선택 변경 시 다른 조각의 배속이 바뀌지 않게 합니다.
     private void ClipSpeedInput_GotFocus(object sender, RoutedEventArgs args)
     {
-        if (_clipSpeedTarget is null && ClipSpeedInput.IsEnabled) _clipSpeedTarget = _selectedClip;
+        if (_clipSpeedTarget is null && ClipSpeedInput.IsEnabled) _clipSpeedTarget = ClipPropertySelectionIds();
     }
 
     // 직접 입력의 포커스 이탈은 마지막 값 한 번만 확정합니다.
@@ -56,19 +63,19 @@ public sealed partial class VideoEditorWindow
     {
         if (_updatingClipSpeed || !_ready) return;
         if (_clipSpeedPointerDown) _clipSpeedPointerChanged = true;
-        var clip = _editor.Project.Clips.FirstOrDefault(c => c.Id == (_clipSpeedTarget ?? _selectedClip));
+        var clip = _editor.Project.Clips.FirstOrDefault(c => c.Id == (_clipSpeedTarget?.FirstOrDefault() ?? _selectedClip));
         UpdateClipSpeedTooltip(clip, args.NewValue);
     }
 
     // 선택 배속의 예정 길이와 직접 입력·드래그 사용법을 도움말로 안내합니다.
     private void UpdateClipSpeedTooltip(VideoTimelineClip? clip, double speed)
     {
-        if (clip is null || HasMultiplePlacementSelection) { ToolTipService.SetToolTip(ClipSpeedInput, "클립 하나를 선택하세요"); return; }
+        if (clip is null) { ToolTipService.SetToolTip(ClipSpeedInput, "영상 조각을 선택하세요"); return; }
         if (!double.IsFinite(speed) || speed <= 0) { ToolTipService.SetToolTip(ClipSpeedInput, "0보다 큰 배속을 입력하세요"); return; }
         try
         {
             var duration = VideoTimelineLayout.GetClipDuration(_editor.Project, clip with { PlaybackSpeed = speed });
-            ToolTipService.SetToolTip(ClipSpeedInput, $"원본 대비 {speed * _editor.Project.Settings.PlaybackSpeed:0.###}배 · 길이 {VideoTimelineControl.FormatTime(duration.TotalSeconds)}\n같은 트랙의 뒤쪽 클립 자동 이동\n드래그: 오른쪽·위로 증가, 왼쪽·아래로 감소\n1을 입력하면 기본 배속으로 복원");
+            ToolTipService.SetToolTip(ClipSpeedInput, $"선택 영상 {ClipPropertySelectionIds().Length}개 · 효과 {(UsesTimelineSelection ? Timeline.Selection.SelectedEffectIds.Count : 0)}개 배속 제외\n원본 대비 {speed * _editor.Project.Settings.PlaybackSpeed:0.###}배 · 길이 {VideoTimelineControl.FormatTime(duration.TotalSeconds)}\n같은 트랙의 뒤쪽 클립 자동 이동\n드래그: 오른쪽·위로 증가, 왼쪽·아래로 감소\n1을 입력하면 기본 배속으로 복원");
         }
         catch (ArgumentException) { ToolTipService.SetToolTip(ClipSpeedInput, "표현 가능한 배속을 입력하세요"); }
     }
@@ -92,7 +99,7 @@ public sealed partial class VideoEditorWindow
     private void ClipSpeed_PointerPressed(object sender, PointerRoutedEventArgs args)
     {
         if (!args.GetCurrentPoint(ClipSpeedInput).Properties.IsLeftButtonPressed) return;
-        _clipSpeedTarget = _selectedClip;
+        _clipSpeedTarget = ClipPropertySelectionIds();
         _clipSpeedPointerDown = true;
         _clipSpeedPointerChanged = false;
     }
@@ -116,16 +123,17 @@ public sealed partial class VideoEditorWindow
         RefreshClipSpeed();
     }
 
-    // 원본 구간과 시작 시각을 보존하는 배속 명령을 저장·미리보기 경로에 연결합니다.
+    // 고정한 선택 집합의 배속과 같은 트랙 후속 이동을 한 번 저장하고 미리보기에 반영합니다.
     private async Task ApplyClipSpeedAsync()
     {
-        if (_updatingClipSpeed || _clipSpeedTarget is not { } id) return;
+        if (_updatingClipSpeed || _clipSpeedTarget is not { } ids) return;
         _clipSpeedTarget = null;
         _clipSpeedPointerDown = _clipSpeedPointerChanged = false;
-        if (!_ready || HasMultiplePlacementSelection || !_editor.Project.Clips.Any(c => c.Id == id)) { RefreshClipSpeed(); return; }
+        if (!_ready || ids.Length == 0 || ids.Any(id => !_editor.Project.Clips.Any(c => c.Id == id))) { RefreshClipSpeed(); return; }
         var focused = FocusManager.GetFocusedElement(EditorRoot.XamlRoot) as DependencyObject;
         var text = focused is TextBox input && IsInside(focused, ClipSpeedInput) ? input.Text : ClipSpeedInput.Text;
-        await RunEditAsync(() => _editor.SetClipPlaybackSpeed(id, RecordingPlaybackSpeedPolicy.Parse(text)));
+        if (string.IsNullOrWhiteSpace(text)) { RefreshClipSpeed(); return; }
+        await RunEditAsync(() => _editor.SetClipsPlaybackSpeed(ids, RecordingPlaybackSpeedPolicy.Parse(text)));
         RefreshClipSpeed();
     }
 

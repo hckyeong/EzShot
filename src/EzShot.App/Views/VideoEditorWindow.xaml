@@ -119,6 +119,7 @@
                     PointerCanceled="Composition_PointerCanceled" PointerCaptureLost="Composition_PointerCaptureLost" PointerWheelChanged="Composition_PointerWheelChanged">
                     <Canvas x:Name="CompositionStage" IsHitTestVisible="False">
                         <MediaPlayerElement x:Name="PlayerElement" AutoPlay="False" AreTransportControlsEnabled="False" Stretch="Fill"/>
+                        <Image x:Name="StillPreviewImage" Visibility="Collapsed" Stretch="Fill" IsHitTestVisible="False"/>
                         <Rectangle x:Name="CompositionFrozenBackdrop" Fill="Black" Visibility="Collapsed"/>
                         <Canvas x:Name="CompositionFrozen" Visibility="Collapsed"/>
                         <Canvas x:Name="InteractionSurface" Visibility="Collapsed" IsHitTestVisible="False">

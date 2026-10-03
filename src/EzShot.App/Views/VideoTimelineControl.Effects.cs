@@ -109,7 +109,7 @@ public sealed partial class VideoTimelineControl
                 var color = effect.Kind.ToString() is "Mosaic" or "Blur" ? Brush(35, 133, 139) : Brush(113, 73, 160);
                 var bar = AddRectangle(displayLeft, y + 4, width, EffectBarHeight, color);
                 bar.Opacity = effect.IsVisible && track.IsVisible ? 1 : .35;
-                if (_selectedEffect == effect.Id)
+                if (_explicitSelection ? Selection.SelectedEffectIds.Contains(effect.Id) : _selectedEffect == effect.Id)
                 {
                     bar.Stroke = Brush(220, 208, 255); bar.StrokeThickness = 2;
                     var handle = Math.Min(3, (end - x) / 3);
@@ -157,7 +157,7 @@ public sealed partial class VideoTimelineControl
             if (end <= x) continue;
             var bar = AddRectangle(x, y + 4, end - x, EffectBarHeight, Brush(113, 73, 160));
             bar.Opacity = active.Any(effect => effect.IsVisible && _project.EffectTracks.Any(track => track.Id == effect.TrackId && track.IsVisible)) ? 1 : .35;
-            if (active.Any(effect => effect.Id == _selectedEffect)) { bar.Stroke = Brush(220, 208, 255); bar.StrokeThickness = 2; }
+            if (active.Any(effect => _explicitSelection ? Selection.SelectedEffectIds.Contains(effect.Id) : effect.Id == _selectedEffect)) { bar.Stroke = Brush(220, 208, 255); bar.StrokeThickness = 2; }
             if (end - x > 24) AddLabel($"{active.Length}개", x + 4, y + 6, end - x - 8, EffectLabelSize);
         }
         AddRectangle(_scroll.HorizontalOffset, y, HeaderWidth, VideoTimelineRows.EffectRowHeight, Brush(43, 37, 50));
@@ -168,10 +168,13 @@ public sealed partial class VideoTimelineControl
     private VideoEffect? HitEffect(double seconds, double y, bool supplement = false)
     {
         var row = _rows.Hit(y - RulerHeight);
-        if (row < 0 || _rows.Items[row].Kind != VideoTimelineRowKind.Effect) return null;
+        if (row < 0 || _rows.Items[row].Kind == VideoTimelineRowKind.Video) return null;
+        if (_rows.Items[row].Kind == VideoTimelineRowKind.EffectSummary)
+            return _project.Effects.Where(effect => seconds >= effect.Start.TotalSeconds && seconds < effect.End.TotalSeconds)
+                .OrderBy(effect => _project.LayerOrder.ToList().IndexOf(effect.TrackId)).LastOrDefault();
         var track = _project.EffectTracks.First(track => track.Id == _rows.Items[row].TrackId);
         var effects = _project.Effects.Where(effect => effect.TrackId == track.Id).ToArray();
-        return effects.FirstOrDefault(effect => seconds >= effect.Start.TotalSeconds && seconds < effect.End.TotalSeconds)
+        return effects.LastOrDefault(effect => seconds >= effect.Start.TotalSeconds && seconds < effect.End.TotalSeconds)
             ?? (supplement ? effects.Where(effect => (effect.End - effect.Start).TotalSeconds * PixelsPerSecond < 6)
                 .OrderBy(effect => Math.Abs(seconds - (effect.Start + (effect.End - effect.Start) / 2).TotalSeconds))
                 .FirstOrDefault(effect => Math.Abs(seconds - (effect.Start + (effect.End - effect.Start) / 2).TotalSeconds) * PixelsPerSecond <= 3) : null);
@@ -184,11 +187,10 @@ public sealed partial class VideoTimelineControl
         if (_pressPoint.Y < RulerHeight || row < 0 || _rows.Items[row].Kind == VideoTimelineRowKind.Video) return false;
         if (_rows.Items[row].Kind == VideoTimelineRowKind.EffectSummary)
         {
-            e.Handled = true;
-            return true;
+            if (_pressPoint.X < HeaderWidth) { e.Handled = true; return true; }
         }
-        var track = _project.EffectTracks.First(track => track.Id == _rows.Items[row].TrackId);
-        if (_pressPoint.X < HeaderWidth)
+        var track = _project.EffectTracks.FirstOrDefault(track => track.Id == _rows.Items[row].TrackId);
+        if (_pressPoint.X < HeaderWidth && track is not null)
         {
             if (_pressPoint.X >= 110)
             {
@@ -215,9 +217,12 @@ public sealed partial class VideoTimelineControl
             var width = (effect.End - effect.Start).TotalSeconds * PixelsPerSecond;
             var offset = (seconds - effect.Start.TotalSeconds) * PixelsPerSecond;
             var handle = width >= 18 ? Math.Min(6, width / 3) : 0;
+            PressSelection(new(effect.Id, true));
+            if (SelectionCount > 1) handle = 0;
             _operation = handle > 0 && offset >= 0 && offset < handle ? "effect-trim-start"
                 : handle > 0 && offset <= width && offset > width - handle ? "effect-trim-end" : "effect-move";
-            Requested?.Invoke(this, new("effect-select", effect.Id, TimeSpan.FromSeconds(seconds)));
+            if (!Selection.SelectedEffectIds.Contains(effect.Id)) _operation = "selection-only";
+            else if (SelectionCount > 1) _operation = "group-move";
         }
         if (_canvas.CapturePointer(e.Pointer)) _pointerId = e.Pointer.PointerId;
         else CancelInteraction();

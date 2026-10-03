@@ -108,6 +108,7 @@ public sealed partial class VideoEditorWindow
                 PositionVisual(PlayerElement, bounds.X, bounds.Y, bounds.Width, bounds.Height);
         }
         CanvasSizeText.Text = !project.HasContent ? "빈 캔버스" : $"캔버스 {bounds.Width} × {bounds.Height} px";
+        RefreshStillPreviewTransform();
         RefreshInteractionTransform();
         foreach (var layer in _frozenLayers)
         {

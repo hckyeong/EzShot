@@ -139,11 +139,13 @@ internal sealed class VideoPreviewMemoryController : IDisposable
         _monitor?.Change(active ? 1000 : Timeout.Infinite, active ? 1000 : Timeout.Infinite);
     }
 
-    // 새 편집창의 프레임과 효과 생성 작업 공간을 함께 검증하고 화면 스레드 밖에서 확보합니다.
-    public async Task<IDisposable> RegisterSessionAsync(long frameBytes, bool hasAudio, CancellationToken token = default, long scratchBytes = 0)
+    // 필수 공간을 보호하되 같은 창이 이미 예약한 표시 공간은 신규 여유 요구에서 제외합니다.
+    public async Task<IDisposable> RegisterSessionAsync(long frameBytes, bool hasAudio, CancellationToken token = default,
+        long scratchBytes = 0, long retainedBytes = 0)
     {
         var audioBytes = hasAudio ? 128 * 1024 : 0;
         if (scratchBytes < 0 || scratchBytes > long.MaxValue - audioBytes) throw new ArgumentOutOfRangeException(nameof(scratchBytes));
+        if (retainedBytes < 0 || retainedBytes > scratchBytes) throw new ArgumentOutOfRangeException(nameof(retainedBytes));
         if (frameBytes <= 0 || frameBytes > (long.MaxValue - audioBytes - scratchBytes) / 4) throw new ArgumentOutOfRangeException(nameof(frameBytes));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         await _operations.WaitAsync(linked.Token).ConfigureAwait(false);
@@ -159,7 +161,7 @@ internal sealed class VideoPreviewMemoryController : IDisposable
                 if (required > Managed.LimitBytes - RequiredBytes()) throw new InvalidOperationException("설정한 RAM 예산으로 새 편집창의 필수 프레임 버퍼와 효과 작업 공간을 확보할 수 없습니다.");
                 id = ++_nextSession; _sessions.Add(id, (frameBytes, hasAudio, scratchBytes)); UpdateSessionBudgets(); UpdateMonitor();
             }
-            await Task.Run(async () => { ReclaimMemory(reclaim); await WaitForSpaceAsync(required, linked.Token).ConfigureAwait(false); }, linked.Token).ConfigureAwait(false);
+            await Task.Run(async () => { ReclaimMemory(reclaim); await WaitForSpaceAsync(required - retainedBytes, linked.Token).ConfigureAwait(false); }, linked.Token).ConfigureAwait(false);
             return new Session(this, id);
         }
         catch

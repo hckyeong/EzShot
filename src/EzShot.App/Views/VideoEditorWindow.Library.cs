@@ -167,6 +167,7 @@ public sealed partial class VideoEditorWindow
             await _thumbnailGate.WaitAsync(_lifetime.Token);
             try { await _library.DeleteAsync(item.Asset.Id, references, _lifetime.Token); }
             finally { _thumbnailGate.Release(); }
+            _previewFrameCache.InvalidateSource(item.Asset.Id);
             var index = VideoList.SelectedIndex;
             item.Thumbnail = null;
             ReloadAssetList();
@@ -193,6 +194,9 @@ public sealed partial class VideoEditorWindow
                 await new VideoProjectStore(Path.Combine(_workspaceRoot, "Projects", $"{_editor.Project.ProjectId:N}.json"))
                     .SaveAsync(_editor.Project, _lifetime.Token);
             _editor = new VideoTimelineEditor(VideoTimelineProject.Create());
+            Timeline.Selection.Clear();
+            _timelineSelectionHistory.Clear();
+            _previewFrameCache.Clear();
             _selectedClip = null;
             await CommitChangeAsync(true);
         }

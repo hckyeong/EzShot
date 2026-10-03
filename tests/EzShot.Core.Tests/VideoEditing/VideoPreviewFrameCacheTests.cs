@@ -5,6 +5,50 @@ namespace EzShot.Core.Tests.VideoEditing;
 
 public sealed class VideoPreviewFrameCacheTests
 {
+    // 같은 프레임 번호의 과거 버퍼를 먼저 회수해도 현재 완성 인덱스와 임대는 유지합니다.
+    [Fact]
+    public async Task PrefetchReclaimsHistoricalProtectedFrameBeforeCurrentFrame()
+    {
+        using var budget = new VideoPreviewMemoryBudget(64);
+        using var cache = new VideoPreviewFrameCache(budget);
+        var project = Project(); var old = Plan(project); cache.ApplyPlan(old);
+        cache.SetWindow(new(0, 100, 100));
+        cache.Publish(old.GetKey(0), (await cache.RentAsync(16, false, default))!).Dispose();
+        var current = Plan(project, "새 원본"); cache.ApplyPlan(current);
+        cache.Publish(current.GetKey(0), (await cache.RentAsync(16, false, default))!).Dispose();
+        Assert.True(cache.TryReclaimForPrefetch(16));
+        Assert.Equal(1, cache.Count);
+        Assert.True(cache.Contains(current.GetKey(0)));
+        Assert.Equal(1, cache.NextMissingFrame(0, 1));
+        Assert.Null(cache.TryAcquire(old.GetKey(0)));
+    }
+
+    // 프로필 왕복과 빈 프로젝트 복원은 같은 배열을 다시 활성화하고 원본 삭제만 영구 제거합니다.
+    [Fact]
+    public async Task ProfileUndoAndDeactivateReuseSameBufferUntilSourceInvalidation()
+    {
+        using var budget = new VideoPreviewMemoryBudget(128);
+        using var cache = new VideoPreviewFrameCache(budget);
+        var project = Project(); var plan = Plan(project); cache.ApplyPlan(plan);
+        var buffer = (await cache.RentAsync(16, false, CancellationToken.None))!;
+        cache.Publish(plan.GetKey(0), buffer).Dispose();
+        var other = new VideoPreviewRenderPlan(project, 1, 1, 2,
+            project.Clips.ToDictionary(c => c.AssetId, _ => "원본"));
+        cache.ApplyPlan(other);
+        Assert.Equal(0, cache.IndexPageCount);
+        Assert.Equal(16, budget.UsedBytes);
+        cache.Deactivate();
+        Assert.Empty(cache.GetSnapshot(-1)!.Ranges);
+        cache.ApplyPlan(plan);
+        using var reused = cache.TryAcquire(plan.GetKey(0));
+        Assert.NotNull(reused);
+        Assert.Same(buffer.Bytes, reused!.Buffer);
+        cache.InvalidateSource(project.Clips[0].AssetId);
+        Assert.False(cache.Contains(plan.GetKey(0)));
+        Assert.Equal(16, budget.UsedBytes);
+        reused.Dispose();
+    }
+
     // 실제 희소 페이지 한도에서는 선행 렌더만 쉬고 필수 프레임 임대와 종료 반환은 계속됩니다.
     [Fact]
     public async Task SparseMetadataLimitStopsPrefetchButStillSuppliesRequiredLease()
@@ -115,7 +159,9 @@ public sealed class VideoPreviewFrameCacheTests
         Assert.True(cache.Contains(before.GetKey(0)));
         Assert.False(cache.Contains(before.GetKey(40)));
         Assert.True(cache.Contains(before.GetKey(80)));
-        Assert.Equal(32, budget.UsedBytes);
+        Assert.Equal(48, budget.UsedBytes);
+        cache.ApplyPlan(before);
+        Assert.True(cache.Contains(before.GetKey(40)));
     }
 
     // 유휴 풀도 실제 예산을 점유하며 풀 상한과 캐시 종료 시 예약이 반환된다.
