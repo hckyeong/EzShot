@@ -17,6 +17,7 @@ public sealed record VideoTimelineExportOptions
     public VideoTimelineExportFormat Format { get; init; } = VideoTimelineExportFormat.Mp4;
     public double Scale { get; init; } = 1;
     public int? FrameRate { get; init; }
+    public int FrameRateDenominator { get; init; } = 1;
     public int VideoBitrate { get; init; } = 8_000_000;
     public int PaletteSize { get; init; } = 256;
 }
@@ -396,7 +397,9 @@ public sealed partial class VideoTimelineMediaService
         VideoTimelineEditor.Validate(project);
         if (!project.HasContent) throw new ArgumentException("내보낼 영상 또는 효과가 없습니다.");
         if (!Enum.IsDefined(options.Format) || !double.IsFinite(options.Scale) || options.Scale <= 0 || options.Scale > 4 ||
-            options.FrameRate is <= 0 or > 240 || options.VideoBitrate <= 0 || options.PaletteSize < 4 || options.PaletteSize > 256 ||
+            options.FrameRateDenominator <= 0 || (options.FrameRate is { } rate &&
+                ((double)rate / options.FrameRateDenominator < 1 || (double)rate / options.FrameRateDenominator > 240)) ||
+            options.VideoBitrate <= 0 || options.PaletteSize < 4 || options.PaletteSize > 256 ||
             project.Settings.Width * options.Scale > 8192 || project.Settings.Height * options.Scale > 8192)
             throw new ArgumentException("영상 내보내기 설정이 올바르지 않습니다.");
         var width = EvenDimension(project.Settings.Width * options.Scale);

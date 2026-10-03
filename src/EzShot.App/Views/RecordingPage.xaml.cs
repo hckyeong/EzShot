@@ -33,6 +33,7 @@ public sealed partial class RecordingPage : Page
     private TaskCompletionSource? _preparationFinished;
     private TaskCompletionSource? _stopFinished;
     private Microsoft.UI.Xaml.Window? _recordingOwner;
+    private AppWindow? _recordingOwnerAppWindow;
     private bool _isRecordingOwnerClosing;
 
     // 화면을 왕복해도 같은 녹화 상태를 사용하여 단축키의 중복 시작을 막습니다.
@@ -397,30 +398,40 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    // 실제 앱 종료 요청 동안 준비 취소와 녹화 파일 마무리가 끝날 때까지 창을 유지합니다.
+    // 이벤트를 등록한 창 객체를 보관해 메모리 회수 뒤에도 같은 객체에서 감시를 해제합니다.
     private void AttachRecordingOwner()
     {
-        _recordingOwner = AppServices.MainWindow;
-        if (_recordingOwner is not null)
-            _recordingOwner.AppWindow.Closing += RecordingOwner_Closing;
+        var owner = AppServices.MainWindow;
+        if (ReferenceEquals(_recordingOwner, owner) && _recordingOwnerAppWindow is not null) return;
+        DetachRecordingOwner();
+        if (owner is null) return;
+        _recordingOwner = owner;
+        _recordingOwnerAppWindow = owner.AppWindow;
+        _recordingOwnerAppWindow.Closing += RecordingOwner_Closing;
     }
 
-    // 녹화가 끝나면 소유 창의 종료 감시를 해제합니다.
+    // 등록 당시의 창 객체에서 감시를 해제한 뒤 소유 참조를 함께 비웁니다.
     private void DetachRecordingOwner()
     {
-        if (_recordingOwner is not null)
-            _recordingOwner.AppWindow.Closing -= RecordingOwner_Closing;
+        if (_recordingOwnerAppWindow is not null)
+            _recordingOwnerAppWindow.Closing -= RecordingOwner_Closing;
+        _recordingOwnerAppWindow = null;
         _recordingOwner = null;
     }
 
-    // 트레이로 숨기는 동작은 유지하고 실제 종료 때만 녹화 자원을 정리합니다.
+    // 실제 녹화 작업이 남은 경우에만 닫기를 보류하고 정리가 끝나면 소유 창을 닫습니다.
     private async void RecordingOwner_Closing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (args.Cancel) return;
+        if (args.Cancel || _recordingOwner is not { } owner || _recordingOwnerAppWindow is null) return;
+        if (_recordingSession is null &&
+            _preparationFinished?.Task.IsCompleted != false && _stopFinished?.Task.IsCompleted != false)
+        {
+            DetachRecordingOwner();
+            return;
+        }
         args.Cancel = true;
         if (_isRecordingOwnerClosing) return;
         _isRecordingOwnerClosing = true;
-        var owner = _recordingOwner;
         try
         {
             _recordingPreparation?.Cancel();
@@ -442,7 +453,7 @@ public sealed partial class RecordingPage : Page
             finally
             {
                 DetachRecordingOwner();
-                owner?.Close();
+                owner.Close();
             }
         }
     }

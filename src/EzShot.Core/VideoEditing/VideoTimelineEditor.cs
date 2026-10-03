@@ -241,6 +241,16 @@ public sealed partial class VideoTimelineEditor
         var replacements = placements.ToDictionary(p => p.Id);
         return Commit(Copy(placements: project.Placements.Select(p => replacements.GetValueOrDefault(p.Id, p)).ToArray()));
     }
+    // 원하는 출력 길이에서 클립 배속을 역산하고 기존 후속 이동·이력 규칙을 적용한다.
+    public bool SetClipDuration(Guid clipId, double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds <= 0 || seconds > TimeSpan.MaxValue.TotalSeconds)
+            throw new ArgumentException("목표 길이는 표현 가능한 0보다 큰 초 단위 값이어야 합니다.", nameof(seconds));
+        var clip = FindClip(clipId);
+        if (Math.Abs(VideoTimelineLayout.GetClipDuration(project, clip).TotalSeconds - seconds) < .0000001) return false;
+        return SetClipPlaybackSpeed(clipId, (clip.SourceOut - clip.SourceIn).TotalSeconds / seconds / project.Settings.PlaybackSpeed);
+    }
+
     // 선택 클립의 배속을 바꾸고 같은 트랙의 뒤쪽 간격을 유지하여 이동한다.
     public bool SetClipPlaybackSpeed(Guid clipId, double speed)
     {

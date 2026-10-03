@@ -68,8 +68,9 @@ internal sealed partial class VideoSmokeApplication
             Invoke(window, "PanelDivider_DragDelta", divider, new DragDeltaEventArgs(0, 10000));
             root.UpdateLayout();
             Check(Math.Abs(row.ActualHeight - row.MinHeight) < 2 && timeline.ActualHeight >= timeline.MinHeight - 1, "최소 타임라인 높이 제한이 적용되지 않았습니다.");
-            Check(Editor(window).Project == project && Get<long>(window, "_revision") == revision && Get<Guid?>(window, "_selectedClip") == selected,
-                "패널 조절이 편집본·배율·선택·저장 이력을 변경했습니다.");
+            Check(Editor(window).Project.Clips.SequenceEqual(project.Clips) && Editor(window).Project.Placements.SequenceEqual(project.Placements)
+                && Editor(window).Project.Playhead == project.Playhead && Get<Guid?>(window, "_selectedClip") == selected,
+                "창 맞춤 또는 패널 조절이 편집 내용·재생 위치·선택을 변경했습니다.");
             Check(!window.AppWindow.IsVisible, "패널 검사 창이 표시됐습니다.");
             CheckFocus();
             Record("최소 높이와 편집 상태 보존", new { timeline = timeline.ActualHeight, project.CompositionView, revision });

@@ -426,6 +426,15 @@ public sealed partial class VideoEditorWindow
         IReadOnlyDictionary<Guid, string> paths, IReadOnlyDictionary<Guid, VideoAsset> assets,
         VideoCompositionFrameSource frames, int width, int height)
     {
+        var plan = CreatePreviewRenderPlan(project, paths, assets, width, height, _previewQualityDivisor);
+        var coordinator = new VideoPreviewRenderCoordinator(plan, _previewFrameCache, frames.RenderIntoAsync, startPaused: true);
+        AttachInteractionCoordinator(coordinator);
+        return coordinator;
+    }
+    // 재생과 프록시 출력에 동일한 원본 버전·프레임 키를 사용합니다.
+    private static VideoPreviewRenderPlan CreatePreviewRenderPlan(VideoTimelineProject project,
+        IReadOnlyDictionary<Guid, string> paths, IReadOnlyDictionary<Guid, VideoAsset> assets, int width, int height, int divisor)
+    {
         var versions = paths.ToDictionary(pair => pair.Key, pair =>
         {
             var file = new FileInfo(pair.Value);
@@ -433,9 +442,7 @@ public sealed partial class VideoEditorWindow
             if (!file.Exists) throw new FileNotFoundException("미리보기 원본 파일이 없습니다.", file.FullName);
             return $"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{asset.FrameRateNumerator}/{asset.FrameRateDenominator}";
         });
-        var plan = new VideoPreviewRenderPlan(project, width, height, _previewQualityDivisor, versions);
-        var coordinator = new VideoPreviewRenderCoordinator(plan, _previewFrameCache, frames.RenderIntoAsync, startPaused: true);
-        AttachInteractionCoordinator(coordinator);
-        return coordinator;
+        return new VideoPreviewRenderPlan(project, width, height, divisor, versions);
     }
+
 }

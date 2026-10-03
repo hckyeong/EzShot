@@ -97,7 +97,7 @@ public sealed partial class VideoEditorWindow : Window
     // 초기 목록과 마지막 프로젝트를 불러오며 실패한 파일을 빈 프로젝트로 덮지 않습니다.
     public Task InitializeAsync() => _initialization ??= LoadWorkspaceAsync();
 
-    // 라이브러리와 프로젝트를 준비한 뒤 저장·편집 입력을 허용합니다.
+    // 저장된 프로젝트를 처음 불러올 때만 타임라인을 맞추고 저장·편집 입력을 허용합니다.
     private async Task LoadWorkspaceAsync()
     {
         try
@@ -110,7 +110,11 @@ public sealed partial class VideoEditorWindow : Window
             ReloadAssetList();
             RefreshEditor();
             StatusText.Text = "목록의 영상을 타임라인으로 끌어 놓으세요. 편집은 자동 저장됩니다.";
-            if (_editor.Project.HasContent) await RebuildProgramAsync();
+            if (_editor.Project.HasContent)
+            {
+                Timeline.FitToContent();
+                await RebuildProgramAsync();
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -245,8 +249,8 @@ public sealed partial class VideoEditorWindow : Window
     private void ZoomOut_Click(object sender, RoutedEventArgs e) => Timeline.SetZoom(Timeline.PixelsPerSecond / 1.25);
     // 재생 위치를 기준으로 시간축을 확대합니다.
     private void ZoomIn_Click(object sender, RoutedEventArgs e) => Timeline.SetZoom(Timeline.PixelsPerSecond * 1.25);
-    // 명시적인 전체 맞춤 요청에만 배율을 재계산합니다.
-    private void FitTimeline_Click(object sender, RoutedEventArgs e) => Timeline.SetZoom((Timeline.VisibleWidth - 35) / Math.Max(1, _editor.Duration.TotalSeconds), 0);
+    // 소스를 불러온 직후와 같은 전체 맞춤을 명시적인 버튼 요청으로 실행합니다.
+    private void FitTimeline_Click(object sender, RoutedEventArgs e) => Timeline.FitToContent();
     // Esc는 효과 조작·도구 해제와 자르기 종료를 우선하고 삭제·방향키는 기존 포커스 순서를 따릅니다.
     private void EditorRoot_KeyDown(object sender, KeyRoutedEventArgs e)
     {

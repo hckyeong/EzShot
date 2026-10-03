@@ -17,6 +17,7 @@ public sealed partial class VideoEditorWindow
     // 기존 숫자 드래그를 연결하고 값 변경과 최종 확정을 분리합니다.
     private void InitializeClipSpeed()
     {
+        InitializeClipDuration();
         ClipSpeedInput.Minimum = 0;
         ClipSpeedInput.Maximum = double.MaxValue;
         NumberBoxDragBehavior.Attach(ClipSpeedInput);
@@ -28,6 +29,7 @@ public sealed partial class VideoEditorWindow
     // 선택한 클립의 확정 배속을 표시하고 배속·원본 크기 입력의 사용 여부를 반영합니다.
     private void RefreshClipSpeed()
     {
+        RefreshClipDuration();
         var clip = _editor.Project.Clips.FirstOrDefault(c => c.Id == _selectedClip);
         var enabled = _ready && clip is not null && !HasMultiplePlacementSelection;
         ClipSpeedInput.IsEnabled = enabled;
