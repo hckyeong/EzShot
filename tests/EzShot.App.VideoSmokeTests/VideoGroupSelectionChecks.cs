@@ -24,7 +24,7 @@ internal sealed partial class VideoSmokeApplication
         var editorField = typeof(VideoEditorWindow).GetField("_editor", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var aspectField = typeof(VideoEditorWindow).GetField("_groupPreserveAspect", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var originalAspect = aspectField.GetValue(window);
-        var originalPosition = Player(window).PlaybackSession.Position;
+        var originalPosition = originalEditor.Project.Playhead;
         var originalPlaying = Player(window).PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
         var active = VideoTimelineLayout.GetActiveClips(before, before.Playhead).DistinctBy(c => c.PlacementId).ToArray();
         Check(active.Length >= 3, "그룹 검증에는 활성 영상 세 개가 필요합니다.");
@@ -121,14 +121,15 @@ internal sealed partial class VideoSmokeApplication
             await InvokeTask(window, "SaveProjectAsync");
             await InvokeTask(window, "RebuildProgramAsync");
             await UntilAsync(() => Get<bool>(window, "_previewReady") && Get<long>(window, "_savedRevision") == Get<long>(window, "_revision"), window);
-            Player(window).PlaybackSession.Position = originalPosition;
+            SetClipSpeedCheckField(window, "_pendingSeek", originalPosition);
+            await InvokeTask(window, "RequestStillFrameAsync", originalPosition, CancellationToken.None);
             Check(ReferenceEquals(Editor(window), originalEditor) && originalEditor.Project.Placements.SequenceEqual(before.Placements) &&
                 originalEditor.Project.Clips.SequenceEqual(before.Clips) && originalEditor.Project.CompositionView == before.CompositionView,
                 "그룹 검사 후 원래 편집기와 편집 상태가 복원되지 않았습니다.");
             var saved = await new VideoProjectStore(System.IO.Path.Combine(Program.Workspace, "current-project.json")).LoadAsync();
             Check(saved is not null && saved.Placements.SequenceEqual(before.Placements) && saved.Clips.SequenceEqual(before.Clips) &&
                 saved.CompositionView == before.CompositionView, "그룹 검사 후 원래 저장 상태가 복원되지 않았습니다.");
-            if (originalPlaying) Player(window).Play();
+            if (originalPlaying) Invoke(window, "StartPreparedPlayback");
         }
     }
 

@@ -56,6 +56,7 @@ public sealed partial class VideoEditorWindow : Window
         Timeline.AssetDuration = id => FindAsset(id)?.Duration;
         Timeline.AssetHasAudio = id => FindAsset(id)?.AudioKind is VideoAudioKind.Embedded or VideoAudioKind.Sidecar;
         Timeline.Requested += Timeline_Requested;
+        Timeline.SeekInteractionChanged += Timeline_SeekInteractionChanged;
         Timeline.TrimPreviewRequested += Timeline_TrimPreviewRequested;
         Timeline.ZoomChanged += Timeline_ZoomChanged;
         EditorRoot.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(EditorRoot_KeyDown), true);
@@ -348,6 +349,7 @@ public sealed partial class VideoEditorWindow : Window
         _previewTimer.Stop();
         _previewTimer.Tick -= PreviewTimer_Tick;
         Timeline.Requested -= Timeline_Requested;
+        Timeline.SeekInteractionChanged -= Timeline_SeekInteractionChanged;
         Timeline.TrimPreviewRequested -= Timeline_TrimPreviewRequested;
         CancelTrimPreview();
         Timeline.ZoomChanged -= Timeline_ZoomChanged;
@@ -373,6 +375,7 @@ public sealed partial class VideoEditorWindow : Window
             await _sourcePreviewTask.ConfigureAwait(false);
             await _programPreviewTask.ConfigureAwait(false);
             await _stillRequestTask.ConfigureAwait(false);
+            await _playbackStartTask.ConfigureAwait(false);
             await _effectDraftTask.ConfigureAwait(false);
             await _interactionReleaseTask.ConfigureAwait(false);
             _interactionSources?.Dispose();

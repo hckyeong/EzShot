@@ -57,7 +57,7 @@ public sealed partial class VideoEditorWindow
         _previewCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _previewCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _previewVersion++;
-        _playRequested = _playPresentationPending = false;
+        CancelPlaybackStart();
         _previewBuildError = null;
         _player.Pause();
         _player.Source = null;
@@ -92,8 +92,8 @@ public sealed partial class VideoEditorWindow
         if (!coordinator.Plan.HasSamePixels(plan) || _preparedDuration != VideoTimelineLayout.GetDuration(project) ||
             _preparedAudioKey != VideoTimelineMediaService.GetPlaybackAudioKey(project, assets)) return false;
         _player.Pause(); _playRequested = _playPresentationPending = false;
+        CancelPlaybackStart();
         _pendingSeek = project.Playhead;
-        if (_previewReady) _player.PlaybackSession.Position = ClampMediaPosition(_pendingSeek);
         PlayButton.Content = "재생";
         await RequestStillFrameAsync(_pendingSeek);
         RefreshComposition();
@@ -107,7 +107,7 @@ public sealed partial class VideoEditorWindow
         var previousPreparation = Task.WhenAll(_sourcePreviewTask, _programPreviewTask);
         try { if (await TryReuseProgramPreviewAsync()) return; }
         catch (Exception error) { if (!_closed) PreviewFailed(error.Message); return; }
-        if (_showingSource) _sourcePosition = _previewReady ? _player.PlaybackSession.Position : _pendingSeek;
+        if (_showingSource) _sourcePosition = CurrentPreviewPosition;
         _showingSource = false;
         var request = BeginPreview("편집본");
         var leases = new List<IDisposable>();
@@ -222,7 +222,7 @@ public sealed partial class VideoEditorWindow
         CancelEffectInteraction(); CancelEffectEyedropper(); _effectTool = null;
         Timeline.CancelInteraction();
         var oldAsset = _sourceAsset;
-        if (_showingSource) _sourcePosition = _previewReady ? _player.PlaybackSession.Position : _pendingSeek;
+        if (_showingSource) _sourcePosition = CurrentPreviewPosition;
         _sourceAsset = id;
         _showingSource = true;
         var request = BeginPreview($"원본 · {asset.Name}");
@@ -301,7 +301,7 @@ public sealed partial class VideoEditorWindow
         }
     }
 
-    // 배속이 반영된 소스를 정상 속도로 열고 출력 시각과 준비된 캐시 구간을 복원합니다.
+    // 소스 개방은 준비 상태만 갱신하고 정지 탐색 위치는 재생 시작 때 한 번 반영합니다.
     private void Player_MediaOpened(MediaPlayer sender, object args)
     {
         var version = Volatile.Read(ref _previewVersion);
@@ -310,8 +310,8 @@ public sealed partial class VideoEditorWindow
         {
             if (!IsCurrentPlaybackEvent(version, source)) return;
             _player.PlaybackSession.PlaybackRate = 1;
-            _player.PlaybackSession.Position = ClampMediaPosition(_pendingSeek);
             _previewReady = true;
+            HoldStoppedPlayback();
             UpdatePreviewCacheIndicator(force: true);
             _previewCompletion?.TrySetResult(true);
             PreviewBusy.IsActive = false;
@@ -342,8 +342,14 @@ public sealed partial class VideoEditorWindow
         var source = sender.Source;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!IsCurrentPlaybackEvent(version, source)) return;
+            if (!IsCurrentPlaybackEvent(version, source) || _stoppedPlaybackPause is not null || _playRequested) return;
             _playRequested = _playPresentationPending = false;
+            _pendingSeek = _player.PlaybackSession.Position;
+            if (!_showingSource)
+            {
+                _editor.SetViewState(_pendingSeek, Timeline.PixelsPerSecond);
+                Timeline.SetPlayhead(_pendingSeek);
+            }
             PlayButton.Content = "재생";
             _ = RequestStillFrameAsync(_player.PlaybackSession.Position);
             UpdateTimeText();
@@ -360,6 +366,7 @@ public sealed partial class VideoEditorWindow
         if (_closed) return;
         UpdatePreviewCacheIndicator();
         if (!_previewReady) return;
+        if (_stoppedPlaybackPause is not null || _playRequested) { UpdateTimeText(); return; }
         if (_playPresentationPending && _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing &&
             _player.PlaybackSession.Position > _playPresentationStart)
         {
@@ -382,37 +389,34 @@ public sealed partial class VideoEditorWindow
     // 별도 탐색 바 없이 원본 또는 편집본의 현재 시간과 전체 길이를 표시합니다.
     private void UpdateTimeText()
     {
-        var position = _showingSource ? (_previewReady ? _player.PlaybackSession.Position : _pendingSeek) : _editor.Project.Playhead;
+        var position = _showingSource ? CurrentPreviewPosition : _editor.Project.Playhead;
         var duration = _showingSource ? FindAsset(_sourceAsset ?? Guid.Empty)?.Duration ?? TimeSpan.Zero : _editor.Duration;
         TimeText.Text = $"{VideoTimelineControl.FormatTime(position.TotalSeconds)} / {VideoTimelineControl.FormatTime(duration.TotalSeconds)}";
     }
 
-    // 편집본과 재생기의 출력 시간축을 함께 탐색하고 이동한 컷의 선택 표시를 동기화합니다.
+    // 요청 시각과 선택을 먼저 갱신하고 네이티브 탐색 없이 최신 정지 프레임을 요청합니다.
     private async Task SeekProgramAsync(TimeSpan position)
     {
         if (HasActiveCanvasInteraction) return;
         _resumePreviewVersion = -1;
         _qualityResumeWanted = false;
-        _playRequested = _playPresentationPending = false;
+        CancelPlaybackStart();
         ClearEffectDraft();
         _editor.SetViewState(position < TimeSpan.Zero ? TimeSpan.Zero : position > _editor.Duration ? _editor.Duration : position,
             Timeline.PixelsPerSecond);
         _revision++;
         Timeline.SetPlayhead(_editor.Project.Playhead);
-        if (_showingSource) await RebuildProgramAsync();
-        else
-        {
-            _player.Pause();
-            _pendingSeek = _editor.Project.Playhead;
-            if (_previewReady) _player.PlaybackSession.Position = ClampMediaPosition(_pendingSeek);
-            await RequestStillFrameAsync(_pendingSeek);
-        }
+        _player.Pause();
         PlayButton.Content = "재생";
         SyncPlacementSelection();
         Timeline.SetSelectedPlacementIds(SelectedPlacementIds, _selectedClip);
         RefreshClipSpeed();
         UpdateTimeText();
+        if (_showingSource) { await RebuildProgramAsync(); return; }
+        _pendingSeek = _editor.Project.Playhead;
+        var request = RequestStillFrameAsync(_pendingSeek);
         RefreshComposition();
+        await request;
     }
 
     // 재생 상태와 마지막 위치를 반영해 재생·일시 정지를 전환합니다.
@@ -420,6 +424,13 @@ public sealed partial class VideoEditorWindow
     {
         if (HasActiveCanvasInteraction || _effectGesture is not null || _effectTextBox is not null || _effectEyedropper is not null) return;
         if (_trimPreviewWanted is not null) return;
+        if (_previewReady && _playRequested)
+        {
+            CancelPlaybackStart();
+            _ = RequestStillFrameAsync(_pendingSeek);
+            PlayButton.Content = "재생";
+            return;
+        }
         if (!_previewReady)
         {
             if (_frameCoordinator is null || _previewBuildError is not null) return;
@@ -446,9 +457,6 @@ public sealed partial class VideoEditorWindow
         }
         else
         {
-            if (_player.PlaybackSession.Position >= _player.PlaybackSession.NaturalDuration - TimeSpan.FromMilliseconds(5))
-                _player.PlaybackSession.Position = TimeSpan.Zero;
-            CancelStillRequest();
             StartPreparedPlayback();
         }
     }
@@ -472,16 +480,16 @@ public sealed partial class VideoEditorWindow
         if (!_ready || _trimPreviewWanted is not null) return;
         _resumePreviewVersion = -1;
         _qualityResumeWanted = false;
-        _playRequested = _playPresentationPending = false;
+        CancelPlaybackStart();
+        var currentPosition = CurrentPreviewPosition;
         _player.Pause();
         if (_showingSource && FindAsset(_sourceAsset ?? Guid.Empty) is { } asset)
         {
-            var position = (_previewReady ? _player.PlaybackSession.Position : _pendingSeek) +
+            var position = currentPosition +
                 TimeSpan.FromSeconds(direction * (double)asset.FrameRateDenominator / asset.FrameRateNumerator);
             _pendingSeek = TimeSpan.FromTicks(Math.Clamp(position.Ticks, 0, asset.Duration.Ticks));
-            if (_previewReady) _player.PlaybackSession.Position = ClampMediaPosition(_pendingSeek);
-            await RequestStillFrameAsync(_pendingSeek);
             PlayButton.Content = "재생"; UpdateTimeText();
+            await RequestStillFrameAsync(_pendingSeek);
         }
         else await SeekProgramAsync(_editor.Project.Playhead + TimeSpan.FromSeconds(direction *
             (double)_editor.Project.Settings.FrameRateDenominator / _editor.Project.Settings.FrameRateNumerator));
@@ -499,6 +507,7 @@ public sealed partial class VideoEditorWindow
         _previewReady = false;
         _playRequested = _playPresentationPending = false;
         _player.Pause();
+        HoldStoppedPlayback();
         PreviewBusy.IsActive = false;
         PreviewNotice.Text = $"미리보기를 준비하지 못했습니다. {message}";
         PreviewNoticePanel.Visibility = Visibility.Visible;
@@ -507,6 +516,7 @@ public sealed partial class VideoEditorWindow
     // 미디어와 캐시 표시를 닫고 원본 삭제가 비동기 사용권 해제까지 기다릴 수 있게 합니다.
     private void ReleasePreviewResources()
     {
+        CancelPlaybackStart();
         CancelStillRequest();
         _displayPreviewProject = null;
         _preparedAudioKey = null;
@@ -514,6 +524,7 @@ public sealed partial class VideoEditorWindow
         var playback = _playbackSource;
         if (playback is not null) playback.Failed -= PlaybackSource_Failed;
         playback?.Dispose(); _playbackSource = null;
+        ReleaseStoppedPlayback();
         var coordinator = _frameCoordinator;
         coordinator?.Dispose(); _frameCoordinator = null;
         var frames = _frameSource;

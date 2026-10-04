@@ -34,6 +34,9 @@ internal static class Program
     internal static bool TimelineSnappingOnly;
     internal static bool CpuPreviewEndOnly;
     internal static bool CpuPreviewBenchmarkOnly;
+    internal static bool SeekPreviewOnly;
+    internal static bool SeekPreviewBenchmarkOnly;
+    internal static bool SeekPreviewSteadyBenchmarkOnly;
 
     // 별도 작업 폴더에서 실제 제품의 숨김 WinUI 검사를 시작합니다.
     [STAThread]
@@ -51,6 +54,9 @@ internal static class Program
         TimelineSnappingOnly = args.Contains("--timeline-snapping-only");
         CpuPreviewEndOnly = args.Contains("--cpu-preview-end-only");
         CpuPreviewBenchmarkOnly = args.Contains("--cpu-preview-benchmark-only");
+        SeekPreviewOnly = args.Contains("--seek-preview-only");
+        SeekPreviewBenchmarkOnly = args.Contains("--seek-preview-benchmark-only");
+        SeekPreviewSteadyBenchmarkOnly = args.Contains("--seek-preview-steady-benchmark-only");
         Report = Path.GetFullPath(args[0]); Workspace = Path.GetFullPath(args[1]); Samples = Path.GetFullPath(args[2]);
         try
         {
@@ -102,6 +108,16 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         PreventTestWindowActivation(lifetime);
         try
         {
+            if (Program.SeekPreviewOnly)
+            {
+                await SeekPreviewChecksAsync(await SeedAsync());
+                return;
+            }
+            if (Program.SeekPreviewBenchmarkOnly || Program.SeekPreviewSteadyBenchmarkOnly)
+            {
+                await SeekPreviewBenchmarkAsync();
+                return;
+            }
             if (Program.TimelineSnappingOnly)
             {
                 await TimelineSnappingOnlyAsync(await SeedAsync());
@@ -754,17 +770,17 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
             : Get<TaskCompletionSource<bool>?>(window, "_previewCompletion")?.Task.IsCompletedSuccessfully == true;
     }
 
-    // 제품 탐색 경로에서 실제 완료 이벤트와 시간 매핑을 확인합니다.
+    // 정지 탐색은 재생기 이동 없이 논리 시각과 제출 프레임의 매핑으로 확인합니다.
     private static async Task SeekAsync(VideoEditorWindow window, TimeSpan position)
     {
         Program.Stage = "편집본 탐색";
-        var seeks = _seeks;
         var watch = Stopwatch.StartNew();
         await InvokeTask(window, "SeekProgramAsync", position);
-        await UntilAsync(() => _seeks > seeks, window);
+        var plan = Get<VideoPreviewRenderPlan>(Get<object>(window, "_frameCoordinator"), "_plan");
         var expected = position.TotalSeconds;
-        var actual = Player(window).PlaybackSession.Position.TotalSeconds;
-        Check(Math.Abs(actual - expected) <= .05, "재생기의 탐색 위치 매핑이 다릅니다.");
+        var actual = Editor(window).Project.Playhead.TotalSeconds;
+        Check(Math.Abs(actual - expected) <= .05 && Get<long>(window, "_stillPresentedFrame") ==
+            Math.Clamp(plan.FrameIndex(position), 0, plan.TotalFrames - 1), "정지 프레임의 탐색 위치 매핑이 다릅니다.");
         Record("탐색 완료", new { requested = position.TotalSeconds, expected, actual, milliseconds = watch.Elapsed.TotalMilliseconds });
     }
 

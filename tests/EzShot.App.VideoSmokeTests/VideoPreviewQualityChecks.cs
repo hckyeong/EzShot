@@ -17,7 +17,7 @@ internal sealed partial class VideoSmokeApplication
         var divisor = Get<int>(window, "_previewQualityDivisor");
         var wasSource = Get<bool>(window, "_showingSource");
         var sourceId = Get<Guid?>(window, "_sourceAsset");
-        var position = Player(window).PlaybackSession.Position;
+        var position = Get<TimeSpan>(window, "_pendingSeek");
         var sourcePosition = Get<TimeSpan>(window, "_sourcePosition");
         var selected = Get<HashSet<Guid>>(window, "_selectedPlacementIds").ToArray();
         var primaryField = typeof(VideoEditorWindow).GetField("_selectedClip", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -30,7 +30,7 @@ internal sealed partial class VideoSmokeApplication
             await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
             await SeekAsync(window, TimeSpan.FromSeconds(.75));
             var stable = editor.Project;
-            var stablePosition = Player(window).PlaybackSession.Position;
+            var stablePosition = editor.Project.Playhead;
             var anchor = (Point)Invoke(window, "WorldToScreen", -37d, 82d)!;
             foreach (var quality in new[] { 1, 2, 4, 8 })
             {
@@ -46,7 +46,7 @@ internal sealed partial class VideoSmokeApplication
                     editor.Project.Settings == stable.Settings && editor.Project.CompositionView == stable.CompositionView,
                     "미리보기 품질 변경이 편집 좌표·크기·보기 배율을 변경했습니다.");
                 Check((Point)Invoke(window, "WorldToScreen", -37d, 82d)! == anchor, "품질 변경 후 동일 세계 좌표의 화면 위치가 달라졌습니다.");
-                Check(Math.Abs((Player(window).PlaybackSession.Position - stablePosition).TotalSeconds) < .06 &&
+                Check(Math.Abs((Get<TimeSpan>(window, "_pendingSeek") - stablePosition).TotalSeconds) < .06 &&
                     Math.Abs((editor.Project.Playhead - stablePosition).TotalSeconds) < .06, "품질 변경이 정지 재생 시각을 보존하지 못했습니다.");
             }
 
@@ -56,9 +56,9 @@ internal sealed partial class VideoSmokeApplication
             var asset = (VideoAsset)Invoke(window, "FindAsset", assetId)!;
             await InvokeTask(window, "ShowSourceAsync", assetId);
             await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
-            Player(window).PlaybackSession.Position = TimeSpan.FromSeconds(.5);
-            await UntilAsync(() => Math.Abs(Player(window).PlaybackSession.Position.TotalSeconds - .5) < .06, window);
-            var sourceTime = Player(window).PlaybackSession.Position;
+            var sourceTime = TimeSpan.FromSeconds(.5);
+            SetClipSpeedCheckField(window, "_pendingSeek", sourceTime);
+            await InvokeTask(window, "RequestStillFrameAsync", sourceTime, CancellationToken.None);
             foreach (var quality in new[] { 1, 2, 4, 8 })
             {
                 var watch = Stopwatch.StartNew();
@@ -73,7 +73,7 @@ internal sealed partial class VideoSmokeApplication
                     sourceProject.Clips.Single().PlaybackSpeed == 1 && Player(window).PlaybackSession.PlaybackRate == 1,
                     "원본 품질 변경에 편집 배속이 적용됐습니다.");
                 Check(Math.Abs(Player(window).PlaybackSession.NaturalDuration.TotalSeconds - asset.Duration.TotalSeconds) < .06 &&
-                    Math.Abs((Player(window).PlaybackSession.Position - sourceTime).TotalSeconds) < .06,
+                    Math.Abs((Get<TimeSpan>(window, "_pendingSeek") - sourceTime).TotalSeconds) < .06,
                     "원본 품질 변경이 원본 길이나 재생 시각을 바꿨습니다.");
                 Check(Get<IReadOnlyDictionary<Guid, string>>(frames, "_paths")[assetId] == asset.VideoPath,
                     "원본 미리보기가 직접 원본 경로를 사용하지 않습니다.");
@@ -109,7 +109,8 @@ internal sealed partial class VideoSmokeApplication
             if (wasSource && sourceId is { } id) await InvokeTask(window, "ShowSourceAsync", id);
             else await InvokeTask(window, "RebuildProgramAsync");
             await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
-            Player(window).PlaybackSession.Position = position;
+            SetClipSpeedCheckField(window, "_pendingSeek", position);
+            await InvokeTask(window, "RequestStillFrameAsync", position, CancellationToken.None);
             typeof(VideoEditorWindow).GetField("_sourcePosition", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, sourcePosition);
             var ids = Get<HashSet<Guid>>(window, "_selectedPlacementIds");
             ids.Clear(); ids.UnionWith(selected); primaryField.SetValue(window, primary);
@@ -125,7 +126,7 @@ internal sealed partial class VideoSmokeApplication
         var editor = Editor(window);
         var before = editor.Project;
         await SeekAsync(window, TimeSpan.FromSeconds(.4));
-        Player(window).Play();
+        Invoke(window, "StartPreparedPlayback");
         await UntilAsync(() => Player(window).PlaybackSession.PlaybackState == MediaPlaybackState.Playing, window);
         var startPosition = Player(window).PlaybackSession.Position;
         var watch = Stopwatch.StartNew();
