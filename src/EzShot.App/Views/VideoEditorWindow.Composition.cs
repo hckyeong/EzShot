@@ -132,7 +132,8 @@ public sealed partial class VideoEditorWindow
         BeginGuideUpdate(CompositionGuides); _compositionGuideIndex = 0;
         try
         {
-        if (_showingSource) return;
+        if (_showingSource || (!HasActiveCanvasInteraction && _stillTargetFrame >= 0 && _stoppedPlaybackPause is not null &&
+            _frameCoordinator is { } coordinator && !IsLatestStillPresented(coordinator))) return;
         var project = HasActiveCanvasInteraction ? _interactionPresentedProject ?? _editor.Project : _editor.Project;
         var bounds = project.CanvasBounds;
         if (_placementGesture is not null)

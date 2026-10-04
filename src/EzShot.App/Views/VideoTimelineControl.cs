@@ -269,12 +269,14 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     // 취소 시 사각 선택의 주 선택·범위 기준을 복원하고 확정 전 이동 후보를 버립니다.
     public void CancelInteraction()
     {
+        var wasSeeking = _operation == "seek";
         if (_operation == "marquee" && _marqueeSnapshot is { } snapshot) { Selection.Restore(snapshot); NotifySelection(); }
         _marqueeSnapshot = null;
         _releaseSelection = null;
         var wasTrimming = _operation is "trim-start" or "trim-end";
         _interactionVersion++;
         _operation = null;
+        if (wasSeeking) SeekInteractionChanged?.Invoke(this, false);
         _pressedClip = null;
         _pressedEffect = null;
         _effectTargetTrackId = null;
@@ -560,6 +562,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         if (_pressPoint.Y < RulerHeight || IsPlayheadHit(_pressPoint))
         {
             _operation = "seek";
+            SeekInteractionChanged?.Invoke(this, true);
             RequestSeek(time);
         }
         else if (hit.Clip is null) BeginTimelineMarquee(pointer.Position);

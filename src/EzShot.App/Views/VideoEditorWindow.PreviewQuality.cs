@@ -73,7 +73,7 @@ public sealed partial class VideoEditorWindow
             if (_closed || request != _qualityRequest) return;
             _qualityTransitionPending = true;
             if (!_showingSource && _previewReady)
-                _editor.SetViewState(_player.PlaybackSession.Position > _editor.Duration ? _editor.Duration : _player.PlaybackSession.Position, Timeline.PixelsPerSecond);
+                _editor.SetViewState(CurrentPreviewPosition > _editor.Duration ? _editor.Duration : CurrentPreviewPosition, Timeline.PixelsPerSecond);
             _previewQualityDivisor = divisor;
             _previewFrameRateLimit = frameRateLimit;
             RefreshPreviewQualityInput();

@@ -13,6 +13,9 @@
     [switch] $TimelineSnappingOnly,
     [switch] $CpuPreviewEndOnly,
     [switch] $CpuPreviewBenchmarkOnly,
+    [switch] $SeekPreviewOnly,
+    [switch] $SeekPreviewBenchmarkOnly,
+    [switch] $SeekPreviewSteadyBenchmarkOnly,
     [string] $WorkspaceSource = '',
     [ValidateRange(30, 3600)][int] $TimeoutSeconds = 600,
     [string] $WindowsSdkPath = ''
@@ -135,6 +138,9 @@ try {
     if ($TimelineSnappingOnly) { $arguments += '--timeline-snapping-only' }
     if ($CpuPreviewEndOnly) { $arguments += '--cpu-preview-end-only' }
     if ($CpuPreviewBenchmarkOnly) { $arguments += '--cpu-preview-benchmark-only' }
+    if ($SeekPreviewOnly) { $arguments += '--seek-preview-only' }
+    if ($SeekPreviewBenchmarkOnly) { $arguments += '--seek-preview-benchmark-only' }
+    if ($SeekPreviewSteadyBenchmarkOnly) { $arguments += '--seek-preview-steady-benchmark-only' }
     $process = Start-Process -FilePath $executable -ArgumentList ($arguments -join ' ') -WorkingDirectory $runnerPath -WindowStyle Hidden -PassThru
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
         $running = Get-Process -Id $process.Id -ErrorAction SilentlyContinue

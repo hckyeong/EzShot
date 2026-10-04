@@ -52,14 +52,18 @@ public sealed partial class VideoEditorWindow
         }
     }
 
-    // 정지 시각은 그대로 유지하고 재생 중이면 현재 시각에서 멈춰 조작용 프레임과 공급 보류를 고정합니다.
+    // 예약 재생을 취소하고 현재 시각에서 조작용 프레임과 독립 공급 보류를 고정합니다.
     private CanvasInteraction BeginCanvasInteraction(bool panOnly = false)
     {
         if (_canvasInteraction is { Committed: false, Committing: false } current) return current;
         ClearEffectDraft();
         var wasPlaying = _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
         var position = wasPlaying ? _player.PlaybackSession.Position : _editor.Project.Playhead;
+        CancelPlaybackStart();
+        CancelStillRequest();
+        _pendingSeek = position;
         _player.Pause(); PlayButton.Content = "재생";
+        HoldStoppedPlayback();
         if (wasPlaying) _editor.SetViewState(position, _editor.Project.PixelsPerSecond);
         Timeline.SetPlayhead(_editor.Project.Playhead);
         var bounds = _editor.Project.CanvasBounds;

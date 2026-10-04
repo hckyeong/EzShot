@@ -27,6 +27,8 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
     private int _interactionPauses;
     private InteractionGeneration _interactionGeneration = new();
     private TaskCompletionSource? _interactionResumed;
+    private TaskCompletionSource? _seekStarted;
+    private long _seekFrame;
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public MediaStreamSource Source { get; }
@@ -46,6 +48,33 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
             if (VideoTime(_videoIndex) > _duration) _videoIndex = Math.Max(0, _videoIndex - 1);
             _startPosition = VideoTime(_videoIndex);
             _audioIndex = (long)decimal.Floor((decimal)_startPosition.Ticks * AudioRate / TimeSpan.TicksPerSecond);
+        }
+    }
+
+    // 정지 재생기의 최종 탐색을 등록하고 샘플 공급 재개 후 새 세대 또는 탐색 완료를 확인합니다.
+    internal async Task SeekWhilePausedAsync(TimeSpan position, Action requestSeek, Task nativeSeekCompleted, CancellationToken token)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_stateLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_interactionPauses == 0) throw new InvalidOperationException("탐색 전환에는 공급 보류가 필요합니다.");
+            _seekStarted?.TrySetCanceled();
+            _seekStarted = completion;
+            _seekFrame = (long)decimal.Round((decimal)Math.Clamp(position.Ticks, 0, _duration.Ticks) * _fpsNumerator /
+                ((decimal)TimeSpan.TicksPerSecond * _fpsDenominator), 0, MidpointRounding.AwayFromZero);
+        }
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            requestSeek();
+            var completed = await Task.WhenAny(completion.Task, nativeSeekCompleted).WaitAsync(token).ConfigureAwait(false);
+            await completed.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_stateLock)
+                if (ReferenceEquals(_seekStarted, completion)) _seekStarted = null;
         }
     }
 
@@ -205,6 +234,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
                 _generation = new CancellationTokenSource();
                 _version++;
                 args.Request.SetActualStartPosition(_startPosition);
+                if (_videoIndex == _seekFrame) _seekStarted?.TrySetResult();
             }
         }
         catch (Exception error) { ReportFailure(error); }
@@ -455,6 +485,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
         {
             if (_disposed || _failed) return;
             _failed = true;
+            _seekStarted?.TrySetException(error);
             generation = _generation;
             handler = Failed;
         }
@@ -486,6 +517,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _seekStarted?.TrySetCanceled(); _seekStarted = null;
             _version++;
             generation = _generation;
             interaction = _interactionGeneration;

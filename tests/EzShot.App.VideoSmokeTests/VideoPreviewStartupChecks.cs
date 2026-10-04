@@ -238,7 +238,8 @@ internal sealed partial class VideoSmokeApplication
                 "원본 준비 중 프레임 이동이 대기 시각 대신 재생기 0초를 사용하거나 예약 재생을 남겼습니다.");
             await InvokeTask(window, "ShowSourceAsync", asset.Id);
             await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
-            Check(Get<TimeSpan>(window, "_pendingSeek") == expected && Math.Abs((Player(window).PlaybackSession.Position - expected).TotalSeconds) < .06,
+            var sourcePlan = Get<VideoPreviewRenderPlan>(Get<object>(window, "_frameCoordinator"), "_plan");
+            Check(Get<TimeSpan>(window, "_pendingSeek") == expected && Get<long>(window, "_stillPresentedFrame") == sourcePlan.FrameIndex(expected),
                 "원본을 다시 준비할 때 최신 탐색 위치를 잃었습니다.");
             Record("준비 중 편집본·원본 탐색과 예약 재생 취소", new { pendingPosition = expected, verified = true });
         }

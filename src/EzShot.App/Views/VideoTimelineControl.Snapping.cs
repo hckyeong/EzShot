@@ -47,7 +47,9 @@ public sealed partial class VideoTimelineControl
         }
     }
 
-    // 탐색 시작·이동·해제에서 동일한 스냅 시각을 화면과 재생기에 전달합니다.
+    public event EventHandler<bool>? SeekInteractionChanged;
+
+    // 탐색 시작·이동·해제에서 동일한 스냅 시각을 화면과 정지 프레임 요청에 전달합니다.
     private void RequestSeek(double seconds)
     {
         var time = ResolveSeekTime(seconds);

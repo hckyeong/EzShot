@@ -13,6 +13,10 @@ public sealed partial class VideoEditorWindow
     private CancellationTokenSource? _stillCancellation;
     private Task _stillRequestTask = Task.CompletedTask;
     private long _stillRequestVersion;
+    private StillRequest? _stillPending;
+    private StillRequest? _stillActive;
+    private bool _stillPumpRunning;
+    private long _stillTargetFrame = -1;
     private long _stillPresentedFrame = -1;
     private int _stillPresentedPreviewVersion = -1;
     private WriteableBitmap? _stillBitmap;
@@ -24,70 +28,123 @@ public sealed partial class VideoEditorWindow
     private bool _playPresentationPending;
     private TimeSpan _playPresentationStart;
 
-    // 현재 시각 요청은 이전 탐색만 취소하고 종료 시 모든 반환 작업을 기다릴 수 있게 추적합니다.
-    private Task RequestStillFrameAsync(TimeSpan position, CancellationToken token = default)
+    private sealed record StillRequest(VideoPreviewRenderCoordinator Coordinator, VideoTimelineProject Project,
+        TimeSpan Position, int PreviewVersion, long Version, bool Source, CancellationToken Token)
     {
-        CancelStillRequest();
-        if (_closed || _frameCoordinator is not { } coordinator || _displayPreviewProject is not { } project)
-            return Task.CompletedTask;
-        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
-        _stillCancellation = cancellation;
-        var request = PresentStillFrameAsync(coordinator, project, position, _previewVersion,
-            _stillRequestVersion, _showingSource, cancellation);
-        _stillRequestTask = _stillRequestTask.IsCompleted ? request : Task.WhenAll(_stillRequestTask, request);
-        return request;
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    // 정지 프레임은 오디오와 재생기 개방을 기다리지 않고 동일 예산의 재사용 비트맵에 표시합니다.
-    private async Task PresentStillFrameAsync(VideoPreviewRenderCoordinator coordinator, VideoTimelineProject project,
-        TimeSpan position, int previewVersion, long requestVersion, bool source, CancellationTokenSource cancellation)
+    // 대기 요청은 최신 하나로 병합하고 완성 프레임은 진행 중 렌더와 관계없이 즉시 표시합니다.
+    private Task RequestStillFrameAsync(TimeSpan position, CancellationToken token = default)
+    {
+        if (_closed || token.IsCancellationRequested || _frameCoordinator is not { } coordinator || _displayPreviewProject is not { } project)
+            return Task.CompletedTask;
+        HoldStoppedPlayback();
+        HoldSeekPrefetch(coordinator);
+        coordinator.SetPosition(position);
+        var request = new StillRequest(coordinator, project, position, _previewVersion,
+            ++_stillRequestVersion, _showingSource, token);
+        _stillTargetFrame = Math.Clamp(coordinator.Plan.FrameIndex(position), 0, coordinator.Plan.TotalFrames - 1);
+        _stillPending?.Completion.TrySetResult();
+        _stillPending = null;
+        if (!token.IsCancellationRequested && _stillBitmap is { } bitmap &&
+            bitmap.PixelWidth == coordinator.Plan.Profile.Width && bitmap.PixelHeight == coordinator.Plan.Profile.Height)
+        {
+            using var cached = _previewFrameCache.TryAcquire(coordinator.Plan.GetKey(_stillTargetFrame));
+            if (cached is not null)
+            {
+                PresentStillFrame(request, cached);
+                ScheduleSeekPrefetchResume();
+                return Task.CompletedTask;
+            }
+        }
+        _stillPending = request;
+        if (_stillActive is { } active && _stillCancellation is { IsCancellationRequested: false } cancellation &&
+            (!ReferenceEquals(active.Coordinator, coordinator) || active.PreviewVersion != request.PreviewVersion ||
+             Math.Clamp(coordinator.Plan.FrameIndex(active.Position), 0, coordinator.Plan.TotalFrames - 1) != _stillTargetFrame))
+            cancellation.Cancel();
+        if (!_stillPumpRunning)
+        {
+            _stillPumpRunning = true;
+            _stillRequestTask = RunStillRequestsAsync();
+        }
+        return request.Completion.Task;
+    }
+
+    // 실행 요청의 완료·취소 이후 최신 슬롯만 읽어 작업과 완료 대기 체인이 쌓이지 않게 합니다.
+    private async Task RunStillRequestsAsync()
     {
         try
         {
-            var token = cancellation.Token;
-            coordinator.SetPosition(position);
-            using var pause = coordinator.AcquireInteractionPause();
-            using var frame = await coordinator.GetCurrentFrameAsync(position, token);
-            var profile = coordinator.Plan.Profile;
-            if (!IsCurrentStillRequest(coordinator, previewVersion, requestVersion, token)) return;
-            if (_stillBitmap is null || _stillBitmap.PixelWidth != profile.Width || _stillBitmap.PixelHeight != profile.Height)
+            await Task.Yield();
+            while (_stillPending is { } request)
             {
-                // 이전 표시 메모리를 반환한 뒤 새 해상도의 CPU·XAML·표시 복사 공간을 예산에 포함합니다.
-                ReleaseStillBitmap();
-                var reservation = await _previewMemoryController.Managed.ReserveAsync(checked(profile.FrameBytes * 3), token);
+                _stillPending = null;
+                _stillActive = request;
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(request.Token, _lifetime.Token);
+                _stillCancellation = cancellation;
                 try
                 {
-                    if (!IsCurrentStillRequest(coordinator, previewVersion, requestVersion, token)) return;
-                    _stillBitmap = new WriteableBitmap(profile.Width, profile.Height);
-                    _stillReservation = reservation;
-                    reservation = null;
+                    var token = cancellation.Token;
+                    using var frame = await request.Coordinator.GetCurrentFrameAsync(request.Position, token);
+                    if (!IsCurrentStillRequest(request.Coordinator, request.PreviewVersion, request.Version, token)) continue;
+                    var profile = request.Coordinator.Plan.Profile;
+                    if (_stillBitmap is null || _stillBitmap.PixelWidth != profile.Width || _stillBitmap.PixelHeight != profile.Height)
+                    {
+                        ReleaseStillBitmap();
+                        var reservation = await _previewMemoryController.Managed.ReserveAsync(checked(profile.FrameBytes * 3), token);
+                        try
+                        {
+                            if (!IsCurrentStillRequest(request.Coordinator, request.PreviewVersion, request.Version, token)) continue;
+                            _stillBitmap = new WriteableBitmap(profile.Width, profile.Height);
+                            _stillReservation = reservation;
+                            reservation = null;
+                        }
+                        finally { reservation?.Dispose(); }
+                    }
+                    PresentStillFrame(request, frame);
                 }
-                finally { reservation?.Dispose(); }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    if (IsCurrentStillRequest(request.Coordinator, request.PreviewVersion, request.Version, cancellation.Token)) PreviewFailed(error.Message);
+                }
+                finally
+                {
+                    if (ReferenceEquals(_stillCancellation, cancellation)) _stillCancellation = null;
+                    _stillActive = null;
+                    request.Completion.TrySetResult();
+                }
             }
-            using (var stream = _stillBitmap.PixelBuffer.AsStream()) stream.Write(frame.Pixels.Span);
-            _stillBitmap.Invalidate();
-            _stillBounds = project.CanvasBounds;
-            _stillIsSource = source;
-            _stillPresentedFrame = Math.Clamp(coordinator.Plan.FrameIndex(position), 0, coordinator.Plan.TotalFrames - 1);
-            _stillPresentedPreviewVersion = previewVersion;
-            StillPreviewImage.Source = _stillBitmap;
-            StillPreviewImage.Visibility = Visibility.Visible;
-            RefreshStillPreviewTransform();
-            PreviewBusy.IsActive = false;
-            PreviewNoticePanel.Visibility = Visibility.Collapsed;
-            UpdatePreviewCacheIndicator(force: true);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error)
-        {
-            if (IsCurrentStillRequest(coordinator, previewVersion, requestVersion, cancellation.Token)) PreviewFailed(error.Message);
         }
         finally
         {
-            if (ReferenceEquals(_stillCancellation, cancellation)) _stillCancellation = null;
-            cancellation.Dispose();
+            _stillPumpRunning = false;
+            ScheduleSeekPrefetchResume();
         }
     }
+
+    // 비트맵과 해당 시각의 선택 가이드를 같은 UI 갱신으로 제출합니다.
+    private void PresentStillFrame(StillRequest request, VideoPreviewFrameLease frame)
+    {
+        using (var stream = _stillBitmap!.PixelBuffer.AsStream()) stream.Write(frame.Pixels.Span);
+        _stillBitmap.Invalidate();
+        _stillBounds = request.Project.CanvasBounds;
+        _stillIsSource = request.Source;
+        _stillPresentedFrame = Math.Clamp(request.Coordinator.Plan.FrameIndex(request.Position), 0, request.Coordinator.Plan.TotalFrames - 1);
+        _stillPresentedPreviewVersion = request.PreviewVersion;
+        StillPreviewImage.Source = _stillBitmap;
+        StillPreviewImage.Visibility = Visibility.Visible;
+        RefreshComposition();
+        PreviewBusy.IsActive = false;
+        PreviewNoticePanel.Visibility = Visibility.Collapsed;
+        UpdatePreviewCacheIndicator(force: true);
+    }
+
+    // 새 위치의 가이드를 이전 영상 위에 그리지 않도록 최신 프레임 제출 여부를 확인합니다.
+    private bool IsLatestStillPresented(VideoPreviewRenderCoordinator coordinator) =>
+        ReferenceEquals(coordinator, _frameCoordinator) && _stillPresentedPreviewVersion == _previewVersion &&
+        _stillPresentedFrame == _stillTargetFrame && _stillTargetFrame >= 0;
 
     // 소스·세대·탐색 번호를 모두 확인해 늦은 응답이 최신 화면을 덮지 못하게 합니다.
     private bool IsCurrentStillRequest(VideoPreviewRenderCoordinator coordinator, int previewVersion, long requestVersion,
@@ -120,12 +177,15 @@ public sealed partial class VideoEditorWindow
         }
     }
 
-    // 새 탐색이 오면 현재 화면은 유지하고 미완료 요청의 결과만 폐기합니다.
+    // 세션·재생 전환 시 작업과 대기를 취소하되 표시된 비트맵은 유지합니다.
     private void CancelStillRequest()
     {
         _stillRequestVersion++;
         _stillCancellation?.Cancel();
         _stillCancellation = null;
+        _stillPending?.Completion.TrySetResult(); _stillPending = null;
+        _stillTargetFrame = -1;
+        ReleaseSeekPrefetch();
     }
 
     // 프레임 표시 객체와 예산 예약을 함께 반환합니다.
@@ -152,7 +212,10 @@ public sealed partial class VideoEditorWindow
     // 창 종료나 빈 프로젝트 전환 뒤에는 표시 메모리와 예약 재생을 남기지 않습니다.
     private void DisposeStillPreview()
     {
+        CancelPlaybackStart();
         CancelStillRequest();
+        ReleaseStoppedPlayback();
+        if (_seekIdleTimer is not null) _seekIdleTimer.Tick -= SeekIdleTimer_Tick;
         ReleaseStillBitmap();
         _playRequested = _playPresentationPending = false;
     }
@@ -161,10 +224,11 @@ public sealed partial class VideoEditorWindow
     private void StartPreparedPlayback()
     {
         if (_closed || !_previewReady) return;
-        _playRequested = false;
-        _playPresentationStart = _player.PlaybackSession.Position;
-        _playPresentationPending = true;
-        _player.Play();
-        PlayButton.Content = "정지";
+        CancelPlaybackStart();
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _playbackStartCancellation = cancellation;
+        _playRequested = true;
+        PlayButton.Content = "재생 대기 취소";
+        _playbackStartTask = StartPreparedPlaybackAsync(cancellation);
     }
 }

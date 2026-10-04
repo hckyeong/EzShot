@@ -208,7 +208,8 @@ public sealed partial class VideoEditorWindow
         BeginGuideUpdate(EffectGuides); _effectHandleIndex = 0;
         try
         {
-        if (_closed || _showingSource) return;
+        if (_closed || _showingSource || (!HasActiveCanvasInteraction && _stillTargetFrame >= 0 && _stoppedPlaybackPause is not null &&
+            _frameCoordinator is { } coordinator && !IsLatestStillPresented(coordinator))) return;
         var effect = _effectGesture?.Current ?? _textEffect ?? SelectedEffect();
         if (effect is not null && HasActiveCanvasInteraction)
             effect = (_interactionPresentedProject ?? _editor.Project).Effects.FirstOrDefault(item => item.Id == effect.Id);

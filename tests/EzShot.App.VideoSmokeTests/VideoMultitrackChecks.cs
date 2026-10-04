@@ -145,8 +145,8 @@ internal sealed partial class VideoSmokeApplication
         await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
         Check(Math.Abs(Player(window).PlaybackSession.NaturalDuration.TotalSeconds - Editor(window).Duration.TotalSeconds) < .1, "실제 미리보기 길이가 프로젝트와 다릅니다.");
         await SeekAsync(window, TimeSpan.FromSeconds(.4));
-        var before = Player(window).PlaybackSession.Position;
-        Player(window).Play();
+        var before = Editor(window).Project.Playhead;
+        Invoke(window, "StartPreparedPlayback");
         try { await UntilAsync(() => Player(window).PlaybackSession.Position > before + TimeSpan.FromSeconds(.15), window); }
         finally { Player(window).Pause(); }
         await SeekAsync(window, TimeSpan.FromSeconds(3.2));
