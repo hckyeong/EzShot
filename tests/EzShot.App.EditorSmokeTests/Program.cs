@@ -81,7 +81,7 @@ internal sealed partial class SmokeApplication : EzShot.App.App
         lifetime.AppWindow.Hide();
         try
         {
-            Check(ImageEditorUiCatalog.Tools.Count == 30, "도구 카탈로그가 30개가 아닙니다.");
+            Check(ImageEditorUiCatalog.Tools.Count == 33, "도구 카탈로그가 33개가 아닙니다.");
             await WithWindow("스포이드/픽셀·배율·알파", EyedropperPixels);
             await WithWindow("스포이드/도구·선택 주석·이력", EyedropperTool);
             await WithWindow("스포이드/배경·그라데이션·효과", EyedropperColorInputs);
@@ -111,6 +111,15 @@ internal sealed partial class SmokeApplication : EzShot.App.App
             await WithWindow("숫자입력/선 굵기", (window, session) => CommonNumberInput(window, session, false));
             await WithWindow("숫자입력/글자 크기", (window, session) => CommonNumberInput(window, session, true));
             await WithWindow("텍스트/직접 여러 줄 입력", InlineText);
+            await WithWindow("사진 편집 추가/텍스트 크기 재편집", SelectedTextFontResize);
+            await WithWindow("사진 편집 추가/창 크기 화면 맞춤", ImageWindowResizeFit);
+            await WithWindow("픽셀 선택/사각형과 자유 변형", PixelSelectionRectangle);
+            await WithWindow("픽셀 선택/올가미 취소와 수명", PixelSelectionLasso);
+            await WithWindow("채우기/스포이드와 선택 영역", BucketFillAndEyedropper);
+            await WithWindow("채우기/변형 픽셀 삭제", DeletePixelSelection);
+            await WithWindow("영역 클립보드/변형 없이 삭제", DeleteUntransformedSelection);
+            await WithWindow("영역 클립보드/복사와 붙여넣기", PixelSelectionClipboard);
+            await WithWindow("영역 클립보드/실패와 수명", PixelClipboardLifetime);
             await WithWindow("목록 이미지 합성", CaptureListImageDrop);
             foreach (var zoom in new[] { .1d, .25d, 1d, 2d })
                 await WithWindow($"이미지 이동 최적화/{zoom}", (window, session) => OptimizedImageMove(window, session, zoom));
@@ -167,7 +176,7 @@ internal sealed partial class SmokeApplication : EzShot.App.App
         }
     }
 
-    // 실제 드래그 처리 경로에서 배율별 삽입·확장·취소와 기록 전환 방지를 확인합니다.
+    // 실제 드래그 경로에서 배율별 삽입·자동 확장·축소와 단일 이력 및 기록 전환 방지를 확인합니다.
     private static async Task CaptureListImageDrop(ImageEditorWindow window, ShareXEditorSession session)
     {
         var original = session.RenderPng();
@@ -246,6 +255,32 @@ internal sealed partial class SmokeApplication : EzShot.App.App
             session.Undo();
             Check(session.Width == 320 && session.Height == 240 && session.Core.Annotations.Count == 1, "이동 한 번의 취소가 다릅니다.");
         });
+        await Step(window, session, "확장 사진 안쪽 이동 준비", () =>
+        {
+            session.Redo();
+            Check(session.Width == 360 && session.Height == 260, "축소 전 확장 상태가 다릅니다.");
+            Check((bool)Invoke(window, "BeginImageMove", session.Core.SelectedAnnotation!.Id, new SKPoint(0, 0))!, "축소 드래그 시작 실패");
+        });
+        await CenterDropTestPoint(window, new SKPoint(40, 20));
+        await Step(window, session, "사진 바운드 축소 미리보기와 확정", () =>
+        {
+            var surface = (FrameworkElement)Field(window, "ImageSurface")!;
+            var viewer = (ScrollViewer)Field(window, "EditorScrollViewer")!;
+            var point = surface.TransformToVisual(viewer).TransformPoint(new Point(10, 5));
+            Invoke(window, "UpdateImageDrop", point);
+            var outline = (Border)Field(window, "_dropOutline")!;
+            Check(Math.Abs(outline.Width - 80) < .01 && Math.Abs(outline.Height - 60) < .01,
+                "축소 예정 가이드가 현재 사진 바운드와 다릅니다.");
+            Check(session.Width == 360 && session.Height == 260, "축소 미리보기가 실제 캔버스를 변경했습니다.");
+            Invoke(window, "CompleteImageDrop");
+            Check(session.Width == 320 && session.Height == 240, "안쪽 이동 후 자동 여백이 제거되지 않았습니다.");
+            Check(Math.Abs((double)Field(window, "_imageZoom")! - .25) < .0001, "자동 축소가 표시 배율을 변경했습니다.");
+            var fitted = session.RenderPng();
+            session.Undo();
+            Check(session.Width == 360 && session.Height == 260, "축소 취소가 이전 캔버스를 복원하지 못했습니다.");
+            session.Redo();
+            CheckPixels(fitted, session.RenderPng());
+        });
         await Step(window, session, "현재 목록 항목 재클릭", () =>
         {
             var list = (ListView)Field(window, "RecentCaptureListView")!;
@@ -297,11 +332,24 @@ internal sealed partial class SmokeApplication : EzShot.App.App
         await Queue(() => ((ScrollViewer)Field(window, "EditorScrollViewer")!).UpdateLayout());
     }
 
-    // 실제 UI 도구 선택과 버튼 명령을 통해 전체 카탈로그를 순회합니다.
+    // 픽셀 영역 도구와 기존 주석·효과 도구의 실제 화면 진입 경로를 순회합니다.
     private static async Task Basic(ImageEditorWindow window, ShareXEditorSession session, string id)
     {
         await Step(window, session, "도구 선택", () => Invoke(window, "SelectEditorUiTool", id));
-        if (id == "Image")
+        if (id is "MarqueeSelection" or "LassoSelection")
+            await Step(window, session, "픽셀 영역 선택", () =>
+            {
+                Invoke(window, "TryBeginPixelPointer", new SKPoint(30,30));
+                Invoke(window, "UpdatePixelPointer", new SKPoint(160,30));
+                Invoke(window, "CompletePixelPointer", new SKPoint(160,110));
+                Check(Field(window, "_pixelSelection") is not null, "픽셀 영역 선택이 생성되지 않았습니다.");
+            });
+        else if (id == "BucketFill")
+        {
+            await (Task<bool>)Invoke(window,"ApplyBucketFillAsync",new SKPoint(30,30))!;
+            await Step(window,session,"클릭 채우기",()=>Check(session.HasChanges,"채우기가 적용되지 않았습니다."));
+        }
+        else if (id == "Image")
             await Step(window, session, "합성 이미지 직접 삽입", () => session.InsertImage(CreatePng()));
         else if (Transforms.Contains(id) || ImageEditorUiCatalog.IsEffectTool(id))
             await Command(window, session, id);

@@ -1,4 +1,5 @@
 using SkiaSharp;
+using EzShot.App.Services;
 using EzShot.ImageEditing.ShareX;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -79,7 +80,7 @@ public sealed partial class ImageEditorWindow
         return true;
     }
 
-    // 엔진의 활성 도구와 해당 속성 및 효과 설정을 표시합니다.
+    // 픽셀 변형을 확정하고 선택·영역·채우기 도구 사이에서는 선택 경계를 유지합니다.
     private void SelectEditorUiTool(string id)
     {
         if (_isEffectApplying) return;
@@ -90,7 +91,12 @@ public sealed partial class ImageEditorWindow
             return;
         }
 
+        try { CommitPixelTransform(); }
+        catch (Exception ex) { EditorStatusText.Text = $"픽셀 변형을 먼저 확정하거나 취소하세요. {ex.Message}"; return; }
+        var pixelSelection = id is "Select" or "MarqueeSelection" or "LassoSelection" or "BucketFill" ? _pixelSelection : null;
         CancelPointerInteraction();
+        _pixelSelection = pixelSelection;
+        UpdatePixelSelectionActions();
         _selectedUiToolId = definition.Id;
         _propertyToolId = definition.Id;
         _session?.SelectTool(id);
@@ -114,7 +120,7 @@ public sealed partial class ImageEditorWindow
 
         SelectToolButton.IsChecked = _selectedUiToolId == DefaultUiToolId;
         var selectedTool = ImageEditorUiCatalog.FindTool(_selectedUiToolId);
-        foreach (var button in new[] { DrawGroupButton, AnnotationGroupButton, EmphasisGroupButton, TransformGroupButton, EffectsGroupButton })
+        foreach (var button in new[] { PixelSelectionGroupButton, DrawGroupButton, AnnotationGroupButton, EmphasisGroupButton, TransformGroupButton, EffectsGroupButton })
         {
             var isSelected = selectedTool is { IsPinned: false } && Equals(button.Tag, selectedTool.GroupId);
             button.Background = CreateBrush(isSelected ? "#075985" : "#303030");
@@ -134,9 +140,9 @@ public sealed partial class ImageEditorWindow
         }
     }
 
-    // 시각 트리 밖에 있는 다섯 분류 메뉴를 명시적으로 반환합니다.
+    // 시각 트리 밖에 있는 영역 선택과 기존 도구 분류 메뉴를 반환합니다.
     private IReadOnlyList<MenuFlyout> GetEditorToolMenus() =>
-        [DrawingToolMenu, AnnotationToolMenu, EmphasisToolMenu, TransformToolMenu, EffectsToolMenu];
+        [PixelSelectionToolMenu, DrawingToolMenu, AnnotationToolMenu, EmphasisToolMenu, TransformToolMenu, EffectsToolMenu];
 
     // 이전 색상 추출을 취소하고 일반 도구는 상단, 배경·효과는 오른쪽에 입력을 구성합니다.
     private void UpdateEditorUiProperties(ImageEditorUiToolDefinition definition)
@@ -240,6 +246,12 @@ public sealed partial class ImageEditorWindow
                 AddUiChoice("background", "배경", ["단색", "그라데이션", "투명"]);
                 AddUiColor("color", "배경색", "#FFFFFFFF");
                 AddUiColor("color2", "보조 색상", "#FFFFFFFF");
+                break;
+            case "BucketFill":
+                AddUiColor("color", "채우기 색", "#FFFFFFFF");
+                AddUiNumber("tolerance", "색상 허용 범위", 32, 0, 255);
+                AddUiNumber("opacity", "불투명도 (%)", 100, 0, 100);
+                AddUiChoice("region", "범위", ["인접 영역", "같은 색 전체"]);
                 break;
             case "Padding":
                 AddUiNumber("padding", "여백 (px)", 24, 0, 512);
@@ -494,8 +506,8 @@ public sealed partial class ImageEditorWindow
         FocusEditorRootForKeyboardShortcuts();
     }
 
-    // 기존 선택의 이동·크기 조절을 우선하고 빈 곳의 텍스트 입력과 가운데 버튼 이동을 처리합니다.
-    private void ImageSurface_UiPointerPressed(object sender, PointerRoutedEventArgs e)
+    // 채우기·Alt 스포이드·픽셀 선택을 우선 전달하고 일반 객체와 가운데 버튼 이동을 처리합니다.
+    private async void ImageSurface_UiPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (IsEventSourceWithinElement(e.OriginalSource, CanvasResizeLayer)) return;
         if (IsEventSourceWithinElement(e.OriginalSource, InlineTextEditor) || _isEffectApplying || EditorEffectPanel.Visibility == Visibility.Visible) return;
@@ -511,6 +523,19 @@ public sealed partial class ImageEditorWindow
             if (_session is not null && OriginalViewButton.IsChecked != true)
             {
                 _lastPointerPoint = MapPointerToImagePoint(point.Position);
+                if (_selectedUiToolId == "BucketFill" && _pixelTransform is null)
+                {
+                    e.Handled = true;
+                    if ((GetAsyncKeyState(0x12) & KeyStatePressed) != 0) SampleBucketFillColor(point.Position);
+                    else await ApplyBucketFillAsync(_lastPointerPoint);
+                    return;
+                }
+                if (TryBeginPixelPointer(_lastPointerPoint))
+                {
+                    if (_pixelSelecting || _pixelTransformDragging) ImageSurface.CapturePointer(e.Pointer);
+                    e.Handled = true;
+                    return;
+                }
                 if (ShouldBeginInlineTextEdit(_lastPointerPoint))
                 {
                     BeginInlineTextEdit(_lastPointerPoint);
@@ -529,12 +554,13 @@ public sealed partial class ImageEditorWindow
         e.Handled = true;
     }
 
-    // 원본 보기 진입은 미확정 이동과 표시 캐시를 정리하고 원본 바이트로 비교합니다.
+    // 원본 보기 진입은 미확정 픽셀 변형·이동을 취소하고 원본 바이트로 비교합니다.
     private void OriginalViewButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isEffectApplying) return;
         if (OriginalViewButton.IsChecked == true)
         {
+            CancelPixelSelection();
             CancelImageDrop();
             ClearImageMoveDisplayCache();
             CancelPointerInteraction();
@@ -576,7 +602,7 @@ public sealed partial class ImageEditorWindow
         ApplyInitialFitZoom();
     }
 
-    // 기록 변경과 표시 배율에 맞춰 이미지 정보와 보기 버튼 상태를 갱신합니다.
+    // 기록·배율·미확정 픽셀 변형에 맞춰 정보와 보기·이력 버튼 상태를 갱신합니다.
     private void UpdateEditorUiImageState()
     {
         if (!_isEditorUiInitialized)
@@ -593,8 +619,8 @@ public sealed partial class ImageEditorWindow
         FitImageButton.IsEnabled = hasImage;
         OriginalViewButton.IsEnabled = hasImage && !_isEffectApplying;
         ResetEditButton.IsEnabled = !_isEffectApplying && _session?.HasChanges == true;
-        UndoButton.IsEnabled = !_isEffectApplying && _session?.CanUndo == true;
-        RedoButton.IsEnabled = !_isEffectApplying && _session?.CanRedo == true;
+        UndoButton.IsEnabled = !_isEffectApplying && (_pixelTransform is not null || _session?.CanUndo == true);
+        RedoButton.IsEnabled = !_isEffectApplying && _pixelTransform is null && _session?.CanRedo == true;
         CropApplyButton.IsEnabled = !_isEffectApplying && _session is not null;
         OriginalPreviewImage.Width = ImageSurface.Width;
         OriginalPreviewImage.Height = ImageSurface.Height;
@@ -623,7 +649,7 @@ public sealed partial class ImageEditorWindow
         UpdateEditorUiImageState();
     }
 
-    // 스포이드·인라인 입력·팝업의 취소를 우선하고 기존 Esc 종료와 편집 단축키를 처리합니다.
+    // 입력·팝업을 우선하고 영역 삭제·복사·붙여넣기와 기존 Esc 종료 및 편집 명령을 처리합니다.
     private async void EditorUiRoot_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (HandleEyedropperKey(e)) return;
@@ -632,6 +658,10 @@ public sealed partial class ImageEditorWindow
         if ((_dropActive || _captureDragOwner is not null) && e.Key == VirtualKey.Escape) { CancelImageDrop(); e.Handled = true; return; }
         if (IsEventSourceWithinElement(e.OriginalSource, InlineTextEditor) || _inlineTextSession is not null) return;
         if (_isEffectApplying && e.Key != VirtualKey.Escape) return;
+        if (_isEffectApplying && _selectedUiToolId == "BucketFill" && e.Key == VirtualKey.Escape)
+        {
+            _effectCancellation?.Cancel(); e.Handled = true; return;
+        }
         if (e.Key == VirtualKey.Escape && TryCloseOpenEditorSelectionPopup(e))
         {
             e.Handled = true;
@@ -648,6 +678,13 @@ public sealed partial class ImageEditorWindow
             e.Handled = true;
             CloseEditorEffectPanel();
             FocusEditorRootForKeyboardShortcuts();
+            return;
+        }
+
+        if (!IsUiPropertyInput(e.OriginalSource) && !IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView) &&
+            HandlePixelSelectionKey(e.Key, IsControlPressed(), (GetAsyncKeyState(0x10) & KeyStatePressed) != 0))
+        {
+            e.Handled = true;
             return;
         }
 
@@ -691,7 +728,8 @@ public sealed partial class ImageEditorWindow
         else if (IsControlPressed() && e.Key == VirtualKey.C)
         {
             e.Handled = true;
-            await CopyCurrentEditAsync();
+            bool entireImage = (GetAsyncKeyState(0x10) & KeyStatePressed) != 0 || IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView);
+            await CopyImageFromShortcutToAsync(entireImage, AppServices.Clipboard.CopyPngAsync);
         }
         else if (IsControlPressed() && e.Key is VirtualKey.Z or VirtualKey.Y)
         {
@@ -700,7 +738,7 @@ public sealed partial class ImageEditorWindow
             if (e.Key == VirtualKey.Z) _session?.Undo(); else _session?.Redo();
         }
         else if (IsControlPressed() && e.Key == VirtualKey.D) { e.Handled = true; CancelPointerInteraction(); _session?.DuplicateSelected(); }
-        else if (IsControlPressed() && e.Key == VirtualKey.V) { e.Handled = true; CancelPointerInteraction(); _session?.Paste(); }
+        else if (IsControlPressed() && e.Key == VirtualKey.V) { e.Handled = true; await PasteImageFromAsync(AppServices.Clipboard.ReadImageAsync); }
         else if (e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down && !_pointerActive && !_dropActive && !IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView) && _session?.Core.SelectedAnnotation is not null)
         {
             var step = (GetAsyncKeyState(0x10) & KeyStatePressed) != 0 ? 10 : 1;

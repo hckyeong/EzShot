@@ -48,6 +48,7 @@ internal class EditorMemento : IDisposable
     /// Optional full canvas bitmap (for destructive operations like crop/cutout)
     /// </summary>
     public SKBitmap? Canvas { get; private set; }
+    internal SKRect? SourceContentBounds { get; }
 
     /// <summary>
     /// ISSUE-010 fix: ID of the selected annotation at this state (for undo/redo selection restoration)
@@ -75,12 +76,15 @@ internal class EditorMemento : IDisposable
     /// <param name="canvasSize">Canvas size</param>
     /// <param name="canvas">Optional canvas bitmap for destructive operations</param>
     /// <param name="selectedAnnotationId">Optional selected annotation ID for selection restoration</param>
-    public EditorMemento(List<Annotation> annotations, SKSize canvasSize, SKBitmap? canvas = null, Guid? selectedAnnotationId = null)
+    // 캔버스와 함께 원본 영역을 보관하여 자동 확장·축소의 원점까지 복원합니다.
+    public EditorMemento(List<Annotation> annotations, SKSize canvasSize, SKBitmap? canvas = null, Guid? selectedAnnotationId = null,
+        SKRect? sourceContentBounds = null)
     {
         Annotations = annotations;
         CanvasSize = canvasSize;
         Canvas = canvas;
         SelectedAnnotationId = selectedAnnotationId;
+        SourceContentBounds = sourceContentBounds;
     }
 
     // 복원 시 독립 복제를 보장하므로 이 스냅샷이 소유한 모든 비관리 자원을 해제합니다.

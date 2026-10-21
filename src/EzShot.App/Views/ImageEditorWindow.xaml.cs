@@ -53,6 +53,7 @@ public sealed partial class ImageEditorWindow : Window
     private Point _scrollPanStartPoint;
     private double _scrollPanStartHorizontalOffset, _scrollPanStartVerticalOffset;
     private double _imageZoom = 1d;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _imageWindowFitTimer;
     private int _imageLoadVersion, _sourcePixelWidth, _sourcePixelHeight;
     private Task _sourceImageLoadTask = Task.CompletedTask;
     private string _currentColor = "#E5484D";
@@ -616,6 +617,7 @@ public sealed partial class ImageEditorWindow : Window
         _sourceImageLoadTask = LoadSourceImageAsync(item, loadVersion);
     }
 
+    // 현재 표시 영역에 이미지 전체가 들어오는 배율로 맞추고 스크롤 위치를 초기화합니다.
     private void ApplyInitialFitZoom()
     {
         if (_sourcePixelWidth <= 0 || _sourcePixelHeight <= 0)
@@ -632,7 +634,7 @@ public sealed partial class ImageEditorWindow : Window
         EditorScrollViewer.ChangeView(0, 0, null, true);
     }
 
-    // 이미지 표시 배율과 엔진의 화면 기준 선택 허용 범위를 함께 갱신합니다.
+    // 이미지·텍스트·픽셀 변형의 표시 배율과 엔진의 화면 기준 선택 허용 범위를 갱신합니다.
     private void ApplyImageSurfaceZoom(double zoom)
     {
         if (_sourcePixelWidth <= 0 || _sourcePixelHeight <= 0)
@@ -648,6 +650,8 @@ public sealed partial class ImageEditorWindow : Window
         SourceImage.Height = ImageSurface.Height;
         UpdateDrawingDisplayTransform();
         UpdateAnnotationDisplayTransform();
+        UpdateInlineTextLayout();
+        UpdatePixelTransformDisplay();
         UpdateEditorUiImageState();
         DrawSelectionHandles();
     }
@@ -656,6 +660,12 @@ public sealed partial class ImageEditorWindow : Window
     private void ImageEditorWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        if (_imageWindowFitTimer is not null)
+        {
+            _imageWindowFitTimer.Stop();
+            _imageWindowFitTimer.Tick -= ImageWindowFitTimer_Tick;
+            _imageWindowFitTimer = null;
+        }
         DisposeSession();
         Closed -= ImageEditorWindow_Closed;
         _historyChanges.CollectionChanged -= HistoryItems_CollectionChanged;

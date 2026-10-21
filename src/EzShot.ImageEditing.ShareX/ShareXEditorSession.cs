@@ -107,7 +107,7 @@ public sealed partial class ShareXEditorSession : IDisposable
         }
     }
 
-    // 옵션과 선택 띠를 동기화하고 선택된 동일 종류 주석의 변경을 한 단계 이력으로 기록합니다.
+    // 선택 속성과 글자 크기에 맞춘 텍스트 경계를 함께 갱신하고 한 단계 이력으로 기록합니다.
     public void SetOption(string key, object value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -134,7 +134,15 @@ public sealed partial class ShareXEditorSession : IDisposable
             {
                 ValidateAnnotationInteraction();
                 _annotationInputDepth++;
-                try { Core.ChangeSelectedAnnotation(ApplyOptions); }
+                try
+                {
+                    Core.ChangeSelectedAnnotation(annotation =>
+                    {
+                        ApplyOptions(annotation);
+                        if (annotation is TextAnnotation text && key is "fontSize" or "Text.fontFamily")
+                            ShareXSceneRenderer.FitTextBounds(text);
+                    });
+                }
                 catch { ClearAnnotationInteraction(); throw; }
                 finally { _annotationInputDepth--; }
             }
@@ -215,7 +223,7 @@ public sealed partial class ShareXEditorSession : IDisposable
         }
     }
 
-    // 표시 가능한 새 효과만 이력으로 완료하고 영역 변형은 사용자 확정 전까지 보관합니다.
+    // 효과와 이미지 자동 맞춤을 한 단계로 확정하고 영역 변형은 사용자 확정 전까지 보관합니다.
     public void PointerReleased(SKPoint point)
     {
         lock (_gate)
@@ -246,7 +254,9 @@ public sealed partial class ShareXEditorSession : IDisposable
             bool stamp = pending is NumberAnnotation or ImageAnnotation;
             if (pending is EmojiAnnotation or CursorAnnotation || stamp && pending != null && _last == _pressed)
                 _last = pending.EndPoint = new SKPoint(_pressed.X + Number(ToolId + ".size", 48), _pressed.Y + Number(ToolId + ".size", 48));
-            Core.CompleteHostInteraction(pending?.EndPoint ?? _last, hasText || stamp || _last != _pressed);
+            _pointerActive = false;
+            if (pending != null || !CompleteImageCanvasFit())
+                Core.CompleteHostInteraction(pending?.EndPoint ?? _last, hasText || stamp || _last != _pressed);
             if (pending == null && previewAnnotation != null) Core.RefreshHostAnnotationEffect(previewAnnotation);
             _pointerActive = false;
             SyncSelectionOptions();
@@ -484,8 +494,16 @@ public sealed partial class ShareXEditorSession : IDisposable
         }
     }
 
-    // 선택 주석을 원본 삭제 및 번호 재정렬 규칙으로 삭제합니다.
-    public void DeleteSelected() { lock (_gate) { CancelInteraction(); Core.DeleteSelected(); } }
+    // 선택 이미지 삭제는 남은 사진 영역으로 캔버스를 맞추고 다른 주석은 기존 규칙으로 삭제합니다.
+    public void DeleteSelected()
+    {
+        lock (_gate)
+        {
+            CancelInteraction();
+            if (Core.SelectedAnnotation is ImageAnnotation image) ComposeImage(null, image.Id);
+            else Core.DeleteSelected();
+        }
+    }
 
     // 선택 주석을 복제하여 독립 편집 가능한 항목을 만듭니다.
     public void DuplicateSelected() { lock (_gate) { if (CopySelected()) Paste(); } }
@@ -745,7 +763,7 @@ public sealed partial class ShareXEditorSession : IDisposable
     }
 
     // 디코딩과 확대 명령에 공통으로 적용할 최대 이미지 화소 수를 검증합니다.
-    private static void ValidatePixelDimensions(long width, long height)
+    internal static void ValidatePixelDimensions(long width, long height)
     {
         if (width <= 0 || height <= 0 || width > int.MaxValue || height > int.MaxValue || width * height > 64_000_000)
             throw new ArgumentOutOfRangeException(nameof(width), "이미지는 최대 6,400만 화소까지 지원합니다.");
@@ -762,6 +780,7 @@ public sealed partial class ShareXEditorSession : IDisposable
             "Blur.strength" => (1, 100), "Pixelate.blockSize" => (2, 100), "Magnify.scale" => (1, 10),
             "Spotlight.darkness" or "AutoCrop.tolerance" or "Shadow.blur" or "Shadow.opacity" => (0, 100),
             "Padding.padding" => (0, 512), "RoundedCorners.radius" => (0, 256),
+            "BucketFill.tolerance" => (0, 255), "BucketFill.opacity" => (0, 100),
             "Resize.width" or "Resize.height" or "CanvasSize.width" or "CanvasSize.height" => (1, 32768),
             _ => null
         };

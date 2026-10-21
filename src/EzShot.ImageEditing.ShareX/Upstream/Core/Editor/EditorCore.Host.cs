@@ -43,8 +43,9 @@ public partial class EditorCore
         return ActiveTool == EditorTool.Select ? HitTest(point) as ImageAnnotation : null;
     }
 
-    // 준비된 캔버스와 주석의 소유권을 받아 검증 후 한 번의 이력 및 알림으로 교체합니다.
-    internal void CommitHostImageComposition(SKBitmap? canvas, List<Annotation> annotations, Guid selectedId)
+    // 준비한 원본 영역·캔버스·주석을 검증한 뒤 입력 전 상태를 한 번의 이력으로 교체합니다.
+    internal void CommitHostImageComposition(SKBitmap? canvas, List<Annotation> annotations, Guid? selectedId,
+        SKRect? sourceContentBounds = null)
     {
         try
         {
@@ -55,8 +56,7 @@ public partial class EditorCore
                 if (annotation is BaseEffectAnnotation effect) effect.UpdateEffect(source);
             }
             _annotations.EnsureCapacity(annotations.Count);
-            if (canvas != null) _history.CreateCanvasMemento();
-            else _history.CreateAnnotationsMemento(force: true);
+            CreateHostCompositionMemento(canvas != null);
         }
         catch
         {
@@ -65,6 +65,7 @@ public partial class EditorCore
             throw;
         }
 
+        AbandonHostInteraction();
         DisposeAnnotations();
         _annotations.AddRange(annotations);
         if (canvas != null)
@@ -73,11 +74,39 @@ public partial class EditorCore
             SourceImage = canvas;
             CanvasSize = new SKSize(canvas.Width, canvas.Height);
         }
-        _selectedAnnotation = _annotations.First(annotation => annotation.Id == selectedId);
+        if (sourceContentBounds is { } contentBounds) SourceContentBounds = contentBounds;
+        _selectedAnnotation = _annotations.FirstOrDefault(annotation => annotation.Id == selectedId);
         SyncNumberCounterFromAnnotations();
         MarkContentChanged();
         if (canvas != null) ImageChanged?.Invoke();
         HistoryChanged?.Invoke();
+    }
+
+    // 크기 조절 중의 자동 맞춤도 조작 시작 전 주석을 캔버스와 함께 한 단계로 기록합니다.
+    private void CreateHostCompositionMemento(bool canvasChanged)
+    {
+        var current = _hostInteractionBefore == null ? null : _annotations.ToArray();
+        var selection = _selectedAnnotation;
+        try
+        {
+            if (current != null)
+            {
+                _annotations.Clear();
+                _annotations.AddRange(_hostInteractionBefore!);
+                _selectedAnnotation = _annotations.FirstOrDefault(annotation => annotation.Id == _hostSelectedBefore);
+            }
+            if (canvasChanged) _history.CreateCanvasMemento();
+            else _history.CreateAnnotationsMemento(force: true);
+        }
+        finally
+        {
+            if (current != null)
+            {
+                _annotations.Clear();
+                _annotations.AddRange(current);
+                _selectedAnnotation = selection;
+            }
+        }
     }
 
     // 호스트 화면 배율을 검증하여 핸들과 본문의 논리 화면 적중 거리에 적용합니다.

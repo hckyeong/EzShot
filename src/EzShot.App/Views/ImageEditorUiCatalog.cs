@@ -14,6 +14,7 @@ public static class ImageEditorUiCatalog
     public static IReadOnlyList<ImageEditorUiGroupDefinition> Groups { get; } =
         Array.AsReadOnly(new ImageEditorUiGroupDefinition[]
         {
+            new("PixelSelection", "영역 선택"),
             new("Drawing", "그리기"),
             new("Annotation", "주석·삽입"),
             new("Emphasis", "강조·가리기"),
@@ -25,6 +26,8 @@ public static class ImageEditorUiCatalog
         Array.AsReadOnly(new ImageEditorUiToolDefinition[]
         {
             new("Select", "선택", "Drawing", true, "편집할 항목을 선택합니다.", false, false, false),
+            new("MarqueeSelection", "사각형 선택", "PixelSelection", false, "영역 선택 → Delete 삭제 · Ctrl+C 복사 · Ctrl+V 붙여넣기 · Ctrl+T 변형 · Esc 취소", false, false, false),
+            new("LassoSelection", "올가미 선택", "PixelSelection", false, "자유롭게 영역 선택 → Delete 삭제 · Ctrl+C 복사 · Ctrl+V 붙여넣기 · Ctrl+T 변형 · Esc 취소", false, false, false),
             new("Pen", "펜", "Drawing", false, "자유롭게 선을 그립니다.", true, true, false),
             new("Rectangle", "사각형", "Drawing", false, "사각형을 그립니다.", true, true, false),
             new("Ellipse", "원형", "Drawing", false, "원이나 타원을 그립니다.", true, true, false),
@@ -50,6 +53,7 @@ public static class ImageEditorUiCatalog
             new("CanvasSize", "캔버스 크기", "Transform", false, "이미지가 놓이는 캔버스 크기를 바꿉니다.", false, false, false),
             new("AutoCrop", "자동 자르기", "Transform", false, "이미지 가장자리의 불필요한 여백을 자릅니다.", false, false, false),
             new("Background", "배경", "Effects", false, "이미지 뒤에 배경을 추가합니다.", false, false, false),
+            new("BucketFill", "채우기", "Effects", false, "클릭한 곳의 비슷한 색 채우기 · Alt+클릭 색상 추출 · G 채우기 도구 · Esc 선택 모드", false, false, false),
             new("Padding", "여백", "Effects", false, "이미지 둘레에 여백을 더합니다.", false, false, false),
             new("RoundedCorners", "둥근 모서리", "Effects", false, "이미지 모서리를 둥글게 만듭니다.", false, false, false),
             new("Shadow", "그림자", "Effects", false, "이미지에 그림자를 더합니다.", false, false, false),
@@ -60,9 +64,9 @@ public static class ImageEditorUiCatalog
     public static ImageEditorUiToolDefinition? FindTool(string? id) =>
         Tools.FirstOrDefault(tool => string.Equals(tool.Id, id, StringComparison.Ordinal));
 
-    // 배경·효과 그룹에 속한 화면 도구인지 확인합니다.
+    // 오른쪽 패널에서 적용하는 효과만 분류하고 캔버스를 클릭하는 페인트통은 제외합니다.
     public static bool IsEffectTool(string? id) =>
-        string.Equals(FindTool(id)?.GroupId, "Effects", StringComparison.Ordinal);
+        id != "BucketFill" && string.Equals(FindTool(id)?.GroupId, "Effects", StringComparison.Ordinal);
 
     // 선택 도구의 중복 표시를 제외한 그룹 메뉴 목록을 반환합니다.
     public static IReadOnlyList<ImageEditorUiToolDefinition> GetToolsForGroup(string groupId) =>

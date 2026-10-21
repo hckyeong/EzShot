@@ -33,7 +33,15 @@ public sealed partial class ImageEditorWindow
             SpeechBalloonAnnotation balloon => balloon.Text,
             _ => string.Empty
         };
-        InlineTextEditor.FontSize = Math.Clamp(GetSelectedTextSize() * _imageZoom, 12, 100);
+        var fontSize = selected switch
+        {
+            TextAnnotation text => text.FontSize,
+            SpeechBalloonAnnotation balloon => balloon.FontSize,
+            _ => GetSelectedTextSize()
+        };
+        _synchronizingSelection = true;
+        try { TextSizeNumberBox.Value = fontSize; }
+        finally { _synchronizingSelection = false; }
         var family = selected switch
         {
             TextAnnotation text => text.FontFamily,
@@ -43,12 +51,34 @@ public sealed partial class ImageEditorWindow
         var bold = selected switch { TextAnnotation text => text.IsBold, SpeechBalloonAnnotation balloon => balloon.IsBold, _ => false };
         InlineTextEditor.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(family);
         InlineTextEditor.FontWeight = bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
-        Canvas.SetLeft(InlineTextEditor, Math.Max(0, position.X * _imageZoom));
-        Canvas.SetTop(InlineTextEditor, Math.Max(0, position.Y * _imageZoom));
+        UpdateInlineTextLayout();
         InlineTextEditor.Visibility = Visibility.Visible;
         InlineTextEditor.Focus(FocusState.Programmatic);
         InlineTextEditor.SelectAll();
         EditorStatusText.Text = "이미지에 직접 입력하세요. Enter로 확정, Shift+Enter로 줄바꿈, Esc로 취소합니다.";
+    }
+
+    // 배율이 달라져도 입력 중인 텍스트의 원본 위치와 글자 크기를 따라 표시합니다.
+    private void UpdateInlineTextLayout()
+    {
+        if (_inlineTextSession is null) return;
+        InlineTextEditor.FontSize = Math.Clamp(GetSelectedTextSize() * _imageZoom, 12, 100);
+        Canvas.SetLeft(InlineTextEditor, Math.Max(0, _inlineTextPosition.X * _imageZoom));
+        Canvas.SetTop(InlineTextEditor, Math.Max(0, _inlineTextPosition.Y * _imageZoom));
+    }
+
+    // 속성 입력으로 이동할 때 내용을 확정한 텍스트를 선택해 글자 크기를 계속 수정할 수 있게 합니다.
+    private void CompleteInlineTextForPropertyInput()
+    {
+        if (_inlineTextSession is not { } session || _inlineComposing || _completingInlineText) return;
+        var id = _inlineAnnotationId;
+        var count = session.Core.Annotations.Count;
+        CompleteInlineTextEdit();
+        if (!ReferenceEquals(session, _session) || _isClosed) return;
+        var annotation = id is not null
+            ? session.Core.Annotations.FirstOrDefault(item => item.Id == id)
+            : session.Core.Annotations.Count == count + 1 ? session.Core.Annotations.Last() : null;
+        if (annotation is not null) session.Core.Select(annotation);
     }
 
     // 텍스트 도구에서도 선택의 손잡이·본문은 먼저 조작하고 빈 곳에서만 새 입력을 시작합니다.
@@ -95,13 +125,17 @@ public sealed partial class ImageEditorWindow
         DispatcherQueue.TryEnqueue(() => _inlineCompositionEnding = false);
     }
 
-    // 입력기가 포커스를 잃으면 조합 완료 이후 텍스트를 한 번 확정합니다.
+    // 속성으로 이동하면 선택을 유지하고 다른 곳으로 이동하면 기존처럼 텍스트를 확정합니다.
     private void InlineTextEditor_LostFocus(object sender, RoutedEventArgs e)
     {
         if (_completingInlineText) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_inlineComposing && !ReferenceEquals(FocusManager.GetFocusedElement(IntegratedResultRoot.XamlRoot), InlineTextEditor)) CompleteInlineTextEdit();
+            if (_isClosed || _inlineTextSession is null) return;
+            var focused = FocusManager.GetFocusedElement(IntegratedResultRoot.XamlRoot);
+            if (_inlineComposing || ReferenceEquals(focused, InlineTextEditor)) return;
+            if (IsEventSourceWithinElement(focused, ToolPropertiesPanel)) CompleteInlineTextForPropertyInput();
+            else CompleteInlineTextEdit();
         });
     }
 

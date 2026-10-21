@@ -140,7 +140,7 @@ internal class EditorHistory : IDisposable
     /// Create a memento with full canvas bitmap (for destructive operations like crop/cutout)
     /// ISSUE-010 fix: Captures selected annotation ID for restoration
     /// </summary>
-    // 캔버스 복제 실패 시 준비한 주석과 비트맵을 해제하고 기존 이력을 보존합니다.
+    // 원본 영역을 캔버스와 함께 보관하고 복제 실패 시 준비 자원과 기존 이력을 보존합니다.
     private EditorMemento GetMementoFromCanvas()
     {
         List<Annotation> annotations = _editorCore.GetAnnotationsSnapshot();
@@ -151,7 +151,7 @@ internal class EditorHistory : IDisposable
             if (_editorCore.SourceImage != null && canvas == null)
                 throw new OutOfMemoryException("실행 취소용 캔버스를 복제할 수 없습니다.");
             Guid? selectedId = _editorCore.SelectedAnnotation?.Id;
-            return new EditorMemento(annotations, _editorCore.CanvasSize, canvas, selectedId);
+            return new EditorMemento(annotations, _editorCore.CanvasSize, canvas, selectedId, _editorCore.SourceContentBounds);
         }
         catch
         {

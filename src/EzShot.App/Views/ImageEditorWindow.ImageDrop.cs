@@ -124,15 +124,17 @@ public sealed partial class ImageEditorWindow
         if (ReferenceEquals(sender, _captureDragOwner)) CancelImageDrop();
     }
 
-    // 대상 세션과 기록의 확정 이미지를 고정하고 텍스트를 별도 이력으로 먼저 확정합니다.
+    // 픽셀 변형 완료 후에만 새 사진을 배치하고 텍스트를 별도 이력으로 먼저 확정합니다.
     private bool BeginImageDrop(ScreenshotHistoryItem item, SKPoint hotSpot)
     {
+        if (_pixelTransform is not null) { EditorStatusText.Text = "픽셀 변형을 Enter로 확정하거나 Esc로 취소한 뒤 사진을 배치하세요."; return false; }
         if (_dropActive || _pointerActive || _isScrollPanning || _canvasResizeSession is not null || _isEffectApplying || EditorEffectPanel.Visibility == Visibility.Visible || OriginalViewButton.IsChecked == true || _isSwitchingHistoryItem || _isClosed || !_recentCaptures.Any(entry => entry.Item.Id == item.Id)) { EditorStatusText.Text = "진행 중인 편집을 마친 뒤 이미지를 배치해 주세요."; return false; }
         if (_hasSourceItem && _session is null) return false;
         using var sourceData = SKData.CreateCopy(item.DisplayPngBytes);
         using var bitmap = SKCodec.Create(sourceData);
         if (bitmap is null || bitmap.Info.Width > 32768 || bitmap.Info.Height > 32768 || (long)bitmap.Info.Width * bitmap.Info.Height > 64_000_000) { EditorStatusText.Text = "배치할 이미지가 올바르지 않거나 지원 크기를 초과합니다."; return false; }
         CompleteInlineTextEdit();
+        CancelPixelSelection();
         _dropItem = item;
         _dropHotSpot = hotSpot;
         _dropWidth = bitmap.Info.Width; _dropHeight = bitmap.Info.Height; _dropRotation = 0;
@@ -174,7 +176,7 @@ public sealed partial class ImageEditorWindow
         _dropScrollTimer.Start();
     }
 
-    // 원본 좌표는 이미지 변환을 역산하여 음수 위치와 중앙 정렬을 보존합니다.
+    // 원본 좌표를 역산하고 확정과 같은 전체 바운드로 확장·축소 예정 영역을 표시합니다.
     private void UpdateImageDrop(Point viewportPoint)
     {
         if (!_dropActive) return;
@@ -197,10 +199,15 @@ public sealed partial class ImageEditorWindow
         var angle = _dropRotation * Math.PI / 180;
         var rotatedWidth = Math.Abs(_dropWidth * Math.Cos(angle)) + Math.Abs(_dropHeight * Math.Sin(angle));
         var rotatedHeight = Math.Abs(_dropWidth * Math.Sin(angle)) + Math.Abs(_dropHeight * Math.Cos(angle));
-        var left = Math.Min(0, Math.Floor(_dropPosition.X + (_dropWidth - rotatedWidth) / 2));
-        var top = Math.Min(0, Math.Floor(_dropPosition.Y + (_dropHeight - rotatedHeight) / 2));
-        var right = Math.Max(_session?.Width ?? 0, Math.Ceiling(_dropPosition.X + (_dropWidth + rotatedWidth) / 2));
-        var bottom = Math.Max(_session?.Height ?? 0, Math.Ceiling(_dropPosition.Y + (_dropHeight + rotatedHeight) / 2));
+        var imageBounds = new SKRect((float)(_dropPosition.X + (_dropWidth - rotatedWidth) / 2),
+            (float)(_dropPosition.Y + (_dropHeight - rotatedHeight) / 2),
+            (float)(_dropPosition.X + (_dropWidth + rotatedWidth) / 2),
+            (float)(_dropPosition.Y + (_dropHeight + rotatedHeight) / 2));
+        var canvasBounds = _session?.GetImageCompositionBounds(imageBounds, _dropMovingId) ??
+            new SKRect((float)Math.Min(0, Math.Floor(imageBounds.Left)), (float)Math.Min(0, Math.Floor(imageBounds.Top)),
+                (float)Math.Ceiling(imageBounds.Right), (float)Math.Ceiling(imageBounds.Bottom));
+        var left = canvasBounds.Left; var top = canvasBounds.Top;
+        var right = canvasBounds.Right; var bottom = canvasBounds.Bottom;
         _dropGhost.RenderTransformOrigin = new Point(.5, .5);
         _dropGhost.RenderTransform = new RotateTransform { Angle = _dropRotation };
         Canvas.SetLeft(_dropGhost, origin.X + _dropPosition.X * _imageZoom); Canvas.SetTop(_dropGhost, origin.Y + _dropPosition.Y * _imageZoom);
