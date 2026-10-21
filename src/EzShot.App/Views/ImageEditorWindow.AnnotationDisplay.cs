@@ -290,9 +290,10 @@ public sealed partial class ImageEditorWindow
         });
     }
 
-    // 늦은 이전 입력기의 종료 이벤트가 새 입력 범위를 끝내지 않도록 소유자를 기록합니다.
+    // 텍스트 내용을 확정해 선택을 유지하고 늦은 종료 이벤트를 구분할 속성 입력 소유자를 기록합니다.
     private void BeginAnnotationOptionInput(Control input)
     {
+        if (!_synchronizingSelection) CompleteInlineTextForPropertyInput();
         if (_synchronizingSelection || _inlineTextSession is not null || _isEffectApplying || EditorEffectPanel.Visibility == Visibility.Visible) return;
         BeginAnnotationOptionDisplay();
         if (_session?.GetAnnotationInteraction() is { IsPointerInteraction: false }) _annotationOptionOwner = input;

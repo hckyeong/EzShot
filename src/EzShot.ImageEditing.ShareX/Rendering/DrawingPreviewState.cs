@@ -102,7 +102,7 @@ public sealed class DrawingPreviewState : IDisposable
         && a.ShadowOffsetX == b.ShadowOffsetX && a.ShadowOffsetY == b.ShadowOffsetY;
 
     /// <summary>선 끝과 화살촉 및 회전과 그림자의 보수적인 원본 경계를 계산합니다.</summary>
-    private static SKRect VisualBounds(Annotation a)
+    internal static SKRect VisualBounds(Annotation a)
     {
         var bounds = a.GetBounds();
         if (a is ICurvedSegmentAnnotation curve && CurvedSegmentHelper.HasCurve(curve))

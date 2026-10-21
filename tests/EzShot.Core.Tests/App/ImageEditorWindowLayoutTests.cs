@@ -104,7 +104,7 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // 복사 수신기와 저장이 텍스트·포인터 확정을 거친 동일 PNG를 전달받도록 검사합니다.
+    // 전체 출력은 확정 PNG를 사용하고 키보드 복사는 선택 영역 분기 경로로 연결되는지 검사합니다.
     public void ImageEditorWindow_CopiesAndSavesRenderedPng()
     {
         var code = ReadEditorCode();
@@ -128,7 +128,7 @@ public sealed class ImageEditorWindowLayoutTests
         AssertAppearsBefore(ExtractMethod(code, "private void CommitInlineTextEdit()"), "CompleteInlineTextEdit();", "CommitPendingEditInteractions();");
         Assert.DoesNotContain("_sourceItem.PngBytes", copyMethod);
         Assert.DoesNotContain("_sourceItem.PngBytes", saveMethod);
-        Assert.Contains("await CopyCurrentEditAsync();", keyDownMethod);
+        Assert.Contains("await CopyImageFromShortcutToAsync(entireImage, AppServices.Clipboard.CopyPngAsync);", keyDownMethod);
         Assert.Contains("await SaveFromKeyboardShortcutAsync();", keyDownMethod);
         Assert.Contains("FileSavePicker", code);
         Assert.Contains("OpenSavedFolder", code);
@@ -367,15 +367,15 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // 다섯 분류와 서른 도구의 메뉴 구성을 유지하면서 실제 엔진 선택으로 연결합니다.
-    public void ThirtyToolsAndFiveGroupsSelectRealEngineTools()
+    // 픽셀 선택과 채우기를 포함한 카탈로그의 모든 도구가 중복 없이 실제 엔진 메뉴로 연결됩니다.
+    public void CatalogToolsAndGroupsSelectRealEngineTools()
     {
         var xaml = System.Xml.Linq.XDocument.Load(FindAppFilePath("Views", "ImageEditorWindow.xaml"));
         var tools = xaml.Descendants().Where(element => (string?)element.Attribute("Click") == "EditorUiTool_Click").ToArray();
-        Assert.Equal(30, tools.Length);
-        Assert.Equal(30, tools.Select(element => (string?)element.Attribute("Tag")).Distinct().Count());
+        Assert.Equal(EzShot.App.Views.ImageEditorUiCatalog.Tools.Count, tools.Length);
+        Assert.Equal(EzShot.App.Views.ImageEditorUiCatalog.Tools.Select(tool => tool.Id).Order(), tools.Select(element => (string?)element.Attribute("Tag")).Order());
         Assert.Single(tools.Where(element => element.Name.LocalName == "ToggleButton"));
-        Assert.Equal(5, xaml.Descendants().Count(element => element.Name.LocalName == "DropDownButton"));
+        Assert.Equal(EzShot.App.Views.ImageEditorUiCatalog.Groups.Count, xaml.Descendants().Count(element => element.Name.LocalName == "DropDownButton"));
         foreach (var group in EzShot.App.Views.ImageEditorUiCatalog.Groups)
         {
             var menu = FindNamedElement(xaml, group.Id + "ToolMenu");
@@ -393,7 +393,7 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // 포인터 입력과 선택 핸들이 동일 엔진 좌표를 사용하고 캡처 손실은 취소로 연결합니다.
+    // 비동기 채우기와 기존 포인터 입력이 엔진 좌표를 공유하고 캡처 손실은 취소로 연결됩니다.
     public void CanvasPointerEventsReachSessionAndPreservePan()
     {
         var code = ReadEditorCode();
@@ -402,7 +402,7 @@ public sealed class ImageEditorWindowLayoutTests
         foreach (var suffix in new[] { "Moved", "Released", "Canceled", "CaptureLost" })
             Assert.Equal("ImageSurface_Pointer" + suffix, (string?)surface.Attribute("Pointer" + suffix));
         Assert.Equal("ImageSurface_UiPointerPressed", (string?)surface.Attribute("PointerPressed"));
-        var pressed = ExtractMethod(code, "private void ImageSurface_UiPointerPressed");
+        var pressed = ExtractMethod(code, "private async void ImageSurface_UiPointerPressed");
         Assert.Contains("PointerUpdateKind.MiddleButtonPressed", pressed);
         Assert.Contains("BeginScrollPan(e);", pressed);
         Assert.Contains("OriginalViewButton.IsChecked != true", pressed);
@@ -416,7 +416,7 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // 입력기 복사와 전체 이미지 복사를 보호하면서 방향키 미세 이동을 허용합니다.
+    // 입력기의 문자 편집을 보호하면서 선택 복사·전체 복사·이미지 붙여넣기를 각각 연결합니다.
     public void KeyboardProtectsPropertyInputAndKeepsOutputAndEditingShortcuts()
     {
         var code = ReadEditorCode();
@@ -424,11 +424,11 @@ public sealed class ImageEditorWindowLayoutTests
         var keyboard = ExtractMethod(code, "private async void EditorUiRoot_KeyDown");
         AssertAppearsBefore(keyboard, "TryCloseOpenEditorSelectionPopup(e)", "IsUiPropertyInput(e.OriginalSource)");
         AssertAppearsBefore(keyboard, "IsUiPropertyInput(e.OriginalSource)", "await SaveFromKeyboardShortcutAsync();");
-        Assert.Contains("await CopyCurrentEditAsync();", keyboard);
-        Assert.DoesNotContain("GetAsyncKeyState(0x10)", ExtractMethod(keyboard, "else if (IsControlPressed() && e.Key == VirtualKey.C)"));
+        Assert.Contains("await CopyImageFromShortcutToAsync(entireImage, AppServices.Clipboard.CopyPngAsync);", keyboard);
+        Assert.Contains("GetAsyncKeyState(0x10)", ExtractMethod(keyboard, "else if (IsControlPressed() && e.Key == VirtualKey.C)"));
         Assert.Contains("_session.NudgeSelected(delta);", keyboard);
         Assert.DoesNotContain("_session?.CopySelected();", keyboard);
-        Assert.Contains("_session?.Paste();", keyboard);
+        Assert.Contains("await PasteImageFromAsync(AppServices.Clipboard.ReadImageAsync);", keyboard);
         Assert.Contains("_session?.Undo();", keyboard);
         Assert.Contains("_session?.Redo();", keyboard);
         Assert.Contains("_session?.DeleteSelected();", keyboard);
@@ -439,7 +439,7 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // Esc는 입력기에서 처리한 취소를 보호하면서 일반 속성 포커스와 무관하게 선택 모드를 닫습니다.
+    // 픽셀 선택·팝업의 취소를 우선하며 일반 속성 입력기의 조기 반환보다 먼저 Esc 종료를 처리합니다.
     public void EscapeClosesPopupsBeforeCancelingTool()
     {
         var code = ReadEditorCode();
@@ -448,7 +448,7 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("SelectEditorUiTool(DefaultUiToolId);", keyboard);
         AssertAppearsBefore(keyboard, "TryCloseOpenEditorSelectionPopup(e)", "Close();");
         AssertAppearsBefore(keyboard, "if (e.Handled)", "Close();");
-        AssertAppearsBefore(keyboard, "Close();", "IsUiPropertyInput(e.OriginalSource)");
+        AssertAppearsBefore(keyboard, "Close();", "if (IsUiPropertyInput(e.OriginalSource))");
         AssertAppearsBefore(keyboard, "if (e.KeyStatus.WasKeyDown) return;", "Close();");
         Assert.Contains("var wasPointerInteractionActive = _pointerActive || _isScrollPanning || _pendingImageMove is not null;", keyboard);
         AssertAppearsBefore(keyboard, "var wasPointerInteractionActive", "CancelPointerInteraction();");

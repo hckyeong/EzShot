@@ -1,4 +1,5 @@
 using ShareX.ImageEditor.Core.Annotations;
+using EzShot.ImageEditing.ShareX.Rendering;
 using SkiaSharp;
 
 namespace EzShot.ImageEditing.ShareX;
@@ -33,7 +34,7 @@ public sealed partial class ShareXEditorSession
         }
     }
 
-    // 이미지 주석을 지정 좌상단으로 옮기고 필요한 확장을 한 이력으로 기록합니다.
+    // 이미지 이동과 현재 사진들의 전체 바운드에 따른 캔버스 맞춤을 한 이력으로 기록합니다.
     public SKPoint MoveImage(Guid annotationId, SKPoint position)
     {
         lock (_gate)
@@ -45,9 +46,9 @@ public sealed partial class ShareXEditorSession
             var bounds = source.GetBounds();
             var delta = position - new SKPoint(bounds.Left, bounds.Top);
             if (delta == SKPoint.Empty) return SKPoint.Empty;
-            var (width, height, _) = ValidateComposition(GetRotatedImageBounds(new SKRect(position.X, position.Y, position.X + bounds.Width, position.Y + bounds.Height), source.RotationAngle),
-                source.ImageBitmap?.ByteCount ?? 0, positionOnly: true);
-            if (width == Width && height == Height)
+            var (width, height, offset) = ValidateComposition(GetRotatedImageBounds(new SKRect(position.X, position.Y, position.X + bounds.Width, position.Y + bounds.Height), source.RotationAngle),
+                source.ImageBitmap?.ByteCount ?? 0, positionOnly: true, replacedId: annotationId);
+            if (width == Width && height == Height && offset == SKPoint.Empty)
             {
                 Core.CommitHostImageMove(source, delta);
                 _region = null;
@@ -57,6 +58,49 @@ public sealed partial class ShareXEditorSession
         }
     }
 
+    // 드래그 미리보기와 확정이 같은 사진 바운드를 사용하며 이동 전 위치는 중복 포함하지 않습니다.
+    public SKRect GetImageCompositionBounds(SKRect imageBounds, Guid? replacedId = null)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return GetCompositionBounds(imageBounds, replacedId);
+        }
+    }
+
+    // 원본 사진과 남은 객체의 실제 영역만 합쳐 과거 자동 확장 여백을 제외합니다.
+    private SKRect GetCompositionBounds(SKRect? imageBounds, Guid? replacedId)
+    {
+        var bounds = Core.SourceContentBounds;
+        foreach (var annotation in Core.Annotations)
+        {
+            if (annotation.Id == replacedId) continue;
+            var visible = annotation switch
+            {
+                ImageAnnotation or BaseEffectAnnotation => GetRotatedImageBounds(annotation.GetBounds(), annotation.RotationAngle),
+                RectangleAnnotation or EllipseAnnotation or LineAnnotation or ArrowAnnotation or FreehandAnnotation =>
+                    DrawingPreviewState.VisualBounds(annotation),
+                _ => AnnotationPreviewState.VisualBounds(annotation)
+            };
+            if (annotation is not ImageAnnotation)
+                visible = SKRect.Intersect(visible, new SKRect(0, 0, Width, Height));
+            if (!visible.IsEmpty) bounds = SKRect.Union(bounds, visible);
+        }
+        if (imageBounds is { } candidate) bounds = SKRect.Union(bounds, candidate);
+        return new SKRect((float)Math.Floor(bounds.Left), (float)Math.Floor(bounds.Top),
+            (float)Math.Ceiling(bounds.Right), (float)Math.Ceiling(bounds.Bottom));
+    }
+
+    // 선택 이미지의 크기·회전 조절을 마칠 때 입력 전 이력과 함께 자동 맞춤을 확정합니다.
+    private bool CompleteImageCanvasFit()
+    {
+        if (Core.SelectedAnnotation is not ImageAnnotation image) return false;
+        var bounds = GetCompositionBounds(GetRotatedImageBounds(image.GetBounds(), image.RotationAngle), image.Id);
+        if (bounds == new SKRect(0, 0, Width, Height)) return false;
+        ComposeImage(image, image.Id);
+        return true;
+    }
+
     // 유한한 이미지 좌표만 허용하여 정수 변환 전 비정상 입력을 차단합니다.
     private static void ValidateCompositionPosition(SKPoint position)
     {
@@ -64,33 +108,37 @@ public sealed partial class ShareXEditorSession
             throw new ArgumentOutOfRangeException(nameof(position), "이미지 위치는 유한한 좌표여야 합니다.");
     }
 
-    // 변경될 캔버스와 주석을 먼저 완성한 뒤 단일 트랜잭션으로 소유권을 전달합니다.
-    private SKPoint ComposeImage(ImageAnnotation image, Guid? replacedId, SKPoint imageDelta = default)
+    // 삽입·이동·삭제의 맞춤 캔버스와 주석을 먼저 준비한 뒤 단일 트랜잭션으로 교체합니다.
+    private SKPoint ComposeImage(ImageAnnotation? image, Guid? replacedId, SKPoint imageDelta = default)
     {
-        var imageBounds = image.GetBounds();
+        var imageBounds = image?.GetBounds() ?? SKRect.Empty;
         imageBounds.Offset(imageDelta);
-        var (width, height, offset) = ValidateComposition(GetRotatedImageBounds(imageBounds, image.RotationAngle), image.ImageBitmap?.ByteCount ?? 0);
+        var (width, height, offset) = ValidateComposition(image == null ? null : GetRotatedImageBounds(imageBounds, image.RotationAngle),
+            image?.ImageBitmap?.ByteCount ?? 0, replacedId: replacedId);
+        var contentBounds = Core.SourceContentBounds;
+        contentBounds.Offset(offset);
         SKBitmap? canvas = null;
         List<Annotation>? annotations = new();
         try
         {
-            if (width != Width || height != Height)
+            if (width != Width || height != Height || offset != SKPoint.Empty)
             {
                 canvas = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-                if (canvas.GetPixels() == IntPtr.Zero) throw new OutOfMemoryException("확장 캔버스를 할당할 수 없습니다.");
+                if (canvas.GetPixels() == IntPtr.Zero) throw new OutOfMemoryException("합성 캔버스를 할당할 수 없습니다.");
                 using var drawing = new SKCanvas(canvas);
                 drawing.Clear(SKColors.Transparent);
                 drawing.DrawBitmap(Core.SourceImage!, offset);
             }
             foreach (var existing in Core.Annotations)
             {
-                var copy = existing.Id == replacedId ? image.Clone() : existing.Clone();
+                if (existing.Id == replacedId && image == null) continue;
+                var copy = existing.Id == replacedId ? image!.Clone() : existing.Clone();
                 annotations.Add(copy);
-                ValidateCompositionClone(existing.Id == replacedId ? image : existing, copy);
+                ValidateCompositionClone(existing.Id == replacedId ? image! : existing, copy);
                 if (existing.Id == replacedId) OffsetAnnotation(copy, imageDelta);
                 OffsetAnnotation(copy, offset);
             }
-            if (replacedId == null)
+            if (replacedId == null && image != null)
             {
                 var copy = image.Clone();
                 annotations.Add(copy);
@@ -101,7 +149,7 @@ public sealed partial class ShareXEditorSession
             var ownedAnnotations = annotations;
             canvas = null;
             annotations = null;
-            Core.CommitHostImageComposition(ownedCanvas, ownedAnnotations, image.Id);
+            Core.CommitHostImageComposition(ownedCanvas, ownedAnnotations, image?.Id, contentBounds);
             _region = null;
             return offset;
         }
@@ -113,14 +161,13 @@ public sealed partial class ShareXEditorSession
         }
     }
 
-    // 합집합 크기와 이력·주석 복제의 추가 메모리를 실제 할당 전에 검증합니다.
-    private (int Width, int Height, SKPoint Offset) ValidateComposition(SKRect bounds, long imageBytes, bool positionOnly = false)
+    // 현재 객체 합집합의 크기와 이력·주석 복제 메모리를 실제 할당 전에 검증합니다.
+    private (int Width, int Height, SKPoint Offset) ValidateComposition(SKRect? imageBounds, long imageBytes,
+        bool positionOnly = false, Guid? replacedId = null)
     {
-        double left = Math.Floor(Math.Min(0, bounds.Left));
-        double top = Math.Floor(Math.Min(0, bounds.Top));
-        double right = Math.Ceiling(Math.Max(Width, bounds.Right));
-        double bottom = Math.Ceiling(Math.Max(Height, bounds.Bottom));
-        double width = right - left, height = bottom - top;
+        var bounds = GetCompositionBounds(imageBounds, replacedId);
+        double width = (double)bounds.Right - bounds.Left, height = (double)bounds.Bottom - bounds.Top;
+        var offset = new SKPoint(-bounds.Left, -bounds.Top);
         if (!double.IsFinite(width) || !double.IsFinite(height) || width > 32768 || height > 32768)
             throw new ArgumentOutOfRangeException(nameof(bounds), "캔버스의 한 변은 최대 32768px입니다.");
         ValidatePixelDimensions((long)width, (long)height);
@@ -128,12 +175,12 @@ public sealed partial class ShareXEditorSession
             throw new InvalidOperationException("진행 중인 포인터 입력을 완료하거나 취소한 뒤 이미지를 합성해야 합니다.");
 
         // 위치만 기록하는 이동에는 신규 비트맵 할당이 없으므로 합성 복제 예산이 필요하지 않습니다.
-        if (positionOnly && width == Width && height == Height)
+        if (positionOnly && width == Width && height == Height && offset == SKPoint.Empty)
             return ((int)width, (int)height, SKPoint.Empty);
 
         long sourceBytes = Core.SourceImage?.ByteCount ?? 0;
         long extraBytes = checked(2 * imageBytes);
-        if (width != Width || height != Height) extraBytes = checked(extraBytes + sourceBytes + 4L * (int)width * (int)height);
+        if (width != Width || height != Height || offset != SKPoint.Empty) extraBytes = checked(extraBytes + sourceBytes + 4L * (int)width * (int)height);
         foreach (var annotation in Core.Annotations)
         {
             if (annotation is ImageAnnotation { ImageBitmap: { } bitmap }) extraBytes = checked(extraBytes + 2L * bitmap.ByteCount);
@@ -147,7 +194,7 @@ public sealed partial class ShareXEditorSession
             }
         }
         ValidateCompositionAllocation(extraBytes);
-        return ((int)width, (int)height, new SKPoint((float)-left, (float)-top));
+        return ((int)width, (int)height, offset);
     }
 
     // 신규 합성 한 번의 추가 비트맵 할당은 512MiB 이내로 제한합니다.

@@ -89,7 +89,18 @@ public partial class EditorCore : IDisposable
     /// <summary>
     /// The source image being edited
     /// </summary>
-    public SKBitmap? SourceImage { get; private set; }
+    private SKBitmap? _sourceImage;
+    // 파괴적 이미지 교체는 새 전체 영역을 원본으로 삼고 자동 합성 여백과 구분합니다.
+    public SKBitmap? SourceImage
+    {
+        get => _sourceImage;
+        private set
+        {
+            _sourceImage = value;
+            SourceContentBounds = value == null ? SKRect.Empty : new SKRect(0, 0, value.Width, value.Height);
+        }
+    }
+    internal SKRect SourceContentBounds { get; private set; }
 
     /// <summary>
     /// Current active tool
@@ -1476,7 +1487,7 @@ public partial class EditorCore : IDisposable
     /// Restore editor state from a memento
     /// ISSUE-010 fix: Restores selection state along with annotations
     /// </summary>
-    // 이력과 활성 주석·캔버스를 독립 복제하여 원본 스냅샷의 즉시 해제를 허용합니다.
+    // 이력의 원본 영역과 주석·캔버스를 독립 복원하여 자동 여백과 픽셀 소유권을 보존합니다.
     internal void RestoreState(EditorMemento memento)
     {
         var restored = memento.Annotations.Select(annotation => annotation.Clone()).ToList();
@@ -1492,6 +1503,7 @@ public partial class EditorCore : IDisposable
             SourceImage?.Dispose();
             SourceImage = restoredCanvas;
             CanvasSize = memento.CanvasSize;
+            SourceContentBounds = memento.SourceContentBounds ?? new SKRect(0, 0, CanvasSize.Width, CanvasSize.Height);
 
             // Notify that image has changed so UI can resize canvas control if needed
             ImageChanged?.Invoke();

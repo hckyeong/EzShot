@@ -38,9 +38,10 @@ public sealed partial class ImageEditorWindow
         QueueLoadSourceImage(sourceItem);
     }
 
-    // 닫힘 또는 기록 교체 시 색상 추출·입력·효과 계산을 함께 취소합니다.
+    // 닫힘 또는 기록 교체 시 픽셀 선택·색상 추출·입력·효과 계산을 함께 취소합니다.
     private void DisposeSession()
     {
+        CancelPixelSelection();
         InvalidateColorEditors();
         CancelImageDrop();
         CancelCanvasResize();
@@ -114,8 +115,8 @@ public sealed partial class ImageEditorWindow
         }
     }
 
-    // 단일 엔진 이력으로 미저장 변경 여부를 판단합니다.
-    private bool HasPendingEdit() => _session?.HasChanges == true || _session?.PendingRegion is not null || _pointerActive || _inlineTextSession is not null;
+    // 확정 이력과 아직 확정하지 않은 픽셀 변형·입력으로 미저장 여부를 판단합니다.
+    private bool HasPendingEdit() => _session?.HasChanges == true || _session?.PendingRegion is not null || _pointerActive || _inlineTextSession is not null || _pixelTransform is not null;
 
     private bool _sessionRenderQueued;
     private Guid? _displayedSelection;
@@ -179,10 +180,11 @@ public sealed partial class ImageEditorWindow
         combo.SelectedItem = item;
     }
 
-    // 내용 버전이 바뀔 때만 합성하고 선택·도구 변경은 기존 픽셀과 선택 표시를 재사용합니다.
+    // 픽셀 변형은 분리된 표시를 유지하고 확정 내용이 바뀔 때만 전체 이미지를 합성합니다.
     private void RenderSession()
     {
         if (_session is null || _isClosed) return;
+        if (_pixelTransform is not null) { UpdatePixelTransformDisplay(); return; }
         if (QueueDrawingDisplay()) return;
         if (QueueAnnotationDisplay()) return;
         ClearDrawingDisplay();
@@ -215,11 +217,12 @@ public sealed partial class ImageEditorWindow
         if (_propertyToolId is "Resize" or "CanvasSize") UpdateEditorUiProperties(ImageEditorUiCatalog.FindTool(_propertyToolId)!);
     }
 
-    // 선택 위치는 이미지 배율을 따르고 손잡이는 축소해도 잡기 쉬운 화면 크기를 유지합니다.
+    // 픽셀 선택 경계 또는 일반 객체의 손잡이를 현재 배율에 맞춰 표시합니다.
     private void DrawSelectionHandles()
     {
         SelectionHandlesCanvas.Children.Clear();
         if (OriginalViewButton.IsChecked == true || _session is null || _dropMovingId is not null) return;
+        if (DrawPixelSelection()) return;
         if (_session.PreviewSelectionRegion is { Width: > 0, Height: > 0 } region)
         {
             var outline = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = region.Width * _imageZoom, Height = region.Height * _imageZoom, Stroke = CreateBrush("#38BDF8"), StrokeThickness = 2 };
@@ -284,21 +287,24 @@ public sealed partial class ImageEditorWindow
         if (_pointerActive) { _session?.PointerReleased(_lastPointerPoint); _pointerActive = false; ClearDrawingDisplay(); ClearAnnotationDisplay(); RenderSession(); }
     }
 
-    // 출력 전에 인라인 텍스트와 진행 중인 포인터 입력을 차례로 확정합니다.
+    // 저장·복사·기록 전환 전에 텍스트·포인터·픽셀 변형을 차례로 확정합니다.
     private void CommitInlineTextEdit()
     {
         CompleteInlineTextEdit();
         EndAnnotationOptionDisplay();
         CommitPendingEditInteractions();
+        if (_pixelSelecting || _pixelTransformDragging) CompletePixelPointer(_pixelPointerPoint);
+        CommitPixelTransform();
     }
 
     private SKPoint _lastPointerPoint;
     // 화면 좌표를 원본 픽셀 좌표로 변환합니다.
     private SKPoint MapPointerToImagePoint(Point point) => new((float)(point.X / _imageZoom), (float)(point.Y / _imageZoom));
 
-    // 캔버스 입력을 선택 도구와 주석 도구에 전달합니다.
+    // 픽셀 경계·변형을 먼저 갱신하고 일반 캔버스 입력은 기존 도구에 전달합니다.
     private void ImageSurface_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_pixelSelecting || _pixelTransformDragging) { UpdatePixelPointer(MapPointerToImagePoint(e.GetCurrentPoint(ImageSurface).Position)); e.Handled = true; return; }
         if (TryUpdatePendingImageMove(e)) { e.Handled = true; return; }
         if (_dropActive) { if (e.Pointer.PointerId == _captureDragPointer) UpdateImageDrop(e.GetCurrentPoint(EditorScrollViewer).Position); e.Handled = true; return; }
         if (_isScrollPanning) { MoveScrollPan(e); e.Handled = true; return; }
@@ -309,9 +315,14 @@ public sealed partial class ImageEditorWindow
         e.Handled = true;
     }
 
-    // 입력 완료를 하나의 엔진 실행 취소 항목으로 확정합니다.
+    // 픽셀 조작은 확정 대기로 남기고 일반 입력은 하나의 실행 취소 항목으로 완료합니다.
     private void ImageSurface_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_pixelSelecting || _pixelTransformDragging)
+        {
+            CompletePixelPointer(MapPointerToImagePoint(e.GetCurrentPoint(ImageSurface).Position));
+            ImageSurface.ReleasePointerCapture(e.Pointer); e.Handled = true; return;
+        }
         if (TryCompleteDeferredImageMove(e)) { e.Handled = true; return; }
         if (_pendingImageMove is not null && e.Pointer.PointerId == _captureDragPointer) { CancelImageDrop(); e.Handled = true; return; }
         if (_dropActive) { if (e.Pointer.PointerId == _captureDragPointer) { UpdateImageDrop(e.GetCurrentPoint(EditorScrollViewer).Position); CompleteImageDrop(); } e.Handled = true; return; }
@@ -329,14 +340,15 @@ public sealed partial class ImageEditorWindow
 
     // 포인터 취소는 미완성 주석을 엔진에서 되돌립니다.
     private void ImageSurface_PointerCanceled(object sender, PointerRoutedEventArgs e) => CancelPointerInteraction();
-    // 포인터 캡처를 잃으면 진행 중 작업만 취소합니다.
+    // 포인터 캡처를 잃으면 픽셀 드래그를 포함한 진행 중 작업만 취소합니다.
     private void ImageSurface_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        if (_dropActive || _pendingImageMove is not null || _pointerActive || _isScrollPanning) CancelPointerInteraction();
+        if (_pixelSelecting || _pixelTransformDragging || _dropActive || _pendingImageMove is not null || _pointerActive || _isScrollPanning) CancelPointerInteraction();
     }
-    // 색상 추출·캔버스 확장·미완성 입력을 취소하고 현재 편집 결과를 복원합니다.
+    // 픽셀 선택·색상 추출·캔버스 확장·미완성 입력을 취소하고 확정된 편집 결과를 복원합니다.
     private void CancelPointerInteraction()
     {
+        CancelPixelSelection();
         CancelEyedropper();
         CancelImageDrop();
         CancelCanvasResize();
@@ -351,6 +363,36 @@ public sealed partial class ImageEditorWindow
     private void EditorScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         UpdateEditorUiImageState();
+    }
+
+    // 최초 배치를 제외한 창 크기 변경만 모아 최종 배치의 화면 맞춤을 예약합니다.
+    private void IntegratedResultRoot_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_isWindowInitialized || _isClosed || e.PreviousSize.Width <= 0 || e.PreviousSize.Height <= 0 ||
+            e.NewSize.Width <= 0 || e.NewSize.Height <= 0 ||
+            e.NewSize == e.PreviousSize) return;
+        if (_imageWindowFitTimer is null)
+        {
+            _imageWindowFitTimer = DispatcherQueue.CreateTimer();
+            _imageWindowFitTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _imageWindowFitTimer.IsRepeating = false;
+            _imageWindowFitTimer.Tick += ImageWindowFitTimer_Tick;
+        }
+        _imageWindowFitTimer.Stop();
+        _imageWindowFitTimer.Start();
+    }
+
+    // 최소화 중에는 맞춤을 건너뛰고 진행 중 드래그가 끝난 뒤 변경된 창에 맞춥니다.
+    private void ImageWindowFitTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _session is null || EditorScrollViewer.ActualWidth <= 24 || EditorScrollViewer.ActualHeight <= 24 ||
+            AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized }) return;
+        if (_pixelSelecting || _pixelTransformDragging || _pointerActive || _dropActive || _pendingImageMove is not null || _canvasResizeSession is not null || _isScrollPanning)
+        {
+            sender.Start();
+            return;
+        }
+        ApplyInitialFitZoom();
     }
     // 선택 색상을 현재 주석과 새 주석 설정에 전달합니다.
     private void ColorSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -394,8 +436,12 @@ public sealed partial class ImageEditorWindow
             if (EditorEffectPanel.Visibility == Visibility.Visible && _selectedEffect is null) _ = UpdateEffectPreviewAsync();
         }
     }
-    // 엔진의 단일 이력을 한 단계 되돌립니다.
-    private void UndoButton_Click(object sender, RoutedEventArgs e) { CancelPointerInteraction(); _session?.Undo(); }
+    // 미확정 픽셀 변형은 취소하고 확정된 편집만 엔진 이력에서 한 단계 되돌립니다.
+    private void UndoButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (HandlePixelSelectionKey(VirtualKey.Z, true, false)) return;
+        CancelPointerInteraction(); _session?.Undo();
+    }
     // 엔진의 단일 이력을 한 단계 다시 적용합니다.
     private void RedoButton_Click(object sender, RoutedEventArgs e) { CancelPointerInteraction(); _session?.Redo(); }
     // 원본 바이트를 보존한 채 세션 변경만 초기화합니다.

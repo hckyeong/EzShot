@@ -8,9 +8,9 @@ public sealed class ImageEditorUiCatalogTests
     [Fact]
     public void Catalog_Has_Unique_Tools_And_Valid_Groups()
     {
-        Assert.Equal(30, ImageEditorUiCatalog.Tools.Count);
-        Assert.Equal(30, ImageEditorUiCatalog.Tools.Select(tool => tool.Id).Distinct(StringComparer.Ordinal).Count());
-        Assert.Equal(new[] { "Drawing", "Annotation", "Emphasis", "Transform", "Effects" },
+        Assert.Equal(33, ImageEditorUiCatalog.Tools.Count);
+        Assert.Equal(33, ImageEditorUiCatalog.Tools.Select(tool => tool.Id).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(new[] { "PixelSelection", "Drawing", "Annotation", "Emphasis", "Transform", "Effects" },
             ImageEditorUiCatalog.Groups.Select(group => group.Id));
         Assert.All(ImageEditorUiCatalog.Tools, tool =>
         {
@@ -31,7 +31,7 @@ public sealed class ImageEditorUiCatalogTests
         Assert.Equal("Text", ImageEditorUiCatalog.GetToolsForGroup("Annotation")[0].Id);
         var groupedTools = ImageEditorUiCatalog.Groups
             .SelectMany(group => ImageEditorUiCatalog.GetToolsForGroup(group.Id)).ToArray();
-        Assert.Equal(29, groupedTools.Length);
+        Assert.Equal(32, groupedTools.Length);
         Assert.DoesNotContain(groupedTools, tool => tool.Id == "Select");
         Assert.Equal(ImageEditorUiCatalog.Tools.Where(tool => tool.Id != "Select"), groupedTools);
     }
@@ -103,7 +103,15 @@ public sealed class ImageEditorUiCatalogTests
         Assert.Throws<NotSupportedException>(() => tools.Add(tools[0]));
         Assert.Throws<NotSupportedException>(() => groups[0] = groups[1]);
         Assert.Throws<NotSupportedException>(() => drawing.Clear());
-        Assert.Equal(30, ImageEditorUiCatalog.Tools.Count);
+        Assert.Equal(33, ImageEditorUiCatalog.Tools.Count);
         Assert.Equal(5, ImageEditorUiCatalog.GetToolsForGroup("Drawing").Count);
+    }
+
+    // 페인트통은 배경·효과 메뉴에 있지만 오른쪽 일괄 효과 패널을 열지 않습니다.
+    [Fact]
+    public void BucketFillIsAnInteractiveToolInEffectsMenu()
+    {
+        Assert.Contains(ImageEditorUiCatalog.GetToolsForGroup("Effects"), tool => tool.Id == "BucketFill");
+        Assert.False(ImageEditorUiCatalog.IsEffectTool("BucketFill"));
     }
 }
