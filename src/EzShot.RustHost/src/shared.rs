@@ -401,6 +401,7 @@ fn apply_defaults(value: &mut Value, defaults: &Value) -> HostResult<()> {
 }
 
 const IMAGE_NUMBERS: &[(&str, f64, f64)] = &[
+    ("Eraser.size", 1., 512.),
     ("thickness", 1., 100.),
     ("fontSize", 1., 1000.),
     ("Step.number", 1., 999.),
@@ -422,6 +423,7 @@ const IMAGE_NUMBERS: &[(&str, f64, f64)] = &[
 const FILL: &[&str] = &["없음", "단색"];
 const ALIGN: &[&str] = &["왼쪽", "가운데", "오른쪽"];
 const IMAGE_CHOICES: &[(&str, &[&str])] = &[
+    ("Eraser.mode", &["획 지우기", "픽셀 지우기"]),
     ("Rectangle.fill", FILL),
     ("Ellipse.fill", FILL),
     ("Arrow.arrowhead", &["끝에 표시", "양쪽에 표시"]),
@@ -436,10 +438,10 @@ const IMAGE_CHOICES: &[(&str, &[&str])] = &[
     ("BucketFill.region", &["인접 영역", "같은 색 전체"]),
 ];
 
-// 편집기 설정에서 유효한 사용자 선택만 보존하고 영상 옵션은 기존 Rust 정책을 적용합니다.
+// 지우개 크기·방식·배경 체크를 포함한 유효한 편집기 설정만 저장합니다.
 fn normalize_preferences(mut value: Value) -> HostResult<Value> {
     let defaults = json!({
-        "schemaVersion": 1, "imageNumbers": {}, "imageChoices": {}, "imageColors": {}, "videoStyle": {},
+        "schemaVersion": 1, "imageNumbers": {}, "imageChoices": {}, "imageColors": {}, "imageChecks": {}, "videoStyle": {},
         "snap": true, "preserveAspect": true, "timelineHeight": 252, "exportPreset": 0, "exportFormat": 0,
         "exportScale": 0, "exportFps": 0, "exportMbps": 8, "exportPalette": 0, "exportDirectory": null,
         "recordingSaveDirectory": null, "recordingLibraryDirectory": null, "recordingExportFormat": 0,
@@ -461,6 +463,7 @@ fn normalize_preferences(mut value: Value) -> HostResult<Value> {
                 })
         })
     });
+    retain_map(&mut value["imageChecks"], |key, value| key == "Eraser.background" && value.is_boolean());
     retain_map(&mut value["imageColors"], |key, value| {
         matches!(
             key,

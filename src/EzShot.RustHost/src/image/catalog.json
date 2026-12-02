@@ -177,6 +177,16 @@
       "showFontSize": false
     },
     {
+      "id": "Eraser",
+      "title": "지우개",
+      "groupId": "Emphasis",
+      "isPinned": false,
+      "description": "획 전체 또는 브러시가 지나간 픽셀을 지웁니다.",
+      "showColor": false,
+      "showThickness": false,
+      "showFontSize": false
+    },
+    {
       "id": "SmartEraser",
       "title": "스마트 지우개",
       "groupId": "Emphasis",
@@ -584,6 +594,33 @@
         "step": 1,
         "choices": null,
         "folder": false
+      }
+    ],
+    "Eraser": [
+      {
+        "key": "Eraser.mode",
+        "label": "지우기",
+        "kind": "choice",
+        "value": "획 지우기",
+        "choices": [
+          "획 지우기",
+          "픽셀 지우기"
+        ]
+      },
+      {
+        "key": "Eraser.size",
+        "label": "지우개 크기",
+        "kind": "number",
+        "value": 24,
+        "min": 1,
+        "max": 512,
+        "step": 1
+      },
+      {
+        "key": "Eraser.background",
+        "label": "배경도 지우기",
+        "kind": "check",
+        "value": false
       }
     ],
     "SmartEraser": [],

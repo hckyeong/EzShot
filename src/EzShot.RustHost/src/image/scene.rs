@@ -28,10 +28,11 @@ pub(super) struct Shape {
     pub text: String,
     pub image: Option<Bitmap>,
     pub number: u32,
+    pub rasterized: bool,
 }
 
 impl Shape {
-    // 포인터 시작 시점의 색·두께·도구값을 그림 데이터에 복사합니다.
+    // 포인터 시작 시점의 도구값을 복사하고 부분 지우기 비트맵 상태를 초기화합니다.
     pub fn new(id: u64, tool: &str, origin: Point, options: Value) -> Self {
         Self {
             id,
@@ -44,6 +45,7 @@ impl Shape {
             text: String::new(),
             image: None,
             number: 1,
+            rasterized: false,
         }
     }
 
@@ -173,7 +175,7 @@ pub(super) fn render(
     surface.into_bitmap()
 }
 
-// 다음 그리기 이력에 남을 도형을 Skia와 필요한 실제 픽셀 연산으로 그립니다.
+// 원래 도형이나 부분 지우기로 확정한 비트맵을 같은 순서와 좌표로 그립니다.
 pub(super) fn draw(
     surface: &mut Surface,
     source: &Bitmap,
@@ -192,7 +194,12 @@ pub(super) fn draw(
         rect.center(),
         shape.rotation,
         Point::new(1., 1.),
-        |surface| match shape.tool.as_str() {
+        |surface| {
+            if shape.rasterized {
+                let image = shape.image.as_ref().ok_or("지운 주석의 픽셀이 없습니다.")?;
+                return surface.image(image, image.bounds(), rect, 255);
+            }
+            match shape.tool.as_str() {
             "Rectangle" => surface.rectangle(rect, 0., style),
             "Ellipse" => surface.ellipse(rect, style),
             "Line" => surface.line(shape.from, shape.to, style),
@@ -352,6 +359,7 @@ pub(super) fn draw(
                 surface.image(&patch, patch.bounds(), area, 255)
             }
             _ => Err("지원하지 않는 이미지 주석입니다.".into()),
+            }
         },
     )
 }

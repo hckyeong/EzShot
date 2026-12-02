@@ -41,7 +41,7 @@ impl Document {
         pack(0, 0, 1, 1., vec![], cancel)
     }
 
-    // 정지 장면과 조작 상태를 구분해 변하지 않은 프레임에는 새 픽셀을 싣지 않습니다.
+    // 지우개·그리기·정지 장면을 구분해 변경 영역에만 새 픽셀을 싣습니다.
     fn render_frame(&mut self, cancel: &Cancellation) -> HostResult<Vec<u8>> {
         let (w, h) = (self.scene.base.width, self.scene.base.height);
         if !self.show_original
@@ -82,6 +82,9 @@ impl Document {
             return Ok(packet);
         }
         if !self.show_original {
+            if matches!(self.draft, Some(Draft::Erase(_))) {
+                return self.eraser_packet(cancel);
+            }
             if let Some(Draft::Edit {
                 index,
                 origin,
@@ -118,6 +121,56 @@ impl Document {
         self.presented.mode = 1;
         self.presented.version = self.content_version;
         Ok(output)
+    }
+
+    // 지우개는 합성 결과를 타일로 교체하여 투명해진 부분도 드래그 도중 바로 표시합니다.
+    fn eraser_packet(&mut self, cancel: &Cancellation) -> HostResult<Vec<u8>> {
+        let (w, h) = (self.scene.base.width, self.scene.base.height);
+        let Some(Draft::Erase(eraser)) = &self.draft else { unreachable!(); };
+        let reset = self.presented.mode != 6 || self.presented.subject != eraser.id;
+        let scale = limit(w as f64 * h as f64);
+        let mut parts = Vec::new();
+        if reset {
+            let base = self.bitmap(cancel)?;
+            parts.push(Part { layer: 2, x: 0, y: 0, bitmap: scaled(&self.graphics, &base, scale)? });
+        }
+        let Some(Draft::Erase(eraser)) = &self.draft else { unreachable!(); };
+        let dirty = eraser.dirty.intersect(self.scene.base.bounds());
+        if !dirty.empty() {
+            let (pw, ph) = scaled_size(w, h, scale);
+            let x0 = (dirty.left * scale).floor().max(0.) as u32 / TILE;
+            let y0 = (dirty.top * scale).floor().max(0.) as u32 / TILE;
+            let x1 = ((dirty.right * scale).ceil() as u32).min(pw).div_ceil(TILE);
+            let y1 = ((dirty.bottom * scale).ceil() as u32).min(ph).div_ceil(TILE);
+            for ty in y0..y1 {
+                for tx in x0..x1 {
+                    cancel.check()?;
+                    let (x, y) = (tx * TILE, ty * TILE);
+                    let (tw, th) = ((pw - x).min(TILE), (ph - y).min(TILE));
+                    let mut tile = Surface::bgra(self.graphics.clone(), tw, th, None)?;
+                    let region = crate::image::skia::Rect::new(x as f32 / scale, y as f32 / scale,
+                        (x + tw) as f32 / scale, (y + th) as f32 / scale);
+                    tile.transform(Point::new(-(x as f32), -(y as f32)), Point::default(), 0., Point::new(scale, scale),
+                        |target| -> HostResult<()> {
+                            let scene = &eraser.scene;
+                            target.image(&scene.base, scene.base.bounds(), scene.base.bounds(), 255)?;
+                            for shape in scene.shapes.iter().filter(|s| s.tool == "Spotlight")
+                                .chain(scene.shapes.iter().filter(|s| s.tool != "Spotlight" && !s.visual().intersect(region).empty())) {
+                                cancel.check()?;
+                                scene::draw(target, &scene.base, shape, cancel)?;
+                            }
+                            Ok(())
+                        })?;
+                    parts.push(Part { layer: 2, x: x as i32, y: y as i32, bitmap: tile.into_bitmap()? });
+                }
+            }
+        }
+        let mode = if reset { 2 } else if parts.is_empty() { 0 } else { 3 };
+        let packet = pack(w, h, mode, scale, parts, cancel)?;
+        self.presented.mode = 6;
+        self.presented.subject = eraser.id;
+        if let Some(Draft::Erase(eraser)) = &mut self.draft { eraser.dirty = Default::default(); }
+        Ok(packet)
     }
 
     // 이동 이미지와 전후 정지 레이어를 한 번 보내고 이후에는 배치만 변경합니다.

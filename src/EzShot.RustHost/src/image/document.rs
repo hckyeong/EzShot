@@ -1,3 +1,4 @@
+mod eraser;
 mod frame;
 pub(super) mod operations;
 mod pointer;
@@ -34,6 +35,7 @@ struct ImageMove {
 #[derive(Clone)]
 enum Draft {
     Draw(Shape),
+    Erase(eraser::EraserDraft),
     Edit {
         index: usize,
         origin: Shape,
@@ -175,7 +177,7 @@ impl Document {
     pub fn state(&self, generation: u64) -> Value {
         let selected = self.selected.and_then(|index| self.scene.shapes.get(index));
         let property = if self.tool == "Select" {
-            selected.map_or("Select", |selected| selected.tool.as_str())
+            selected.map_or("Select", |selected| if selected.rasterized { "Select" } else { selected.tool.as_str() })
         } else {
             &self.tool
         };
@@ -383,9 +385,9 @@ impl Document {
         self.changed();
     }
 
-    // 펜과 픽셀 변형의 미확정 입력을 출력 전에 한 번만 완료합니다.
+    // 그리기·지우개와 픽셀 변형의 미확정 입력을 출력 전에 한 번만 완료합니다.
     pub fn finish_interaction(&mut self, cancel: &Cancellation) -> HostResult<()> {
-        if matches!(self.draft, Some(Draft::Draw(_) | Draft::Edit { .. })) {
+        if matches!(self.draft, Some(Draft::Draw(_) | Draft::Erase(_) | Draft::Edit { .. })) {
             self.commit_draft(cancel)?;
         }
         self.commit_pixels(false, cancel)?;

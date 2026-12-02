@@ -16,6 +16,7 @@ test("제목 아래 명령·도구·편집 화면·최근 캡처와 출력 순�
   assert.match(imageEditorView, /role="status"/);
 });
 
+// 텍스트 조합을 보존하면서 지우개 E를 기존 도구 단축키에 함께 연결합니다.
 test("한글 조합 Enter와 Shift+Enter는 확정하지 않고 원래 도구 단축키는 보존한다", () => {
   assert.equal(imageTextKey("Enter", false, true), null);
   assert.equal(imageTextKey("Enter", true, false), null);
@@ -24,6 +25,7 @@ test("한글 조합 Enter와 Shift+Enter는 확정하지 않고 원래 도구 �
   assert.equal(imageToolKey("M"), "MarqueeSelection");
   assert.equal(imageToolKey("L"), "LassoSelection");
   assert.equal(imageToolKey("G"), "BucketFill");
+  assert.equal(imageToolKey("E"), "Eraser");
 });
 
 test("숫자 끌기는 6 DIP 이후 첫 이동 축을 고정하고 원래 단계만 사용한다", () => {

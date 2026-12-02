@@ -32,9 +32,9 @@ impl Document {
             let alt = sample["alt"].as_bool().unwrap_or(false);
             match kind {
                 "down" => self.press(position, alt, cancel)?,
-                "move" => self.motion(position, shift, alt)?,
+                "move" => self.motion(position, shift, alt, cancel)?,
                 "up" => {
-                    self.motion(position, shift, alt)?;
+                    self.motion(position, shift, alt, cancel)?;
                     if let Some(transform) = &mut self.transform {
                         transform.drag = None;
                     }
@@ -56,7 +56,7 @@ impl Document {
         )
     }
 
-    // 자유변형·픽셀 선택·텍스트·그리기의 기존 입력 우선순위를 적용합니다.
+    // 자유변형·지우개·픽셀 선택·텍스트·그리기의 입력 우선순위를 적용합니다.
     fn press(&mut self, at: Point, alt: bool, cancel: &Cancellation) -> HostResult<()> {
         if self.inline.is_some() {
             return Ok(());
@@ -64,6 +64,10 @@ impl Document {
         if let Some(transform) = &mut self.transform {
             transform.drag = hit_grip(transform.bounds, transform.angle, self.zoom, at, true)
                 .map(|grip| (grip, at, transform.bounds, transform.angle));
+            return Ok(());
+        }
+        if self.tool == "Eraser" {
+            self.begin_eraser(at, cancel)?;
             return Ok(());
         }
         if self.tool == "BucketFill" {
@@ -176,8 +180,11 @@ impl Document {
         Ok(())
     }
 
-    // 현재 드래그의 기하만 새로 계산하고 놓기 전에는 실제 문서를 바꾸지 않습니다.
-    fn motion(&mut self, at: Point, shift: bool, alt: bool) -> HostResult<()> {
+    // 현재 드래그의 기하 또는 지우개 초안만 갱신하고 확정 문서는 놓을 때 바꿉니다.
+    fn motion(&mut self, at: Point, shift: bool, alt: bool, cancel: &Cancellation) -> HostResult<()> {
+        if let Some(Draft::Erase(eraser)) = &mut self.draft {
+            return eraser.advance(&self.graphics, at, cancel);
+        }
         if let Some(transform) = &mut self.transform
             && let Some((grip, start, bounds, angle)) = transform.drag
         {
@@ -194,6 +201,7 @@ impl Document {
             return Ok(());
         };
         match draft {
+            Draft::Erase(_) => unreachable!(),
             Draft::Draw(shape) => {
                 if shape.tool == "Pen" {
                     let points = Arc::make_mut(&mut shape.points);
@@ -313,12 +321,16 @@ impl Document {
         Ok(())
     }
 
-    // 놓기 한 번을 한 단계 이력으로 바꾸고 적용할 픽셀이 없는 작은 영역은 없앱니다.
+    // 지우개와 그리기 한 번을 한 단계 이력으로 확정하고 변경 없는 입력은 건너뜁니다.
     pub(super) fn commit_draft(&mut self, cancel: &Cancellation) -> HostResult<()> {
         let Some(draft) = self.draft.take() else {
             return Ok(());
         };
         match draft {
+            Draft::Erase(eraser) => {
+                if eraser.changed { self.install(eraser.scene); }
+                self.selected = None;
+            }
             Draft::Crop { bounds, .. } => self.region = (!bounds.empty()).then_some(bounds),
             Draft::Select { .. } => {
                 if self.polygon.len() < 3 || polygon_bounds(&self.polygon).empty() {
@@ -370,7 +382,7 @@ impl Document {
         Ok(())
     }
 
-    // 선택·문자 도구의 두 번 클릭은 동일 주석의 기존 내용을 다시 엽니다.
+    // 픽셀로 확정하지 않은 텍스트만 두 번 클릭으로 내용을 다시 엽니다.
     fn double_click(&mut self) {
         if !matches!(self.tool.as_str(), "Select" | "Text" | "SpeechBalloon") {
             return;
@@ -381,7 +393,7 @@ impl Document {
         let Some(shape) = self.scene.shapes.get(index) else {
             return;
         };
-        if !matches!(shape.tool.as_str(), "Text" | "SpeechBalloon") {
+        if shape.rasterized || !matches!(shape.tool.as_str(), "Text" | "SpeechBalloon") {
             return;
         }
         let input = shape.clone();

@@ -34,7 +34,7 @@ const saveFilters = [{ name: "PNG 이미지", extensions: ["png"] }, { name: "JP
 const icon: Record<string, string> = {
   Select: "\uE8B0", Pen: "\uED63", Rectangle: "\uE739", Ellipse: "\uEA3A", Line: "\uE738", Arrow: "\uE72A",
   Text: "\uE8D2", SpeechBalloon: "\uE8F2", Step: "\uE8FD", Image: "\uE8B9", Emoji: "\uE899", Cursor: "\uE8B0",
-  Highlight: "\uE7E6", SmartEraser: "\uE75C", Blur: "\uE790", Pixelate: "\uE80A", Magnify: "\uE71E", Spotlight: "\uE706",
+  Highlight: "\uE7E6", Eraser: "\uE75C", SmartEraser: "\uE75C", Blur: "\uE790", Pixelate: "\uE80A", Magnify: "\uE71E", Spotlight: "\uE706",
   Crop: "\uE7A8", CutOut: "\uE8C6", Rotate: "\uE7AD", Flip: "\uE8AB", Resize: "\uE740", CanvasSize: "\uE8A9",
   AutoCrop: "\uE7A8", Background: "\uE91B", BucketFill: "\uE771", Padding: "\uE8A9", RoundedCorners: "\uE91B", Shadow: "\uE790", Effects: "\uE8FD"
 };
@@ -94,6 +94,7 @@ class ImageEditor {
   private observer: ResizeObserver | null = null;
   private pointer = -1;
   private lastPointer: ImagePoint | null = null;
+  private eraserPointer: ImagePoint | null = null;
   private pan: { x: number; y: number; left: number; top: number } | null = null;
   private expansion: { axis: string; point: ImagePoint; margins: Margins } | null = null;
   private groups: { id: string; button: HTMLButtonElement; list: HTMLElement }[] = [];
@@ -276,9 +277,9 @@ class ImageEditor {
     return button;
   }
 
-  // 기존 도구 표기와 선택 상태를 메뉴 또는 핀 버튼에 연결합니다.
+  // 지우개 단축키를 포함한 도구 표기와 선택 상태를 메뉴에 연결합니다.
   private toolButton(tool: Tool): HTMLButtonElement {
-    const suffix = tool.id === "MarqueeSelection" ? " (M)" : tool.id === "LassoSelection" ? " (L)" : "";
+    const suffix = tool.id === "Eraser" ? " (E)" : tool.id === "MarqueeSelection" ? " (M)" : tool.id === "LassoSelection" ? " (L)" : "";
     const button = this.button(tool.title + suffix, () => { void this.selectTool(tool.id); });
     button.dataset.tool = tool.id;
     button.title = tool.description;
@@ -692,7 +693,7 @@ class ImageEditor {
     });
   }
 
-  // 실제 선택 경계·손잡이·스냅 가이드를 표시용 캔버스에만 그립니다.
+  // 선택 경계·스냅과 현재 배율의 지우개 원을 표시 전용 캔버스에 그립니다.
   private drawOverlay(): void {
     const area = this.overlay.getBoundingClientRect();
     const dpr = devicePixelRatio || 1;
@@ -714,6 +715,13 @@ class ImageEditor {
       if (close) ctx.closePath();
       ctx.setLineDash(dashed ? [4, 4] : []); ctx.strokeStyle = line; ctx.lineWidth = 1.5; ctx.stroke();
     };
+    if (this.state.toolId === "Eraser" && this.eraserPointer && !this.pan) {
+      const center = project(this.eraserPointer);
+      const radius = Number(this.state.options?.["Eraser.size"] ?? this.saved["Eraser.size"] ?? 24) * this.zoom / 2;
+      ctx.setLineDash([]); ctx.beginPath(); ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = "#111"; ctx.lineWidth = 3; ctx.stroke();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke();
+    }
     const points = this.state.pixelSelection ?? [];
     const handles = this.state.handles ?? [];
     if (this.state.pixelTransform && handles.length >= 9) {
@@ -873,6 +881,8 @@ class ImageEditor {
     this.scroll.addEventListener("scroll", () => this.drawOverlay(), { signal });
     this.surface.addEventListener("pointerdown", event => this.pointerDown(event), { signal });
     this.surface.addEventListener("pointermove", event => this.pointerMove(event), { signal });
+    // 화면을 벗어난 브러시 표시는 지우고 편집 중 포인터 캡처는 유지합니다.
+    this.surface.addEventListener("pointerleave", () => { this.eraserPointer = null; this.drawOverlay(); }, { signal });
     this.surface.addEventListener("pointerup", event => this.pointerEnd(event, true), { signal });
     this.surface.addEventListener("pointercancel", event => this.pointerEnd(event, false), { signal });
     this.surface.addEventListener("lostpointercapture", event => this.pointerEnd(event, false), { signal });
@@ -940,8 +950,12 @@ class ImageEditor {
     this.focus(); event.preventDefault();
   }
 
-  // 이동 중 확대 여백에는 실제 이미지를 렌더하지 않고 엔진 입력만 차례로 기록합니다.
+  // 지우개 크기는 호버에도 표시하고 실제 편집 표본은 눌린 포인터만 전달합니다.
   private pointerMove(event: PointerEvent): void {
+    if (this.state.toolId === "Eraser") {
+      this.eraserPointer = this.point(event.clientX, event.clientY);
+      this.drawOverlay();
+    }
     if (event.pointerId !== this.pointer) return;
     if (this.expansion) this.resizeExpansion(this.point(event.clientX, event.clientY));
     else if (this.pan) {

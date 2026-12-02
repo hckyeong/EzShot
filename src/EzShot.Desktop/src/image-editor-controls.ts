@@ -156,12 +156,13 @@ export function imageTextKey(key: string, shift: boolean, composing: boolean): "
   return key === "Enter" && !shift ? "apply" : null;
 }
 
-// 네트워크에 의존하지 않고 기존 단축키에서 사용할 영역·채우기 도구를 찾습니다.
+// 영역·채우기·지우개 단축키를 고정된 이미지 도구 식별자로 변환합니다.
 export function imageToolKey(key: string): string | null {
   switch (key.toLowerCase()) {
     case "m": return "MarqueeSelection";
     case "l": return "LassoSelection";
     case "g": return "BucketFill";
+    case "e": return "Eraser";
     default: return null;
   }
 }

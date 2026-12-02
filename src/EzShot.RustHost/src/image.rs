@@ -598,11 +598,11 @@ impl ImageBackend {
         Ok(output)
     }
 
-    // 사용자 SID별 기존 이미지 기본값 세 종류를 웹뷰의 도구 사전 형태로 합칩니다.
+    // 사용자별 숫자·선택·색과 지우개 배경 체크를 웹뷰의 도구 기본값으로 복원합니다.
     fn preferences(&self) -> HostResult<Value> {
         let source = self.shared.read_preferences()?;
         let mut output = Map::new();
-        for key in ["imageNumbers", "imageChoices", "imageColors"] {
+        for key in ["imageNumbers", "imageChoices", "imageColors", "imageChecks"] {
             if let Some(values) = source[key].as_object() {
                 output.extend(values.clone());
             }
@@ -610,7 +610,7 @@ impl ImageBackend {
         Ok(Value::Object(output))
     }
 
-    // 이미지 설정의 허용된 변경을 공용 JSON 정책을 통해 원자적으로 저장합니다.
+    // 지우개 배경 체크를 포함한 허용된 이미지 기본값을 공용 JSON에 원자 저장합니다.
     fn remember_preferences(&self, args: &Value, cancel: &Cancellation) -> HostResult<Value> {
         let values = args["values"]
             .as_object()
@@ -628,6 +628,8 @@ impl ImageBackend {
                     )
                 {
                     "imageColors"
+                } else if key == "Eraser.background" && value.is_boolean() {
+                    "imageChecks"
                 } else if value.is_string() {
                     "imageChoices"
                 } else {
