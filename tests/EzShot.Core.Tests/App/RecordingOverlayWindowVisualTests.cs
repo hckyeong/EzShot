@@ -647,6 +647,7 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 네이티브 저장 전환 후에도 기존 원본·출력·진행 창 연결을 확인합니다.
     public void RecordingPage_Does_Not_Delete_External_Mp4_After_Edit_Save()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
@@ -655,33 +656,35 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("source.DeleteVideoAfterWorkflow", saveMethod);
         Assert.Contains("if (source.DeleteVideoAfterWorkflow)", saveMethod);
         Assert.Contains("AppServices.RecordingStore.DeleteIfExists(source.VideoPath);", saveMethod);
-        Assert.Contains("TryDeleteTempVideo(source.VideoPath);", saveMethod);
+        Assert.DoesNotContain("TryDeleteTempVideo(source.VideoPath);", saveMethod);
         Assert.DoesNotContain("File.Delete(source.VideoPath)", saveMethod);
     }
 
     [Fact]
+    // 네이티브 저장 전환 후에도 기존 원본·출력·진행 창 연결을 확인합니다.
     public void RecordingPage_Uses_Media_Input_Export_For_External_Mp4_With_Audio()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
-        var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
+        var buildMethod = ExtractMethod(code, "private static NativeRecordingExportRequest BuildNativeExportRequest");
 
         Assert.Contains("VideoEditSource source", buildMethod);
         Assert.Contains("source.IncludeAudio", buildMethod);
         Assert.Contains("source.DeleteVideoAfterWorkflow", buildMethod);
-        Assert.Contains("FfmpegCommandBuilder.BuildMp4FromMediaInputArgs(", buildMethod);
-        Assert.Contains("FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(", code);
-        Assert.Contains("FfmpegCommandBuilder.BuildGifFromEncodedInputArgs(", buildMethod);
+        Assert.Contains("audio = source.VideoPath", buildMethod);
+        Assert.Contains("NativeRecordingExporter", code);
+        Assert.Contains("selection.GifQuality", buildMethod);
     }
 
     [Fact]
+    // 네이티브 저장 전환 후에도 기존 원본·출력·진행 창 연결을 확인합니다.
     public void RecordingPage_Uses_Encoded_Temp_Video_Instead_Of_RawVideo()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
 
         Assert.Contains("CreateEncodedVideoPath()", code);
         Assert.Contains("StartEncodedVideoRecording", code);
-        Assert.Contains("BuildMp4FromEncodedInputArgs", code);
-        Assert.Contains("BuildGifFromEncodedInputArgs", code);
+        Assert.Contains("selection.Mp4Quality", code);
+        Assert.Contains("selection.GifQuality", code);
         Assert.Contains("TryDeleteTempVideo", code);
         Assert.DoesNotContain("CreateRawVideoPath()", code);
         Assert.DoesNotContain("StartRawVideoRecording", code);
@@ -750,7 +753,7 @@ public sealed class RecordingOverlayWindowVisualTests
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync");
-        var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
+        var buildMethod = ExtractMethod(code, "private static NativeRecordingExportRequest BuildNativeExportRequest");
         var stopMethod = ExtractMethod(code, "private async Task StopRecordingAsync");
 
         Assert.Contains("var recordedAudioPath = systemAudioSession?.GetRecordedAudioPath();", stopMethod);
@@ -767,7 +770,7 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("systemAudioPath", buildMethod);
         Assert.Contains("systemAudioStartOffset", buildMethod);
         Assert.Contains("selection.Format == RecordingSaveFormat.Gif", buildMethod);
-        Assert.Contains("BuildRecordingMp4Arguments", buildMethod);
+        Assert.Contains("selection.Mp4Quality.IncludeSystemAudio", buildMethod);
         Assert.DoesNotContain("GetMethod", code);
         Assert.DoesNotContain("Invoke(", code);
     }
@@ -809,6 +812,7 @@ public sealed class RecordingOverlayWindowVisualTests
     }
 
     [Fact]
+    // 네이티브 저장 전환 후에도 기존 원본·출력·진행 창 연결을 확인합니다.
     public void RecordingPage_Shows_Save_Progress_Window_While_Final_Save_Runs()
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
@@ -817,10 +821,10 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("RecordingSaveProgressWindow", code);
         Assert.Contains("ShowSaveProgressWindow", code);
         Assert.Contains("CloseSaveProgressWindow", code);
-        Assert.Contains("preparedSave.ActualDuration", saveMethod);
+        Assert.Contains("preparedSave.Request", saveMethod);
         Assert.Contains("progress => progressWindow.UpdateProgress(progress)", saveMethod);
         Assert.Contains(
-            "await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);",
+            "await exporter.ExportAsync(preparedSave.Request, progress, CancellationToken.None);",
             saveMethod);
     }
 
@@ -847,7 +851,7 @@ public sealed class RecordingOverlayWindowVisualTests
     {
         var code = File.ReadAllText(FindAppFilePath("Views", "RecordingPage.xaml.cs"));
         var dialogCode = File.ReadAllText(FindAppFilePath("Views", "RecordingSaveDialog.xaml.cs"));
-        var buildMethod = ExtractMethod(code, "private static string BuildFfmpegArguments");
+        var buildMethod = ExtractMethod(code, "private static NativeRecordingExportRequest BuildNativeExportRequest");
         var prepareMethod = ExtractMethod(code, "private async Task<PreparedRecordingSave?> PrepareVideoEditSaveAsync");
         var createSelectionMethod = ExtractMethod(dialogCode, "public RecordingSaveSelection CreateSelection");
 
@@ -856,10 +860,10 @@ public sealed class RecordingOverlayWindowVisualTests
         Assert.Contains("new PreparedRecordingSave(", prepareMethod);
         Assert.Contains("source.SourceFrameRate", prepareMethod);
         Assert.Contains("selection.TrimRange", buildMethod);
-        Assert.Contains("FfmpegCommandBuilder.BuildGifFromEncodedInputArgs(", buildMethod);
         Assert.Contains("selection.GifQuality", buildMethod);
-        Assert.Contains("BuildRecordingMp4Arguments(", buildMethod);
-        Assert.Contains("FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(", code);
+        Assert.Contains("selection.GifQuality", buildMethod);
+        Assert.Contains("selection.Mp4Quality.IncludeSystemAudio", buildMethod);
+        Assert.Contains("NativeRecordingExporter", code);
         Assert.DoesNotContain("BuildMp4RemuxFromEncodedInputArgs(", code);
         Assert.Contains("selection.TrimRange", code);
     }

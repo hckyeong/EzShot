@@ -22,11 +22,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\EzShot.Core\EzShot.Core.csproj" />
+    <Compile Include="..\..\src\EzShot.App\Services\CaptureTransferFileStore.cs" Link="App\CaptureTransferFileStore.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\StartupRegistrationService.cs" Link="App\StartupRegistrationService.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewMemoryBudget.cs" Link="App\VideoPreviewMemoryBudget.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewMemoryController.cs" Link="App\VideoPreviewMemoryController.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewMemoryStatus.cs" Link="App\VideoPreviewMemoryStatus.cs" />
-    <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewMemoryRelease.cs" Link="App\VideoPreviewMemoryRelease.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewFrameCache.cs" Link="App\VideoPreviewFrameCache.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoCachedExportFrames.cs" Link="App\VideoCachedExportFrames.cs" />
     <Compile Include="..\..\src\EzShot.App\Services\VideoPreviewRenderCoordinator.cs" Link="App\VideoPreviewRenderCoordinator.cs" />

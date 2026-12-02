@@ -1,3 +1,5 @@
+using EzShot.NativeBridge;
+
 namespace EzShot.Core.VideoEditing;
 
 public readonly record struct VideoPreviewCacheWindow(long StartFrame, long EndFrameExclusive, long Capacity)
@@ -22,7 +24,7 @@ public sealed class VideoPreviewCachePolicy
         MaximumPendingRequests = maximumPendingRequests;
     }
 
-    // 필수 버퍼 예약을 뺀 실제 바이트 용량에서 앞쪽 우선 후보 창을 계산한다.
+    // 기존 인자 검증을 유지하고 필수 버퍼를 제외한 보호 구간은 Rust에서 계산합니다.
     public VideoPreviewCacheWindow GetWindow(long currentFrame, long totalFrames, long frameBytes,
         long requiredReservationBytes = 0, long availableMemoryBytes = long.MaxValue)
     {
@@ -30,14 +32,8 @@ public sealed class VideoPreviewCachePolicy
             throw new ArgumentOutOfRangeException(nameof(currentFrame));
         if (frameBytes <= 0 || requiredReservationBytes < 0 || availableMemoryBytes < 0)
             throw new ArgumentOutOfRangeException(nameof(frameBytes));
-        var budget = Math.Min(BudgetBytes, availableMemoryBytes);
-        var usable = budget - Math.Min(budget, requiredReservationBytes);
-        var capacity = frameBytes > VideoPreviewQuality.MaximumFrameBytes ? 0 : Math.Min(totalFrames, usable / frameBytes);
-        if (capacity == 0) return new(currentFrame, currentFrame, 0);
-        var behind = (capacity - 1) / 4;
-        var start = Math.Max(0, currentFrame - behind);
-        var end = start + Math.Min(capacity, totalFrames - start);
-        start = Math.Max(0, end - capacity);
-        return new(start, end, capacity);
+        var window = NativeMemoryBudget.CalculateCacheWindow(BudgetBytes, currentFrame, totalFrames, frameBytes,
+            requiredReservationBytes, availableMemoryBytes, VideoPreviewQuality.MaximumFrameBytes);
+        return new(window.Start, window.End, window.Capacity);
     }
 }

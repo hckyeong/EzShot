@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.12" />
+    <ProjectReference Include="..\EzShot.Infrastructure\EzShot.Infrastructure.csproj" />
+    <ProjectReference Include="..\EzShot.ImageEditing.ShareX\EzShot.ImageEditing.ShareX.csproj" />
+    <Compile Include="..\EzShot.App\Views\ImageEditorUiCatalog.cs" Link="Shared\ImageEditorUiCatalog.cs" />
+    <Compile Include="..\EzShot.App\Services\DisplayMonitorService.cs" Link="Shared\DisplayMonitorService.cs" />
+    <Compile Include="..\EzShot.App\Services\CaptureTransferFileStore.cs;..\EzShot.App\Services\WindowsBootSession.cs;..\EzShot.App\Services\StartupRegistrationService.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\EzShot.App\Services\BrowserScroll*.cs;..\EzShot.App\Services\ScrollCapture*.cs;..\EzShot.App\Services\UnitRegionDetectionService.cs;..\EzShot.App\Services\UnitRegionSelectionResult.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\EzShot.App\Services\VideoInteractionSourceCache.cs;..\EzShot.App\Services\VideoCompositionFrameSource.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\EzShot.App\Services\VideoPreviewFrameCache.cs" Link="Shared\VideoPreviewFrameCache.cs" />
+    <Compile Include="..\EzShot.App\Services\VideoPreviewRenderCoordinator.cs" Link="Shared\VideoPreviewRenderCoordinator.cs" />
+    <Compile Include="..\EzShot.App\Services\VideoPreviewMemoryBudget.cs" Link="Shared\VideoPreviewMemoryBudget.cs" />
+    <Compile Include="..\EzShot.App\Services\VideoPreviewMemoryController.cs" Link="Shared\VideoPreviewMemoryController.cs" />
+    <Compile Include="..\EzShot.App\Services\VideoPreviewMemoryStatus.cs" Link="Shared\VideoPreviewMemoryStatus.cs" />
+  </ItemGroup>
+  <!-- 전이 DLL의 개발 심볼은 독립 포터블 게시 결과에서 제외합니다. -->
+  <Target Name="ExcludeDesktopHostDebugSymbols" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+</Project>

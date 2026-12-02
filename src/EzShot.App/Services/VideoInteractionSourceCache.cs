@@ -9,7 +9,6 @@ namespace EzShot.App.Services;
 // 현재 시각의 자르기 전 소스를 공통 RAM 예산 안에서 임대하고 재사용합니다.
 internal sealed class VideoInteractionSourceCache : IDisposable
 {
-    private readonly string _ffmpeg;
     private readonly VideoPreviewMemoryBudget _budget;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -21,9 +20,9 @@ internal sealed class VideoInteractionSourceCache : IDisposable
     private long Capacity => Math.Min(64L * 1024 * 1024, _budget.LimitBytes / 16);
 
     // 창이 사용하는 공통 예산에 선택적 소스 캐시 회수자를 연결합니다.
-    public VideoInteractionSourceCache(string ffmpegPath, VideoPreviewMemoryController controller)
+    public VideoInteractionSourceCache(VideoPreviewMemoryController controller)
     {
-        _ffmpeg = ffmpegPath; _budget = controller.Managed;
+        _budget = controller.Managed;
         _reclaimer = _budget.RegisterReclaimer(GetCandidate, Reclaim);
     }
 
@@ -125,7 +124,7 @@ internal sealed class VideoInteractionSourceCache : IDisposable
                 var snapshot = new VideoTimelineProject(Guid.NewGuid(), VideoTimelineProject.CurrentSchemaVersion,
                     settings with { Width = canvasWidth, Height = canvasHeight, PlaybackSpeed = 1 }, [sourceClip], TimeSpan.Zero, 80,
                     [new(track, "원본")], [new(placement, 0, 0, canvasWidth, canvasHeight, Stretch: true, Crop: null)]);
-                var source = new VideoCompositionFrameSource(_ffmpeg, snapshot,
+                var source = new VideoCompositionFrameSource(snapshot,
                     new Dictionary<Guid, string> { [asset.Id] = asset.VideoPath }, key.Width, key.Height,
                     new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, singleFrame: true);
                 try

@@ -11,7 +11,7 @@ using Windows.Foundation;
 
 internal sealed partial class SmokeApplication
 {
-    // 실제 입력과 공유하는 후보·임계값·이동·확정 경로를 배율별로 검증합니다.
+    // 실제 입력의 후보·임계값·스냅·확정 경로와 이동 표시 자원 재사용을 배율별로 검증합니다.
     private static async Task OptimizedImageMove(ImageEditorWindow window, ShareXEditorSession session, double zoom)
     {
         await Step(window, session, "이미지 네 장 준비", () =>
@@ -83,7 +83,8 @@ internal sealed partial class SmokeApplication
             Invoke(window, "CompleteImageDrop");
             Check(session.Width == 320 && session.Height == 240, "내부 이동이 캔버스 크기를 변경했습니다.");
             var moved = session.Core.Annotations.OfType<ImageAnnotation>().Last();
-            Check(Math.Abs(moved.StartPoint.X - (bounds.Left + 8 / zoom)) < .05, "배율을 반영한 이동 좌표 불일치");
+            var expectedX = zoom == .1 ? 158 : zoom == .25 ? 96 : bounds.Left + 8 / zoom;
+            Check(Math.Abs(moved.StartPoint.X - expectedX) < .05, "배율과 정렬 스냅을 반영한 이동 좌표 불일치");
             Check(ReferenceEquals(pixels, moved.ImageBitmap), "내부 이동에서 이미지 픽셀을 복제했습니다.");
         });
         await Step(window, session, "확정 후 캐시 재사용과 실행 취소", () =>

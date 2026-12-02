@@ -23,22 +23,25 @@ public sealed partial class VideoEditorWindow
             var divisor = _previewQualityDivisor;
             var previewLimit = _previewFrameRateLimit;
             var settings = _editor.Project.Settings;
+            var preferences = _rememberPreferences ? AppServices.Preferences : new EzShot.Core.Settings.EditorPreferences();
             var previewSettings = VideoPreviewFrameRate.CreateProject(_editor.Project, previewLimit).Settings;
             var dimensions = GetPreviewDimensions(settings.Width, settings.Height);
             var preset = new ComboBox { Header = "출력 프리셋", HorizontalAlignment = HorizontalAlignment.Stretch };
             preset.Items.Add("일반 내보내기"); preset.Items.Add("프록시 · 현재 미리보기"); preset.SelectedIndex = 0;
             var format = new ComboBox { Header = "파일 형식", HorizontalAlignment = HorizontalAlignment.Stretch };
-            format.Items.Add("MP4 동영상"); format.Items.Add("GIF 이미지"); format.SelectedIndex = 0;
+            format.Items.Add("MP4 동영상"); format.Items.Add("GIF 이미지"); format.SelectedIndex = preferences.ExportFormat;
             var scale = new ComboBox { Header = "해상도 배율", HorizontalAlignment = HorizontalAlignment.Stretch };
-            scale.Items.Add("100%"); scale.Items.Add("75%"); scale.Items.Add("50%"); scale.SelectedIndex = 0;
+            scale.Items.Add("100%"); scale.Items.Add("75%"); scale.Items.Add("50%"); scale.SelectedIndex = preferences.ExportScale;
             var fps = new NumberBox { Header = "저장 FPS", Minimum = 1, Maximum = 240, SmallChange = 1,
-                Value = (double)settings.FrameRateNumerator / settings.FrameRateDenominator,
+                Value = preferences.ExportFps > 0 ? preferences.ExportFps : (double)settings.FrameRateNumerator / settings.FrameRateDenominator,
                 ValidationMode = NumberBoxValidationMode.Disabled, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden };
-            var bitrate = new NumberBox { Header = "MP4 비트레이트 (Mbps)", Minimum = .1, Maximum = 200, Value = 8,
+            var bitrate = new NumberBox { Header = "MP4 비트레이트 (Mbps)", Minimum = .1, Maximum = 200, Value = preferences.ExportMbps,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden };
             var palette = new ComboBox { Header = "GIF 팔레트 색 수", HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
             foreach (var value in new[] { 256, 128, 64, 32 }) palette.Items.Add(value.ToString());
-            palette.SelectedIndex = 0;
+            palette.SelectedIndex = preferences.ExportPalette;
+            bitrate.Visibility = format.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            palette.Visibility = format.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
             format.SelectionChanged += (_, _) => { bitrate.Visibility = format.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
                 palette.Visibility = format.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed; };
             var proxyNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 360, Visibility = Visibility.Collapsed,
@@ -53,6 +56,7 @@ public sealed partial class VideoEditorWindow
                 fps.Value = proxy ? (double)previewSettings.FrameRateNumerator / previewSettings.FrameRateDenominator : normalFps;
                 proxyNotice.Visibility = proxy ? Visibility.Visible : Visibility.Collapsed;
             };
+            preset.SelectedIndex = preferences.ExportPreset;
             var panel = new StackPanel { Spacing = 12, MinWidth = 310 };
             NumberBoxDragBehavior.Attach(bitrate);
             NumberBoxDragBehavior.Attach(fps);
@@ -76,8 +80,15 @@ public sealed partial class VideoEditorWindow
             var picker = new FileSavePicker(AppWindow.Id) { SuggestedStartLocation = PickerLocationId.VideosLibrary,
                 SuggestedFileName = $"EzShot_{(proxy ? "Proxy" : "Edit")}_{DateTime.Now:yyyyMMdd_HHmmss}" };
             picker.FileTypeChoices.Add(gif ? "GIF 이미지" : "MP4 동영상", new List<string> { gif ? ".gif" : ".mp4" });
+            if (preferences.ExportDirectory is { } folder && Directory.Exists(folder)) picker.SuggestedFolder = folder;
             var file = await picker.PickSaveFileAsync();
             if (file is null || _closed) return;
+            if (_rememberPreferences) await AppServices.UpdatePreferencesAsync(p => p with
+            {
+                ExportPreset = preset.SelectedIndex, ExportFormat = format.SelectedIndex, ExportScale = scale.SelectedIndex,
+                ExportFps = proxy ? normalFps : fps.Value, ExportMbps = bitrate.Value, ExportPalette = palette.SelectedIndex,
+                ExportDirectory = Path.GetDirectoryName(file.Path)
+            });
             _exportTask = proxy ? ExportProxySnapshotAsync(file.Path, options, divisor, previewLimit) : ExportSnapshotAsync(file.Path, options);
             await _exportTask;
         }
@@ -145,7 +156,7 @@ public sealed partial class VideoEditorWindow
         var (width, height) = VideoPreviewQuality.GetDimensions(snapshot.CanvasBounds.Width, snapshot.CanvasBounds.Height, divisor);
         var paths = snapshot.Clips.Select(c => c.AssetId).Distinct().ToDictionary(id => id, id => assets[id].VideoPath);
         var plan = CreatePreviewRenderPlan(preview, paths, assets, width, height, divisor);
-        var frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, preview, paths, width, height, assets);
+        var frames = new VideoCompositionFrameSource(preview, paths, width, height, assets);
         try
         {
             using var session = await _previewMemoryController.RegisterSessionAsync(plan.Profile.FrameBytes, false, token,

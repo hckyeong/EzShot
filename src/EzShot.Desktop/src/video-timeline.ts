@@ -1,0 +1,467 @@
+import type { DesktopApi } from "./api";
+import { clock, effectKind, effectNames, node } from "./video-types";
+import type { Clip, Effect, VideoState, CachedRange, WaveBins } from "./video-types";
+
+export type TrimRequest = { id: string; sourceTime: number; end: boolean };
+export type TimelineTarget = { at: number; trackId?: string; layerIndex?: number };
+type Commands = {
+  run(operation: string, args?: Record<string, unknown>): Promise<void>;
+  seek(at: number, commit: boolean): void;
+  interact(active: boolean): void;
+  trim(request: TrimRequest | null): void;
+  insertAsset(id: string, target: TimelineTarget): void;
+  textEffect(id: string): void;
+  status(message: string): void;
+};
+type Drag = {
+  pointer: number; x: number; y: number; seconds: number; item?: Clip | Effect;
+  element?: HTMLElement; effect: boolean; trim: "" | "start" | "end"; moved: boolean; selecting: Promise<void>;
+};
+
+// 타임라인 행, 캐시 범위, 파형과 직접 조작 영역을 표시합니다.
+export class VideoTimeline {
+  private state: VideoState | undefined;
+  private readonly body = node("div", "v-timeline-body");
+  private readonly playhead = node("div", "v-playhead");
+  private readonly razorLine = node("div", "v-razor-line");
+  private readonly cacheLine = node("div", "v-cache-line");
+  private readonly collapsed = new Set<string>();
+  private readonly waveforms = new Map<string, Promise<WaveBins>>();
+  private readonly observedWaves = new WeakMap<Element, { clip: Clip; width: number }>();
+  private readonly observer: IntersectionObserver;
+  private drag: Drag | undefined;
+  private ranges: CachedRange[] = [];
+  private marquee?: { x: number; y: number; additive: boolean; clips: string[]; effects: string[] };
+  private readonly selectionBox = node("div", "v-selection-marquee");
+  private readonly header = 110;
+  snap = true;
+  razor = false;
+  position = 0;
+
+  // 기존 행의 콘텐츠만 필요 시 파형을 준비하도록 화면 교차를 추적합니다.
+  constructor(readonly root: HTMLElement, private readonly api: DesktopApi, private readonly actions: Commands) {
+    root.classList.add("v-timeline");
+    root.tabIndex = 0;
+    root.append(this.body);
+    this.observer = new IntersectionObserver(items => {
+      for (const entry of items) {
+        if (!entry.isIntersecting) continue;
+        this.observer.unobserve(entry.target);
+        const data = this.observedWaves.get(entry.target);
+        if (data && entry.target instanceof HTMLCanvasElement) void this.drawWave(entry.target, data.clip, data.width);
+      }
+    }, { root });
+    root.addEventListener("pointerdown", this.down);
+    root.addEventListener("pointermove", this.move);
+    root.addEventListener("pointerup", this.up);
+    root.addEventListener("pointercancel", this.cancel);
+    root.addEventListener("keydown", this.keys);
+    root.addEventListener("pointerleave", () => this.razorLine.hidden = true);
+    root.addEventListener("dblclick", this.doubleClick);
+    root.addEventListener("dragover", this.dragOver);
+    root.addEventListener("drop", this.drop);
+  }
+
+  // 편집 상태를 영상·연결 오디오 쌍과 조밀한 효과 줄로 배치합니다.
+  render(state: VideoState): void {
+    this.state = state;
+    this.observer.disconnect();
+    this.body.replaceChildren();
+    const width = Math.max(this.root.clientWidth - this.header - 2, (state.duration + 1) * state.pixelsPerSecond, 280);
+    this.body.style.width = `${width + this.header}px`;
+    this.root.style.setProperty("--video-row-header", `${this.header}px`);
+    this.root.classList.toggle("v-razor-mode", this.razor);
+    this.body.append(this.ruler(width));
+    const tracks = new Map(state.tracks.map(track => [track.id, track]));
+    const effects = new Map(state.effectTracks.map(track => [track.id, track]));
+    for (const id of [...state.layerOrder].reverse()) {
+      const track = tracks.get(id);
+      const effect = effects.get(id);
+      if (track) {
+        const clips = state.clips.filter(clip => clip.trackId === id);
+        const video = this.row(id, track.name, "video", width);
+        for (const clip of clips) video.append(this.clip(clip, false));
+        this.body.append(video);
+        const audio = this.row(id, "오디오", "audio", width);
+        const mute = node("button", "v-row-toggle", track.isMuted ? "음소거 해제" : "음소거");
+        mute.type = "button"; mute.title = mute.textContent ?? "";
+        mute.addEventListener("click", () => { void this.actions.run("mute", { id, value: !track.isMuted }); });
+        audio.firstElementChild?.append(mute);
+        for (const clip of clips) if (state.assets.find(asset => asset.id === clip.assetId)?.hasAudio) audio.append(this.clip(clip, true));
+        this.body.append(audio);
+      } else if (effect) {
+        const row = this.row(id, effect.name, "effect", width);
+        row.classList.toggle("v-collapsed-effect", this.collapsed.has(id));
+        const visibility = node("button", "v-row-toggle", effect.isVisible ? "숨기기" : "표시");
+        visibility.type = "button"; visibility.title = "효과 트랙 표시";
+        visibility.addEventListener("click", () => { void this.actions.run("visibility", { id, value: !effect.isVisible }); });
+        row.firstElementChild?.append(visibility);
+        for (const item of state.effects.filter(value => value.trackId === id)) {
+          const bar = this.timeSpan(item, true, false);
+          const kind = effectKind(item);
+          bar.append(node("span", "", kind === "Text" ? item.style.text || "텍스트" : effectNames[kind]));
+          bar.style.backgroundColor = kind === "Mosaic" ? "#55534d" : kind === "Blur" ? "#554b66" : "#594463";
+          if (!effect.isVisible || !item.isVisible) bar.style.opacity = ".5";
+          row.append(bar);
+        }
+        this.body.append(row);
+      }
+    }
+    if (!state.layerOrder.length) this.body.append(this.row("", "영상", "video", width));
+    this.body.append(this.playhead, this.razorLine, this.cacheLine);
+    this.razorLine.hidden = true;
+    this.setPosition(this.position);
+    this.setCached(this.ranges);
+  }
+
+  // 시간눈금 폭에 맞는 1·2·5 단위 표시 간격을 선택합니다.
+  private ruler(width: number): HTMLElement {
+    const bar = node("div", "v-ruler");
+    bar.append(node("span", "v-header", "시간"));
+    const scale = this.state?.pixelsPerSecond ?? 80;
+    const unit = 70 / scale;
+    const base = 10 ** Math.floor(Math.log10(unit));
+    const step = [1, 2, 5, 10].map(value => value * base).find(value => value >= unit) ?? unit;
+    const count = Math.min(12000, Math.floor(width / scale / step));
+    for (let i = 0; i <= count; i++) {
+      const mark = node("span", "v-tick", clock(i * step).replace(/^00:/, ""));
+      mark.style.left = `${this.header + i * step * scale}px`;
+      bar.append(mark);
+    }
+    return bar;
+  }
+
+  // 수평 스크롤 중에도 트랙 라벨은 표시 영역의 왼쪽에 유지합니다.
+  private row(id: string, label: string, kind: string, width: number): HTMLElement {
+    const row = node("div", `v-track v-track-${kind}`);
+    row.dataset.trackId = id; row.dataset.trackKind = kind; row.style.width = `${width + this.header}px`;
+    const title = node("div", "v-header", label);
+    title.title = label;
+    if (id) {
+      title.draggable = kind !== "audio";
+      title.addEventListener("dragstart", event => {
+        event.dataTransfer?.setData("application/x-ezshot-track", id);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+      });
+    }
+    row.append(title);
+    return row;
+  }
+
+  // 영상과 오디오의 연결을 같은 원본 색과 선택 테두리로 나타냅니다.
+  private clip(clip: Clip, audio: boolean): HTMLElement {
+    const asset = this.state?.assets.find(value => value.id === clip.assetId);
+    const bar = this.timeSpan(clip, false, audio);
+    const hue = parseInt(clip.assetId.slice(0, 6), 16) % 360;
+    bar.style.backgroundColor = `hsl(${hue} ${audio ? 34 : 43}% ${audio ? 31 : 37}%)`;
+    if (audio) {
+      const wave = node("canvas", "v-wave");
+      wave.setAttribute("aria-label", "원본 오디오 파형");
+      const width = Math.min(2048, Math.max(32, Math.ceil((clip.end - clip.start) * (this.state?.pixelsPerSecond ?? 80))));
+      this.observedWaves.set(wave, { clip, width });
+      this.observer.observe(wave);
+      bar.append(wave);
+    } else bar.append(node("span", "", asset?.name ?? "원본 없음"));
+    bar.title = `${asset?.name ?? "원본 없음"} · ${clock(clip.start)} – ${clock(clip.end)}`;
+    return bar;
+  }
+
+  // 표본 집계는 호스트에 맡기고 반환된 최소·최대 열만 그립니다.
+  private async drawWave(canvas: HTMLCanvasElement, clip: Clip, width: number): Promise<void> {
+    const key = `${clip.assetId}|${clip.sourceIn}|${clip.sourceOut}|${width}`;
+    let task = this.waveforms.get(key);
+    if (!task) {
+      task = this.api.call<WaveBins>("video.waveform", { assetId: clip.assetId, start: clip.sourceIn, end: clip.sourceOut, columns: width, detailed: false });
+      this.waveforms.set(key, task);
+      if (this.waveforms.size > 128) this.waveforms.delete(this.waveforms.keys().next().value!);
+    }
+    try {
+      const wave = await task;
+      if (!canvas.isConnected || wave.failed) return;
+      canvas.width = width; canvas.height = 22;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.strokeStyle = "rgba(236,245,255,.75)";
+      context.beginPath();
+      for (let index = 0; index < wave.bins.length; index++) {
+        const x = index * width / wave.bins.length + .5;
+        context.moveTo(x, 11 - wave.bins[index].maximum * 10);
+        context.lineTo(x, 11 - wave.bins[index].minimum * 10);
+      }
+      context.stroke();
+    } catch { this.waveforms.delete(key); }
+  }
+
+  // 편집 요소의 시간 영역과 앞뒤 트림 손잡이를 맞춥니다.
+  private timeSpan(item: Clip | Effect, effect: boolean, audio: boolean): HTMLElement {
+    const scale = this.state?.pixelsPerSecond ?? 80;
+    const element = node("div", `v-span ${audio ? "v-audio-span" : ""}`);
+    element.dataset.id = item.id; element.dataset.effect = String(effect);
+    element.style.left = `${this.header + item.start * scale}px`;
+    element.style.width = `${Math.max(2, (item.end - item.start) * scale)}px`;
+    element.classList.toggle("selected", !!(effect ? this.state?.selection.effectIds : this.state?.selection.clipIds)?.includes(item.id));
+    for (const side of ["start", "end"]) {
+      const grip = node("div", `v-trim v-trim-${side}`);
+      grip.dataset.trim = side;
+      element.append(grip);
+    }
+    return element;
+  }
+
+  // 재생 위치와 프레임 표시를 독립적으로 갱신합니다.
+  setPosition(position: number): void {
+    this.position = position;
+    this.playhead.style.left = `${this.header + position * (this.state?.pixelsPerSecond ?? 80)}px`;
+  }
+
+  // 동일한 렌더 계획에서 완성된 캐시 구간만 녹색으로 표시합니다.
+  setCached(ranges: CachedRange[]): void {
+    this.ranges = ranges;
+    const scale = this.state?.pixelsPerSecond ?? 80;
+    this.cacheLine.replaceChildren(...ranges.map(range => {
+      const span = node("i");
+      span.style.left = `${this.header + range.start * scale}px`;
+      span.style.width = `${Math.max(1, (range.end - range.start) * scale)}px`;
+      return span;
+    }));
+  }
+
+  // 포인터 위치를 스크롤을 포함한 시간 좌표로 바꿉니다.
+  private timeAt(x: number): number {
+    return Math.max(0, (x - this.root.getBoundingClientRect().left - this.header + this.root.scrollLeft) / (this.state?.pixelsPerSecond ?? 80));
+  }
+
+  // 그룹 이동은 선택 묶음 자체를 제외한 시간선과 다른 요소의 경계에 붙습니다.
+  private snapAt(seconds: number, exclude?: string, includePlayhead = true, group = false): number {
+    if (!this.snap || !this.state) return Math.max(0, seconds);
+    const selected = exclude && (group || this.drag?.item && !this.drag.trim)
+      ? [...this.state.selection.clipIds, ...this.state.selection.effectIds] : [];
+    const markers = [
+      0, ...(includePlayhead ? [this.position] : []),
+      ...[...this.state.clips, ...this.state.effects].filter(item => item.id !== exclude && !selected.includes(item.id)).flatMap(item => [item.start, item.end]),
+    ];
+    let nearest = seconds, distance = 8 / this.state.pixelsPerSecond;
+    for (const marker of markers) {
+      const gap = Math.abs(seconds - marker);
+      if (gap <= distance) { distance = gap; nearest = marker; }
+    }
+    return Math.max(0, nearest);
+  }
+
+  // 클릭한 행과 위아래 경계에서 기존 행 또는 새 레이어의 목적지를 구분합니다.
+  targetAt(x: number, y: number): TimelineTarget {
+    const target = document.elementFromPoint(x, y)?.closest<HTMLElement>(".v-track");
+    const at = this.snapAt(this.timeAt(x));
+    const id = target?.dataset.trackId;
+    if (!target || !this.state || !id) return { at };
+    const rect = target.getBoundingClientRect();
+    const index = this.state.layerOrder.indexOf(id);
+    if (y - rect.top < 5 || rect.bottom - y <= 5) return { at, layerIndex: y - rect.top < 5 ? index + 1 : index };
+    return target.dataset.trackKind === "effect" ? { at, layerIndex: index } : { at, trackId: id };
+  }
+
+  // 선택 도구 이동과 컷 도구 클릭을 분리하고 편집 위치는 선택만으로 바꾸지 않습니다.
+  private down = (event: PointerEvent): void => {
+    if (event.button !== 0 || !(event.target instanceof HTMLElement) || !this.state || event.target.closest("button,.v-header")) return;
+    this.root.focus({ preventScroll: true });
+    const element = event.target.closest<HTMLElement>(".v-span");
+    const effect = element?.dataset.effect === "true";
+    const item = (effect ? this.state.effects : this.state.clips).find(clip => clip.id === element?.dataset.id);
+    const seconds = this.timeAt(event.clientX);
+    if (this.razor) {
+      if (item) {
+        const atPlayhead = this.snap && this.position > item.start && this.position < item.end && Math.abs(seconds - this.position) * this.state.pixelsPerSecond <= 8;
+        void this.actions.run("split", { id: item.id, effect, at: atPlayhead ? this.position : seconds, preserveTime: atPlayhead });
+      }
+      return;
+    }
+    const trim = event.target.dataset.trim as "" | "start" | "end" | undefined;
+    const selecting = item && (!element?.classList.contains("selected") || event.ctrlKey || event.shiftKey)
+      ? this.actions.run("select", { id: item.id, effect, toggle: event.ctrlKey, extend: event.shiftKey }) : Promise.resolve();
+    if (item && (event.ctrlKey || event.shiftKey)) return;
+    if (!item && !event.target.closest(".v-ruler,.v-playhead")) {
+      const rect = this.body.getBoundingClientRect();
+      this.marquee = { x: event.clientX - rect.left, y: event.clientY - rect.top, additive: event.ctrlKey,
+        clips: [...this.state.selection.clipIds], effects: [...this.state.selection.effectIds] };
+    }
+    this.drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, seconds, item, element: element ?? undefined,
+      effect, trim: trim ?? "", moved: false, selecting };
+    this.root.setPointerCapture(event.pointerId);
+    this.actions.interact(true);
+    if (!item && !this.marquee) this.actions.seek(Math.min(this.state.duration, this.snapAt(seconds, undefined, false)), false);
+  };
+
+  // 이동 중 시간선은 즉시 표시하고 실제 편집은 포인터를 놓을 때 확정합니다.
+  private move = (event: PointerEvent): void => {
+    const state = this.state;
+    if (!state) return;
+    const at = this.timeAt(event.clientX);
+    this.razorLine.hidden = !this.razor;
+    if (this.razor) this.razorLine.style.left = `${this.header + this.snapAt(at) * state.pixelsPerSecond}px`;
+    const drag = this.drag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const delta = at - drag.seconds;
+    drag.moved ||= Math.abs(event.clientX - drag.x) > 3 || Math.abs(event.clientY - drag.y) > 3;
+    if (this.marquee) this.updateMarquee(event.clientX, event.clientY);
+    else if (!drag.item) this.actions.seek(Math.min(state.duration, this.snapAt(at, undefined, false)), false);
+    else if (drag.moved && drag.element) {
+      if (drag.trim) {
+        drag.element.style.outlineWidth = "2px";
+        if (!drag.effect) {
+          const clip = drag.item as Clip;
+          const end = drag.trim === "end";
+          const sourceTime = (end ? clip.sourceOut : clip.sourceIn) +
+            (this.snapAt((end ? clip.end : clip.start) + delta, clip.id) - (end ? clip.end : clip.start)) * clip.speed;
+          this.actions.trim({ id: clip.id, sourceTime: Math.max(0, sourceTime), end });
+        }
+      }
+      else drag.element.style.transform = `translateX(${delta * state.pixelsPerSecond}px)`;
+    }
+  };
+
+  // 드래그 결과를 기존 이동·트림·선택 묶음 명령으로 확정합니다.
+  private up = (event: PointerEvent): void => {
+    const drag = this.drag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const marquee = this.marquee;
+    const chosen = marquee ? this.updateMarquee(event.clientX, event.clientY) : undefined;
+    this.drag = undefined;
+    this.marquee = undefined;
+    this.selectionBox.remove();
+    if (this.root.hasPointerCapture(event.pointerId)) this.root.releasePointerCapture(event.pointerId);
+    this.actions.trim(null);
+    if (chosen) {
+      void this.actions.run("selectItems", chosen).finally(() => this.actions.interact(false));
+      return;
+    }
+    if (drag.element) { drag.element.style.transform = ""; drag.element.style.outlineWidth = ""; }
+    const item = drag.item;
+    const delta = this.timeAt(event.clientX) - drag.seconds;
+    if (!item) {
+      this.actions.seek(this.position, true);
+      this.actions.interact(false);
+      return;
+    }
+    if (!drag.moved) {
+      void drag.selecting.then(() => this.actions.run("select", { id: item.id, effect: drag.effect }))
+        .finally(() => this.actions.interact(false));
+      return;
+    }
+    const destination = this.targetAt(event.clientX, event.clientY);
+    const effectTrack = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".v-track-effect")?.dataset.trackId;
+    if (drag.effect && effectTrack) { destination.trackId = effectTrack; delete destination.layerIndex; }
+    void drag.selecting.then(async () => {
+      if (drag.trim) {
+        const editStart = drag.trim === "start" ? this.snapAt(item.start + delta, item.id) : item.start;
+        const editEnd = drag.trim === "end" ? this.snapAt(item.end + delta, item.id) : item.end;
+        if (editEnd <= editStart) return;
+        const clip = drag.effect ? null : item as Clip;
+        const start = clip ? Math.max(0, clip.sourceIn + (editStart - clip.start) * clip.speed) : editStart;
+        const asset = clip ? this.state?.assets.find(value => value.id === clip.assetId) : undefined;
+        const unboundedEnd = clip ? clip.sourceOut + (editEnd - clip.end) * clip.speed : editEnd;
+        const end = asset ? Math.min(asset.duration, unboundedEnd) : unboundedEnd;
+        await this.actions.run("trim", { id: item.id, effect: drag.effect, start, end, preserveTime: drag.effect });
+      } else {
+        const at = this.snapAt(item.start + delta, item.id, true, true);
+        const selection = this.state?.selection;
+        const group = !!selection && selection.clipIds.length + selection.effectIds.length > 1;
+        const sameType = drag.effect ? this.state?.effectTracks : this.state?.tracks;
+        const offset = destination.trackId && sameType ? sameType.findIndex(track => track.id === destination.trackId) - sameType.findIndex(track => track.id === item.trackId) : 0;
+        await this.actions.run("move", { ...destination, at, effect: drag.effect, id: item.id, group, delta: at - item.start, trackOffset: offset, preserveTime: true });
+      }
+    }).finally(() => this.actions.interact(false));
+  };
+
+  // 취소된 포인터에서는 모델을 바꾸지 않고 표시와 조작 보류를 정리합니다.
+  private cancel = (): void => {
+    if (this.drag?.element) { this.drag.element.style.transform = ""; this.drag.element.style.outlineWidth = ""; }
+    const pointer = this.drag?.pointer;
+    this.drag = undefined;
+    this.marquee = undefined;
+    this.selectionBox.remove();
+    if (pointer !== undefined && this.root.hasPointerCapture(pointer)) this.root.releasePointerCapture(pointer);
+    if (this.state) this.render(this.state);
+    this.actions.trim(null);
+    this.actions.interact(false);
+  };
+
+  // 사각 선택은 화면에서만 미리 표시하고 놓을 때 한 번 확정하여 취소 시 기존 선택을 보존합니다.
+  private updateMarquee(x: number, y: number): { clipIds: string[]; effectIds: string[] } {
+    const marquee = this.marquee!;
+    const rect = this.body.getBoundingClientRect();
+    const left = Math.min(marquee.x, x - rect.left), right = Math.max(marquee.x, x - rect.left);
+    const top = Math.min(marquee.y, y - rect.top), bottom = Math.max(marquee.y, y - rect.top);
+    const clips = new Set(marquee.additive ? marquee.clips : []);
+    const effects = new Set(marquee.additive ? marquee.effects : []);
+    for (const span of this.body.querySelectorAll<HTMLElement>(".v-span")) {
+      const box = span.getBoundingClientRect();
+      const row = span.closest<HTMLElement>(".v-track")!.getBoundingClientRect();
+      if (box.right - rect.left >= left && box.left - rect.left <= right &&
+          row.bottom - rect.top >= top && row.top - rect.top <= bottom && span.dataset.id) {
+        (span.dataset.effect === "true" ? effects : clips).add(span.dataset.id);
+      }
+    }
+    for (const span of this.body.querySelectorAll<HTMLElement>(".v-span")) {
+      span.classList.toggle("selected", (span.dataset.effect === "true" ? effects : clips).has(span.dataset.id!));
+    }
+    Object.assign(this.selectionBox.style, { left: `${left}px`, top: `${top}px`, width: `${right-left}px`, height: `${bottom-top}px`, zIndex: "6" });
+    this.body.append(this.selectionBox);
+    return { clipIds: [...clips], effectIds: [...effects] };
+  }
+
+  // 조작 중 전체 선택은 막고 Escape는 사각 선택과 이동 초안만 취소합니다.
+  private keys = (event: KeyboardEvent): void => {
+    if (!this.drag) return;
+    if (event.key === "Escape" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")) {
+      event.preventDefault(); event.stopPropagation();
+      if (event.key === "Escape") this.cancel();
+    }
+  };
+
+  // 텍스트 막대와 효과 라벨에 서로 다른 더블 클릭 동작을 연결합니다.
+  private doubleClick = (event: MouseEvent): void => {
+    if (!(event.target instanceof HTMLElement) || !this.state) return;
+    const span = event.target.closest<HTMLElement>(".v-span[data-effect='true']");
+    const effect = this.state.effects.find(item => item.id === span?.dataset.id);
+    if (effect && effectKind(effect) === "Text") this.actions.textEffect(effect.id);
+    const row = event.target.closest<HTMLElement>(".v-header")?.closest<HTMLElement>(".v-track-effect");
+    const id = row?.dataset.trackId;
+    if (id) {
+      if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);
+      row.classList.toggle("v-collapsed-effect", this.collapsed.has(id));
+    }
+  };
+
+  // 앱 내부 영상·트랙 드래그만 브라우저 MIME으로 받습니다.
+  private dragOver = (event: DragEvent): void => {
+    if (event.dataTransfer?.types.some(type => type === "application/x-ezshot-video" || type === "application/x-ezshot-track")) event.preventDefault();
+  };
+
+  // 드롭한 영상의 시간·트랙과 라벨 이동 순서를 기존 편집 명령에 전달합니다.
+  private drop = (event: DragEvent): void => {
+    const asset = event.dataTransfer?.getData("application/x-ezshot-video");
+    const track = event.dataTransfer?.getData("application/x-ezshot-track");
+    if (!asset && !track) return;
+    event.preventDefault();
+    const target = this.targetAt(event.clientX, event.clientY);
+    if (asset) this.actions.insertAsset(asset, target);
+    else if (track && this.state) {
+      const index = target.layerIndex ?? this.state.layerOrder.indexOf(target.trackId ?? "");
+      if (index >= 0) void this.actions.run("reorder", { id: track, index: Math.min(index, this.state.layerOrder.length - 1) });
+    }
+  };
+
+  // 타임라인에 묶인 관찰과 입력을 해제합니다.
+  dispose(): void {
+    this.observer.disconnect();
+    this.root.removeEventListener("pointerdown", this.down);
+    this.root.removeEventListener("pointermove", this.move);
+    this.root.removeEventListener("pointerup", this.up);
+    this.root.removeEventListener("pointercancel", this.cancel);
+    this.root.removeEventListener("keydown", this.keys);
+    this.root.removeEventListener("dblclick", this.doubleClick);
+    this.root.removeEventListener("dragover", this.dragOver);
+    this.root.removeEventListener("drop", this.drop);
+    this.waveforms.clear();
+  }
+}

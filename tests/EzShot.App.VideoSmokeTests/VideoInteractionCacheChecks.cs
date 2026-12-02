@@ -26,7 +26,7 @@ internal sealed partial class VideoSmokeApplication
         var provider = Get<object>(Get<object>(window, "_previewMemoryController"), "_statusProvider");
         using var controller = (IDisposable)Activator.CreateInstance(controllerType, flags, null, [managed, native, audio, provider, false], null)!;
         using var managedLifetime = (IDisposable)managed;
-        using var cache = (IDisposable)Activator.CreateInstance(cacheType, [AppServices.FfmpegPath!, controller])!;
+        using var cache = (IDisposable)Activator.CreateInstance(cacheType, [controller])!;
         var first = Guid.NewGuid(); var second = Guid.NewGuid(); var track = Guid.NewGuid(); var secondTrack = Guid.NewGuid();
         var project = new VideoTimelineProject(Guid.NewGuid(), VideoTimelineProject.CurrentSchemaVersion, fixture.Settings,
             [new(Guid.NewGuid(), asset.Id, TimeSpan.Zero, asset.Duration, TrackId: track, PlacementId: first),

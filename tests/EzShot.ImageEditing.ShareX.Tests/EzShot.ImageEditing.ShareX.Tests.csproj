@@ -5,9 +5,17 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/EzShot.Infrastructure/VideoEditing/VideoEffectFilter.cs" Link="VideoEffectFilter.cs" />
+    <Compile Include="../../src/EzShot.Infrastructure/VideoEditing/VideoCropFilter.cs" Link="VideoCropFilter.cs" />
+    <Compile Include="../../src/EzShot.Infrastructure/VideoEditing/NativeVideoCompositionPlan.cs" Link="NativeVideoCompositionPlan.cs" />
+    <Compile Include="../../src/EzShot.Infrastructure/VideoEditing/NativeVideoFrameSource.cs" Link="NativeVideoFrameSource.cs" />
+    <Compile Include="../../src/EzShot.App/Services/VideoCompositionFrameSource.cs" Link="App/VideoCompositionFrameSource.cs" />
+    <Compile Include="../../src/EzShot.App/Services/VideoPreviewMemoryBudget.cs" Link="App/VideoPreviewMemoryBudget.cs" />
+    <Compile Include="../../src/EzShot.App/Services/VideoPreviewMemoryController.cs" Link="App/VideoPreviewMemoryController.cs" />
+    <Compile Include="../../src/EzShot.App/Services/VideoPreviewMemoryStatus.cs" Link="App/VideoPreviewMemoryStatus.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
     <PackageReference Include="xunit" Version="2.5.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />

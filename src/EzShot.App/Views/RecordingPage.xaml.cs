@@ -1,3 +1,4 @@
+﻿using EzShot.NativeBridge;
 using EzShot.App.Overlays;
 using EzShot.App.Services;
 using EzShot.Core.Capture;
@@ -18,7 +19,7 @@ public sealed partial class RecordingPage : Page
 {
     private const string CannotOverwriteInputVideoMessage = "원본 영상 파일과 같은 경로로 저장할 수 없습니다. 다른 파일 이름을 선택해 주세요.";
 
-    private FfmpegRecordingSession? _recordingSession;
+    private NativeScreenRecordingSession? _recordingSession;
     private WasapiLoopbackRecordingSession? _systemAudioSession;
     private RecordingOverlayWindow? _recordingOverlay;
     private RecordingEscapeStopHook? _escapeStopHook;
@@ -45,15 +46,9 @@ public sealed partial class RecordingPage : Page
         InitializeRecordingState();
     }
 
+    // 화면 녹화 준비는 외부 실행 파일 존재 여부와 분리합니다.
     private void InitializeRecordingState()
     {
-        if (AppServices.FfmpegPath is null)
-        {
-            SetStatus(@"FFmpeg 실행 파일을 찾을 수 없습니다. 설치 폴더의 tools\ffmpeg\ffmpeg.exe가 누락되었거나 PATH에서 FFmpeg를 찾을 수 없습니다.");
-            SetControls(isRecording: false, isBusy: false);
-            return;
-        }
-
         SetStatus("녹화할 대상을 선택하세요.");
         SetControls(isRecording: false, isBusy: false);
     }
@@ -97,11 +92,6 @@ public sealed partial class RecordingPage : Page
         }
 
         var probe = AppServices.CreateMediaMetadataProbe();
-        if (probe is null)
-        {
-            SetStatus("FFmpeg 실행 파일을 찾을 수 없어 영상 파일을 편집할 수 없습니다.");
-            return;
-        }
 
         try
         {
@@ -328,11 +318,6 @@ public sealed partial class RecordingPage : Page
     private async Task StartRecordingAsync(ScreenRect rect, string modeName)
     {
         var recorder = AppServices.CreateScreenRecorder();
-        if (recorder is null)
-        {
-            throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다.");
-        }
-
         AppServices.VerifyRecordingStorageAccess();
         var settings = AppServices.CurrentSettings;
         using var preparation = new CancellationTokenSource();
@@ -459,7 +444,7 @@ public sealed partial class RecordingPage : Page
     }
 
     // 백그라운드 후보 검사에서 호출되더라도 녹화 안내 창은 UI 스레드에서 다룹니다.
-    private Task<StartedRecording> StartRecordingAttemptOnDispatcherAsync(FfmpegScreenRecorder recorder,
+    private Task<StartedRecording> StartRecordingAttemptOnDispatcherAsync(NativeScreenRecorder recorder,
         ScreenRect rect, RealtimeRecordingEncodingOptions options, bool includeAudio, CancellationToken token,
         RecordingStartupAttemptContext? attemptContext)
     {
@@ -476,13 +461,13 @@ public sealed partial class RecordingPage : Page
     }
 
     // 각 후보에 독립된 영상과 오디오를 만들고 시작 실패 시 해당 시도의 자원을 정리합니다.
-    private async Task<StartedRecording> StartRecordingAttemptAsync(FfmpegScreenRecorder recorder,
+    private async Task<StartedRecording> StartRecordingAttemptAsync(NativeScreenRecorder recorder,
         ScreenRect rect, RealtimeRecordingEncodingOptions options, bool includeAudio, CancellationToken token,
         RecordingStartupAttemptContext? attemptContext)
     {
         token.ThrowIfCancellationRequested();
         var videoPath = AppServices.RecordingStore.CreateEncodedVideoPath();
-        FfmpegRecordingSession? session = null;
+        NativeScreenRecordingSession? session = null;
         WasapiLoopbackRecordingSession? audio = null;
         try
         {
@@ -511,7 +496,7 @@ public sealed partial class RecordingPage : Page
     }
 
     // 실패한 시도의 영상·오디오를 종료하고 출력이 없다고 확정된 파일만 삭제합니다.
-    private async Task CleanupRecordingAttemptAsync(FfmpegRecordingSession? session,
+    private async Task CleanupRecordingAttemptAsync(NativeScreenRecordingSession? session,
         WasapiLoopbackRecordingSession? audio, string videoPath, bool preserveOutput)
     {
         await StopSystemAudioRecordingBestEffortAsync(audio);
@@ -541,8 +526,8 @@ public sealed partial class RecordingPage : Page
     private string PreservedPreparationMessage() => _preservedPreparationVideoPath is null
         ? string.Empty : $" 생성 중이던 원본은 보존했습니다: {_preservedPreparationVideoPath}";
 
-    // 중지 버튼을 기다리지 않고 녹화 프로세스의 예기치 않은 종료를 UI에 반영합니다.
-    private async Task ObserveRecordingCompletionAsync(FfmpegRecordingSession session)
+    // 중지 버튼을 기다리지 않고 네이티브 녹화 작업의 예기치 않은 종료를 UI에 반영합니다.
+    private async Task ObserveRecordingCompletionAsync(NativeScreenRecordingSession session)
     {
         var completion = await session.Completion.ConfigureAwait(false);
         if (!completion.Unexpected) return;
@@ -553,7 +538,7 @@ public sealed partial class RecordingPage : Page
         });
     }
 
-    private sealed record StartedRecording(FfmpegRecordingSession Session, WasapiLoopbackRecordingSession? Audio);
+    private sealed record StartedRecording(NativeScreenRecordingSession Session, WasapiLoopbackRecordingSession? Audio);
 
     private void HideCaptureHistoryForRecording()
     {
@@ -675,8 +660,7 @@ public sealed partial class RecordingPage : Page
             }
 
             var recordedAudioPath = systemAudioSession?.GetRecordedAudioPath();
-            var metadata = await (AppServices.CreateMediaMetadataProbe()
-                ?? throw new InvalidOperationException("FFmpeg를 찾을 수 없습니다."))
+            var metadata = await AppServices.CreateMediaMetadataProbe()
                 .ReadRecordingAsync(segment.VideoPath, CancellationToken.None);
             var asset = await AppServices.VideoLibrary.ImportRecordingAsync(new VideoAsset
             {
@@ -748,12 +732,12 @@ public sealed partial class RecordingPage : Page
             }
 
             SetStatus("영상 파일을 저장하는 중입니다.");
-            var runner = new FfmpegProcessRunner(AppServices.FfmpegPath!);
+            var exporter = new NativeRecordingExporter();
             progressWindow = ShowSaveProgressWindow();
             var progress = new Progress<FfmpegProgress>(progress => progressWindow.UpdateProgress(progress));
             try
             {
-                await runner.RunAsync(preparedSave.FfmpegArguments, preparedSave.ActualDuration, progress, CancellationToken.None);
+                await exporter.ExportAsync(preparedSave.Request, progress, CancellationToken.None);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -774,11 +758,7 @@ public sealed partial class RecordingPage : Page
         }
         catch
         {
-            if (source.DeleteVideoAfterWorkflow)
-            {
-                TryDeleteTempVideo(source.VideoPath);
-            }
-
+            // 저장 실패 시 다시 시도할 수 있도록 입력 원본을 보존합니다.
             DeletePreviewIfExists(preparedSave?.PreviewPath);
             throw;
         }
@@ -828,7 +808,7 @@ public sealed partial class RecordingPage : Page
                 }
 
                 dialog.CloseAfterSavePathPicker();
-                var ffmpegArguments = BuildFfmpegArguments(
+                var request = BuildNativeExportRequest(
                     source,
                     outputPath,
                     selection,
@@ -839,7 +819,7 @@ public sealed partial class RecordingPage : Page
                     selection,
                     source.SourceFrameRate,
                     selection.OutputDuration,
-                    ffmpegArguments,
+                    request,
                     dialog.PreviewPath);
             }
             catch (InvalidOperationException ex) when (ex.Message == CannotOverwriteInputVideoMessage)
@@ -857,14 +837,14 @@ public sealed partial class RecordingPage : Page
         }
     }
 
+    // 공통 Rust 변환기로 저장 대화창의 무음 미리보기를 준비합니다.
     private static async Task<string> CreateRecordingPreviewAsync(
         string videoPath,
         ScreenRect sourceRect,
         int sourceFrameRate,
         CancellationToken cancellationToken)
     {
-        var previewService = AppServices.CreateRecordingPreviewService()
-            ?? throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없어 미리보기를 생성할 수 없습니다.");
+        var previewService = AppServices.CreateRecordingPreviewService();
 
         return await previewService.CreatePreviewAsync(
             videoPath,
@@ -962,95 +942,29 @@ public sealed partial class RecordingPage : Page
         }
     }
 
-    // 같은 배속을 GIF와 외부 MP4 또는 녹화 영상의 최종 저장 명령에 전달합니다.
-    private static string BuildFfmpegArguments(
-        VideoEditSource source,
-        string outputPath,
-        RecordingSaveSelection selection,
-        string? systemAudioPath,
-        TimeSpan systemAudioStartOffset)
+    // 기존 트림·배속·화질·오디오 선택을 외부 명령 문자열 대신 Rust 출력 요청으로 전달합니다.
+    private static NativeRecordingExportRequest BuildNativeExportRequest(
+        VideoEditSource source, string outputPath, RecordingSaveSelection selection,
+        string? systemAudioPath, TimeSpan systemAudioStartOffset)
     {
-        if (selection.Format == RecordingSaveFormat.Gif)
+        bool gif = selection.Format == RecordingSaveFormat.Gif;
+        var settings = new NativeTranscodeSettings(
+            (uint)(gif ? selection.GifQuality.Width : selection.Mp4Quality.Width),
+            (uint)(gif ? selection.GifQuality.Height : selection.Mp4Quality.Height),
+            (uint)(gif ? selection.GifQuality.Fps : selection.Mp4Quality.Fps), 1,
+            gif ? 0u : (uint)selection.Mp4Quality.VideoBitrateBitsPerSecond,
+            gif ? 0u : (uint)selection.Mp4Quality.AudioBitrateBitsPerSecond,
+            gif ? 1u : 0u, gif ? (uint)selection.GifQuality.PaletteColorCount : 256u,
+            selection.TrimRange.Start.Ticks, selection.TrimRange.End.Ticks, selection.PlaybackSpeed);
+        string? audio = null;
+        TimeSpan offset = TimeSpan.Zero;
+        if (!gif && selection.Mp4Quality.IncludeSystemAudio)
         {
-            return FfmpegCommandBuilder.BuildGifFromEncodedInputArgs(
-                source.VideoPath,
-                outputPath,
-                source.SourceRect,
-                selection.GifQuality,
-                selection.TrimRange,
-                playbackSpeed: selection.PlaybackSpeed);
+            if (!source.DeleteVideoAfterWorkflow && source.IncludeAudio) audio = source.VideoPath;
+            else if (source.DeleteVideoAfterWorkflow && !string.IsNullOrWhiteSpace(systemAudioPath))
+            { audio = systemAudioPath; offset = systemAudioStartOffset; }
         }
-
-        if (!source.DeleteVideoAfterWorkflow)
-        {
-            return FfmpegCommandBuilder.BuildMp4FromMediaInputArgs(
-                source.VideoPath,
-                outputPath,
-                source.SourceRect,
-                selection.Mp4Quality,
-                selection.TrimRange,
-                includeInputAudio: source.IncludeAudio,
-                playbackSpeed: selection.PlaybackSpeed);
-        }
-
-        return BuildRecordingMp4Arguments(
-            source.VideoPath,
-            outputPath,
-            source.SourceRect,
-            selection,
-            systemAudioPath,
-            systemAudioStartOffset);
-    }
-
-    private static string BuildRecordingMp4Arguments(
-        string videoPath,
-        string outputPath,
-        ScreenRect sourceRect,
-        RecordingSaveSelection selection,
-        string? systemAudioPath,
-        TimeSpan systemAudioStartOffset)
-    {
-        return BuildMp4Arguments(
-            videoPath,
-            outputPath,
-            sourceRect,
-            selection,
-            systemAudioPath,
-            systemAudioStartOffset);
-    }
-
-    // 시스템 오디오 유무와 관계없이 확정 배속을 녹화 영상 인코딩에 적용합니다.
-    private static string BuildMp4Arguments(
-        string videoPath,
-        string outputPath,
-        ScreenRect sourceRect,
-        RecordingSaveSelection selection,
-        string? systemAudioPath,
-        TimeSpan systemAudioStartOffset)
-    {
-        var includeSystemAudio = selection.Mp4Quality.IncludeSystemAudio
-            && !string.IsNullOrWhiteSpace(systemAudioPath);
-
-        if (!includeSystemAudio)
-        {
-            return FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(
-                videoPath,
-                outputPath,
-                sourceRect,
-                selection.Mp4Quality,
-                selection.TrimRange,
-                playbackSpeed: selection.PlaybackSpeed);
-        }
-
-        return FfmpegCommandBuilder.BuildMp4FromEncodedInputArgs(
-            videoPath,
-            outputPath,
-            sourceRect,
-            selection.Mp4Quality,
-            selection.TrimRange,
-            playbackSpeed: selection.PlaybackSpeed,
-            systemAudioPath: systemAudioPath,
-            systemAudioStartOffset: systemAudioStartOffset);
+        return new(source.VideoPath, outputPath, settings, audio, offset);
     }
 
     private static RecordingSaveProgressWindow ShowSaveProgressWindow()
@@ -1224,7 +1138,7 @@ public sealed partial class RecordingPage : Page
     {
         _isBusy = isBusy;
 
-        var canStart = !isBusy && !isRecording && AppServices.FfmpegPath is not null;
+        var canStart = !isBusy && !isRecording;
         AreaRecordingButton.IsEnabled = canStart;
         UnitRegionRecordingButton.IsEnabled = canStart;
         FullScreenRecordingButton.IsEnabled = canStart;
@@ -1310,5 +1224,5 @@ internal sealed record PreparedRecordingSave(
     RecordingSaveSelection Selection,
     int SourceFrameRate,
     TimeSpan ActualDuration,
-    string FfmpegArguments,
+    NativeRecordingExportRequest Request,
     string? PreviewPath);

@@ -5,7 +5,7 @@ namespace EzShot.Core.Tests.VideoEditing;
 
 public sealed class VideoCachedExportFramesTests
 {
-    // 캐시 적중은 재렌더하지 않고 누락 프레임만 채워 다음 출력에서도 재사용합니다.
+    // 네이티브 캐시 적중은 재렌더하지 않고 누락 프레임만 채워 다음 출력에서도 재사용합니다.
     [Fact]
     public async Task ReusesExactFramesAndRendersOnlyMisses()
     {
@@ -16,7 +16,7 @@ public sealed class VideoCachedExportFramesTests
         foreach (var index in new long[] { 0, 2 })
         {
             var buffer = (await cache.RentAsync(checked((int)plan.Profile.FrameBytes), false, default))!;
-            Array.Fill(buffer.Bytes, (byte)(index + 1));
+            buffer.Bytes.GetSpan().Fill((byte)(index + 1));
             using var frame = cache.Publish(plan.GetKey(index), buffer);
         }
         var calls = new List<long>();
@@ -40,7 +40,7 @@ public sealed class VideoCachedExportFramesTests
         Assert.Equal(0, budget.UsedBytes);
     }
 
-    // 다른 화질 또는 편집본의 캐시를 이전 출력 계획으로 읽지 않습니다.
+    // 다른 화질 또는 편집본의 네이티브 캐시를 이전 출력 계획으로 읽지 않습니다.
     [Fact]
     public async Task ChangedPlanNeverSuppliesDifferentPixels()
     {
@@ -49,7 +49,7 @@ public sealed class VideoCachedExportFramesTests
         using var cache = new VideoPreviewFrameCache(budget);
         cache.ApplyPlan(plan);
         var buffer = (await cache.RentAsync(64, false, default))!;
-        Array.Fill(buffer.Bytes, (byte)99);
+        buffer.Bytes.GetSpan().Fill(99);
         using (cache.Publish(plan.GetKey(0), buffer)) { }
         var other = CreatePlan();
         cache.ApplyPlan(other);

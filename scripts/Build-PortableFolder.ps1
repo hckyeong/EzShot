@@ -1,9 +1,7 @@
-param(
+﻿param(
     [string] $Configuration = 'Release',
     [string] $RuntimeIdentifier = 'win-x64',
     [string] $PublishProfile = 'win-x64-portable',
-    [string] $FfmpegPath = 'third_party\ffmpeg\bin\ffmpeg.exe',
-    [string] $LicenseDirectory = 'third_party\ffmpeg\licenses',
     [string] $WindowsSdkPath = ''
 )
 
@@ -33,15 +31,18 @@ function Clear-PublishOutputDirectory([string] $Path) {
     }
 }
 
-function Stop-PublishOutputEzShotProcesses([string] $Path) {
+# 실행 중인 편집 내용을 종료하지 않고 사용 중인 게시 폴더의 교체를 거부합니다.
+function Assert-PublishOutputNotInUse([string] $Path) {
     $safePath = Get-RepoChildPath -Path $Path -Description 'Publish output directory'
     $safePathWithSeparator = $safePath.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
 
-    Get-Process -Name 'EzShot.App' -ErrorAction SilentlyContinue |
+    $running = @(Get-Process -Name 'EzShot.App' -ErrorAction SilentlyContinue |
         Where-Object {
             $_.Path -and $_.Path.StartsWith($safePathWithSeparator, [System.StringComparison]::OrdinalIgnoreCase)
-        } |
-        Stop-Process -Force
+        })
+    if ($running.Count -gt 0) {
+        throw "게시 폴더의 EzShot이 실행 중입니다. 해당 앱을 닫은 뒤 다시 빌드하세요: $safePath"
+    }
 }
 
 function Resolve-WindowsSdkPath([string] $RequestedPath) {
@@ -78,44 +79,29 @@ function Assert-SupportedPortableFolderTarget() {
     }
 }
 
-function Copy-PortableFfmpegFiles([string] $ResolvedFfmpegPath, [string] $ResolvedLicenseDirectory) {
-    $safeFfmpegPath = Get-RepoChildPath -Path $ResolvedFfmpegPath -Description 'FFmpeg executable'
-    $safeLicenseDirectory = Get-RepoChildPath -Path $ResolvedLicenseDirectory -Description 'FFmpeg license directory'
+# 실제 실행 엔진과 유지 대상 고지를 확인하고 제외된 파일이 다시 들어오는 것을 막습니다.
+function Assert-PortableRuntime() {
     $safePublishDirectory = Get-RepoChildPath -Path $publishOutputDirectory -Description 'Publish output directory'
 
-    if (-not (Test-Path -LiteralPath $safeFfmpegPath -PathType Leaf)) {
-        throw "FFmpeg executable was not found: $safeFfmpegPath"
+    foreach ($required in @('EzShot.App.exe', 'ezshot_native.dll', 'EzShot.NativeBridge.dll', 'EzShot.ImageEditing.ShareX.dll', 'SkiaSharp.dll', 'HarfBuzzSharp.dll', 'SkiaSharp.HarfBuzz.dll', 'libSkiaSharp.dll', 'libHarfBuzzSharp.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $safePublishDirectory $required) -PathType Leaf)) {
+            throw "게시 결과에 필수 실행 파일이 없습니다: $required"
+        }
     }
-
-    if (-not (Test-Path -LiteralPath $safeLicenseDirectory -PathType Container)) {
-        throw "FFmpeg license directory was not found: $safeLicenseDirectory"
+    foreach ($license in @('rust', 'graphics', 'sharex', 'sharex-image-editor')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $safePublishDirectory "licenses\$license") -PathType Container)) {
+            throw "게시 결과에 필수 라이선스 폴더가 없습니다: $license"
+        }
     }
-
-    $ffmpegDestinationDirectory = Join-Path $safePublishDirectory 'tools\ffmpeg'
-    $licenseDestinationDirectory = Join-Path $safePublishDirectory 'licenses\ffmpeg'
-
-    New-Item -ItemType Directory -Force -Path $ffmpegDestinationDirectory | Out-Null
-    New-Item -ItemType Directory -Force -Path $licenseDestinationDirectory | Out-Null
-
-    Copy-Item -LiteralPath $safeFfmpegPath -Destination (Join-Path $ffmpegDestinationDirectory 'ffmpeg.exe') -Force
-    Get-ChildItem -LiteralPath $safeLicenseDirectory -Force |
-        Copy-Item -Destination $licenseDestinationDirectory -Recurse -Force
+    $excluded = @(Get-ChildItem -LiteralPath $safePublishDirectory -Recurse -File | Where-Object {
+        $_.Extension -eq '.pdb' -or $_.Name -match '^(ffmpeg|ffprobe)\.exe$|^(onnxruntime|DirectML).*\.dll$|^(lib)?(avcodec|avformat|avutil|avfilter|avdevice|swscale|swresample|postproc)(-?[0-9]+)?\.dll$'
+    })
+    if ($excluded.Count -gt 0) { throw "배포 제외 파일이 게시 결과에 포함되었습니다: $($excluded.Name -join ', ')" }
 }
 
 Assert-SupportedPortableFolderTarget
 $resolvedWindowsSdkPath = Resolve-WindowsSdkPath -RequestedPath $WindowsSdkPath
-$resolvedFfmpegPath = Get-RepoChildPath -Path $FfmpegPath -Description 'FFmpeg executable'
-$resolvedLicenseDirectory = Get-RepoChildPath -Path $LicenseDirectory -Description 'FFmpeg license directory'
-
-powershell -NoProfile -File 'scripts\Verify-FfmpegLgpl.ps1' `
-    -FfmpegPath $resolvedFfmpegPath `
-    -LicenseDirectory $resolvedLicenseDirectory
-
-if ($LASTEXITCODE -ne 0) {
-    throw "FFmpeg LGPL verification failed with exit code $LASTEXITCODE"
-}
-
-Stop-PublishOutputEzShotProcesses -Path $publishOutputDirectory
+Assert-PublishOutputNotInUse -Path $publishOutputDirectory
 Clear-PublishOutputDirectory -Path $publishOutputDirectory
 
 dotnet publish 'src\EzShot.App\EzShot.App.csproj' `
@@ -131,7 +117,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
 }
 
-Copy-PortableFfmpegFiles -ResolvedFfmpegPath $resolvedFfmpegPath -ResolvedLicenseDirectory $resolvedLicenseDirectory
+Assert-PortableRuntime
 
 $portableSizeMb = [Math]::Round((
         Get-ChildItem -LiteralPath $publishOutputDirectory -Recurse -File |

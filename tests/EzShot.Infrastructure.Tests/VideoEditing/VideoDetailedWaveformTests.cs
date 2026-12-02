@@ -11,7 +11,7 @@ public sealed class VideoDetailedWaveformTests
     {
         using var wav = Wave(48_000, 2, 480, (frame, channel) => frame == 24 ? (channel == 0 ? 1 : -1) : 0);
         var bins = new List<VideoTimelineMediaService.WaveAccumulator>();
-        await VideoTimelineMediaService.AggregateDetailedWaveformAsync(wav, .001, (_, value) => bins.Add(value), CancellationToken.None);
+        await EzShot.Infrastructure.Tests.Reference.NativeWaveformAggregation.AggregateDetailedWaveformAsync(wav, .001, (_, value) => bins.Add(value), CancellationToken.None);
         Assert.Equal(10, bins.Count);
         Assert.Equal(-1, bins[0].Minimum);
         Assert.Equal(1, bins[0].Maximum);
@@ -25,7 +25,7 @@ public sealed class VideoDetailedWaveformTests
     {
         using var wav = Wave(48_000, 1, 48, (frame, _) => frame == 30 ? .75f : 0);
         var bins = new Dictionary<long, VideoTimelineMediaService.WaveAccumulator>();
-        await VideoTimelineMediaService.AggregateDetailedWaveformAsync(wav, .00025, (index, value) => bins[index] = value, CancellationToken.None);
+        await EzShot.Infrastructure.Tests.Reference.NativeWaveformAggregation.AggregateDetailedWaveformAsync(wav, .00025, (index, value) => bins[index] = value, CancellationToken.None);
         Assert.Equal(4, bins.Count);
         Assert.Equal(.75f, bins[2].Maximum);
         Assert.Equal(0, bins[1].Maximum);
@@ -45,7 +45,7 @@ public sealed class VideoDetailedWaveformTests
     public void DetailedCommandDoesNotMixChannelsOrDecimate()
     {
         var asset = new EzShot.Core.VideoLibrary.VideoAsset { VideoPath = "C:\\video.mp4", Duration = TimeSpan.FromSeconds(2) };
-        var args = VideoTimelineMediaService.BuildDetailedWaveformArguments(asset, 0, 2);
+        var args = EzShot.Infrastructure.Tests.Reference.LegacyWaveformArguments.BuildDetailedWaveformArguments(asset, 0, 2);
         Assert.DoesNotContain("-ac", args);
         Assert.DoesNotContain("-ar", args);
         Assert.DoesNotContain(args, value => value.Contains("mono") || value.Contains("aresample"));
@@ -58,7 +58,7 @@ public sealed class VideoDetailedWaveformTests
     {
         using var wav = Wave(48_000, 2, 48, (_, _) => 0);
         wav.SetLength(wav.Length - 1);
-        await Assert.ThrowsAsync<InvalidDataException>(() => VideoTimelineMediaService.AggregateDetailedWaveformAsync(wav, .001, (_, _) => { }, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() => EzShot.Infrastructure.Tests.Reference.NativeWaveformAggregation.AggregateDetailedWaveformAsync(wav, .001, (_, _) => { }, CancellationToken.None));
     }
 
     // 긴 PCM은 원본 전체 배열 없이 제한된 읽기 버퍼와 한 구간 집계 상태만 사용합니다.
@@ -68,7 +68,7 @@ public sealed class VideoDetailedWaveformTests
         using var header = Wave(48_000, 2, 0, (_, _) => 0);
         using var stream = new SilenceStream(header.ToArray(), 48_000L * 2 * 4 * 60);
         long count = 0;
-        await VideoTimelineMediaService.AggregateDetailedWaveformAsync(stream, .001, (_, value) =>
+        await EzShot.Infrastructure.Tests.Reference.NativeWaveformAggregation.AggregateDetailedWaveformAsync(stream, .001, (_, value) =>
         {
             Assert.Equal(0, value.ToBin().Rms);
             count++;

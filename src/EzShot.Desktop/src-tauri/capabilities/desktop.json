@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop-local",
+  "description": "EzShot의 로컬 WebView 이벤트만 사용하는 창 권한",
+  "local": true,
+  "windows": ["main", "image", "video", "selection-*", "recording"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

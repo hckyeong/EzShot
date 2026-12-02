@@ -16,6 +16,8 @@ public sealed partial class ShareXEditorSession : IDisposable
     private readonly object _gate = new();
     private readonly SemaphoreSlim _effectSlot = new(1, 1);
     private readonly SKBitmap _original;
+    private readonly bool _originalIsEmptyCanvas;
+    private bool _restoredEditedImage;
     private readonly byte[] _originalHash;
     private bool _sourceChanged;
     private readonly Dictionary<string, object> _options = new(StringComparer.Ordinal);
@@ -41,18 +43,26 @@ public sealed partial class ShareXEditorSession : IDisposable
     public SKRect? PreviewSelectionRegion => _pointerActive && Core.PendingAnnotation is { } annotation &&
         annotation is CropAnnotation or CutOutAnnotation ? GetSelectionRegion(annotation) : _region;
     public bool HasChanges => _sourceChanged || Core.Annotations.Count > 0;
+    // 미편집 빈 작업만 첫 이미지에 맞추며 삭제 이력이나 복원된 편집본은 유지합니다.
+    public bool IsAwaitingFirstImage => _originalIsEmptyCanvas && !_restoredEditedImage &&
+        !HasChanges && !CanUndo && !Core.SourceContentBounds.IsEmpty;
 
     // 입력 이미지를 독립 복제하여 원본을 보존하는 편집 세션을 만듭니다.
     public ShareXEditorSession(byte[] originalPng) : this(DecodeValidatedImage(originalPng)) { }
 
     // 확정 이미지를 편집 시작점으로 복원하되 원본 보기와 초기화용 원본은 따로 유지합니다.
-    public ShareXEditorSession(byte[] originalPng, byte[]? editedPng) : this(originalPng)
+    public ShareXEditorSession(byte[] originalPng, byte[]? editedPng) : this(originalPng, editedPng, false) { }
+
+    // 빈 작업의 투명 바탕과 보존할 원본 사진을 구분하며 확정 편집본은 전체 영역을 보존합니다.
+    public ShareXEditorSession(byte[] originalPng, byte[]? editedPng, bool originalIsEmptyCanvas)
+        : this(DecodeValidatedImage(originalPng), originalIsEmptyCanvas)
     {
         try
         {
             if (editedPng is not null)
             {
                 Core.LoadImage(DecodeValidatedImage(editedPng));
+                _restoredEditedImage = true;
                 OnImageChanged();
             }
         }
@@ -63,10 +73,11 @@ public sealed partial class ShareXEditorSession : IDisposable
         }
     }
 
-    // 이미 검증한 비트맵의 소유권을 받아 인코딩 없이 독립 세션을 만듭니다.
-    private ShareXEditorSession(SKBitmap original)
+    // 검증한 비트맵을 소유하고 빈 작업도 첫 이미지가 도착하기 전까지 기본 크기를 유지합니다.
+    private ShareXEditorSession(SKBitmap original, bool originalIsEmptyCanvas = false)
     {
         _original = original;
+        _originalIsEmptyCanvas = originalIsEmptyCanvas;
         _originalHash = SHA256.HashData(_original.GetPixelSpan());
         Core.LoadImage(_original.Copy());
         _options["color"] = "#FFEF4444";
@@ -303,8 +314,18 @@ public sealed partial class ShareXEditorSession : IDisposable
     // 진행 중 입력을 취소하고 원본 코어의 다음 이력을 복원합니다.
     public void Redo() { lock (_gate) { CancelInteraction(); Core.Redo(); } }
 
-    // 원본을 다시 열어 모든 주석과 실행 취소 이력을 초기화합니다.
-    public void Reset() { lock (_gate) { CancelInteraction(); Core.LoadImage(_original.Copy()); OnImageChanged(); OnChanged(); } }
+    // 원본 사진 또는 빈 작업의 바탕 구분까지 되돌리고 편집 이력을 초기화합니다.
+    public void Reset()
+    {
+        lock (_gate)
+        {
+            CancelInteraction();
+            Core.LoadImage(_original.Copy());
+            _restoredEditedImage = false;
+            OnImageChanged();
+            OnChanged();
+        }
+    }
 
     // 미리보기와 저장에 공통 합성기를 사용하여 모든 주석을 포함합니다.
     public SKBitmap Render()

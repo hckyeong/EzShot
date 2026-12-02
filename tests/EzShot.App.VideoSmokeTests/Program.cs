@@ -24,6 +24,7 @@ internal static class Program
     internal static string Report = "", Workspace = "", Samples = "", Stage = "초기화";
     internal static bool Failed;
     internal static bool LifetimeOnly;
+    internal static bool CropOnly;
     internal static bool EmptyWorkspaceOnly;
     internal static bool ExportEnhancementsOnly;
     internal static bool RecordingOwnerOnly;
@@ -31,6 +32,9 @@ internal static class Program
     internal static bool TimelineFitOnly;
     internal static bool CpuPreviewOnly;
     internal static bool AssetInsertOnly;
+    internal static bool SettingsImportOnly;
+    internal static bool SettingsRestoreOnly;
+    internal static bool LibrarySelectionOnly;
     internal static bool TimelineSnappingOnly;
     internal static bool CpuPreviewEndOnly;
     internal static bool CpuPreviewBenchmarkOnly;
@@ -44,6 +48,7 @@ internal static class Program
     {
         if (args.Length is < 3 or > 4) return 2;
         LifetimeOnly = args.Contains("--lifetime-only");
+        CropOnly = args.Contains("--crop-only");
         EmptyWorkspaceOnly = args.Contains("--empty-workspace-only");
         ExportEnhancementsOnly = args.Contains("--export-enhancements-only");
         RecordingOwnerOnly = args.Contains("--recording-owner-only");
@@ -51,6 +56,9 @@ internal static class Program
         TimelineFitOnly = args.Contains("--timeline-fit-only");
         CpuPreviewOnly = args.Contains("--cpu-preview-only");
         AssetInsertOnly = args.Contains("--asset-insert-only");
+        SettingsImportOnly = args.Contains("--settings-import-only");
+        SettingsRestoreOnly = args.Contains("--settings-restore-only");
+        LibrarySelectionOnly = args.Contains("--library-selection-only");
         TimelineSnappingOnly = args.Contains("--timeline-snapping-only");
         CpuPreviewEndOnly = args.Contains("--cpu-preview-end-only");
         CpuPreviewBenchmarkOnly = args.Contains("--cpu-preview-benchmark-only");
@@ -108,6 +116,28 @@ internal sealed partial class VideoSmokeApplication : EzShot.App.App
         PreventTestWindowActivation(lifetime);
         try
         {
+            if (Program.LibrarySelectionOnly)
+            {
+                var assets = await SeedAsync();
+                await VideoLibraryDeleteAsync(assets);
+                await LibrarySelectionChecksAsync(assets);
+                return;
+            }
+            if (Program.SettingsRestoreOnly)
+            {
+                await RestoreSettingsInNewProcessAsync();
+                return;
+            }
+            if (Program.SettingsImportOnly)
+            {
+                await SettingsImportChecksAsync();
+                return;
+            }
+            if (Program.CropOnly)
+            {
+                await CropOnlyAsync(await SeedAsync());
+                return;
+            }
             if (Program.SeekPreviewOnly)
             {
                 await SeekPreviewChecksAsync(await SeedAsync());

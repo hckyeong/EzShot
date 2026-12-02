@@ -1,5 +1,6 @@
 using System.Text.Json;
 using EzShot.Core.VideoEditing;
+using EzShot.NativeBridge;
 
 namespace EzShot.Infrastructure.VideoEditing;
 
@@ -34,22 +35,15 @@ public sealed class VideoProjectStore
         finally { gate.Release(); }
     }
 
-    // 임시 파일을 완전히 기록한 뒤 원자적으로 교체하여 이전 저장을 보존한다.
+    // Rust의 디스크 동기화·교체를 사용하고 손상된 이전 파일의 백업 방지 규칙을 유지합니다.
     public async Task SaveAsync(VideoTimelineProject project, CancellationToken cancellationToken = default)
     {
         VideoTimelineEditor.Validate(project);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await JsonSerializer.SerializeAsync(stream, project, Options, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                stream.Flush(true);
-            }
+            using var pending = await NativeAtomicFile.PrepareAsync(path, (stream, token) => JsonSerializer.SerializeAsync(stream, project, Options, token),
+                createDirectory: true, writeThrough: true, token: cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (File.Exists(path))
             {
@@ -58,53 +52,50 @@ public sealed class VideoProjectStore
                 try { await ReadAsync(path, cancellationToken).ConfigureAwait(false); }
                 catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException) { validCurrent = false; }
                 cancellationToken.ThrowIfCancellationRequested();
-                File.Replace(temporary, path, validCurrent ? path + ".bak" : null);
+                await pending.CommitAsync(validCurrent ? NativeFileCommitMode.ReplaceWithBackup : NativeFileCommitMode.Replace, cancellationToken).ConfigureAwait(false);
             }
-            else File.Move(temporary, path);
+            else await pending.CommitAsync(NativeFileCommitMode.MoveNew, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            try { if (File.Exists(temporary)) File.Delete(temporary); }
-            finally { gate.Release(); }
+            gate.Release();
         }
     }
 
-    // 이전 형식의 배속과 효과를 보존하고 기존 합성 순서를 공통 레이어로 이관한다.
+    // Rust의 읽기·이전 스키마 계획을 기존 모델에 연결해 배속·효과·합성 순서를 보존합니다.
     private static async Task<VideoTimelineProject> ReadAsync(string filePath, CancellationToken cancellationToken)
     {
-        await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-            4096, FileOptions.Asynchronous);
-        var project = await JsonSerializer.DeserializeAsync<VideoTimelineProject>(stream, Options, cancellationToken).ConfigureAwait(false)
+        var project = await NativeFileReader.ReadAsync(filePath, (stream, token) => JsonSerializer.DeserializeAsync<VideoTimelineProject>(stream, Options, token), cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("영상 프로젝트가 비어 있습니다.");
-        if (project.SchemaVersion is 1 or 2)
+        if (project.SchemaVersion == VideoTimelineProject.CurrentSchemaVersion)
         {
-            if (project.Clips.Any(clip => clip is null)) throw new InvalidDataException("빈 클립 항목은 사용할 수 없습니다.");
+            VideoTimelineEditor.Validate(project);
+            return project;
+        }
+        var plan = NativeTimelineMigration.Plan(project.SchemaVersion, project.Clips.Select(clip => clip is null
+            ? default : new NativeLegacyClip(clip.SourceIn.Ticks, clip.SourceOut.Ticks, clip.GapBefore.Ticks)).ToArray());
+        if (plan.Mode == 1)
+        {
             var track = new VideoTimelineTrack(Guid.NewGuid(), "영상 1");
             var clips = new List<VideoTimelineClip>();
             var placements = new List<VideoPlacement>();
-            decimal end = 0;
-            foreach (var clip in project.Clips)
+            for (var index = 0; index < project.Clips.Count; index++)
             {
-                if (clip.GapBefore < TimeSpan.Zero || clip.SourceIn < TimeSpan.Zero || clip.SourceOut <= clip.SourceIn)
-                    throw new InvalidDataException("이전 프로젝트의 클립 구간이 유효하지 않습니다.");
-                var start = end + (project.SchemaVersion == 1 ? 0 : clip.GapBefore.Ticks);
-                end = start + (clip.SourceOut - clip.SourceIn).Ticks;
-                if (start > long.MaxValue || end > long.MaxValue) throw new InvalidDataException("이전 프로젝트의 길이가 시간 범위를 벗어납니다.");
+                var clip = project.Clips[index];
                 var placement = new VideoPlacement(Guid.NewGuid(), 0, 0, project.Settings.Width, project.Settings.Height, Stretch: false);
                 placements.Add(placement);
-                clips.Add(clip with { PlaybackSpeed = 1, GapBefore = TimeSpan.Zero, Start = TimeSpan.FromTicks((long)start), TrackId = track.Id, PlacementId = placement.Id });
+                clips.Add(clip with { PlaybackSpeed = 1, GapBefore = TimeSpan.Zero, Start = TimeSpan.FromTicks(plan.Starts[index]), TrackId = track.Id, PlacementId = placement.Id });
             }
             project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings,
                 clips, project.Playhead, project.PixelsPerSecond, clips.Count == 0 ? [] : [track], placements);
         }
-        if (project.SchemaVersion is 3 or 4 or 5)
+        if (plan.Mode is 2 or 3)
         {
-            if (project.Clips.Any(clip => clip is null)) throw new InvalidDataException("빈 클립 항목은 사용할 수 없습니다.");
             project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings,
-                project.Clips.Select(clip => project.SchemaVersion == 3 ? clip with { PlaybackSpeed = 1 } : clip).ToArray(), project.Playhead,
+                project.Clips.Select(clip => plan.Mode == 2 ? clip with { PlaybackSpeed = 1 } : clip).ToArray(), project.Playhead,
                 project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView);
         }
-        if (project.SchemaVersion == 6)
+        if (plan.Mode == 4)
             project = new(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings, project.Clips,
                 project.Playhead, project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView,
                 project.Effects, project.EffectTracks, project.BackgroundColor, project.RetainedCanvasBounds);

@@ -6,6 +6,41 @@ namespace EzShot.Infrastructure.Tests.VideoEditing;
 
 public sealed class VideoProjectStoreTests
 {
+    // 이전 절대 시간 형식의 배속·배치·뷰 보존과 파일 무변경을 확인합니다.
+    [Theory]
+    [InlineData(3)] [InlineData(4)] [InlineData(5)]
+    public async Task LegacyAbsoluteProjectsKeepSupportedFields(int schema)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "EzShotProjectTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "project.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var track = new VideoTimelineTrack(Guid.NewGuid(), "이전 영상");
+            var placement = new VideoPlacement(Guid.NewGuid(), -10, 20, 320, 240, Stretch: false);
+            var clip = new VideoTimelineClip(Guid.NewGuid(), Guid.NewGuid(), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5),
+                Start: TimeSpan.FromSeconds(2), TrackId: track.Id, PlacementId: placement.Id, PlaybackSpeed: 1.5);
+            var view = new VideoCompositionView(.75, 12, -24);
+            var legacy = new VideoTimelineProject(Guid.NewGuid(), schema, new(320, 240), [clip], TimeSpan.FromSeconds(1), 97,
+                [track], [placement], view);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(legacy));
+            var original = await File.ReadAllBytesAsync(path);
+            var loaded = (await new VideoProjectStore(path).LoadAsync())!;
+            Assert.Equal(7, loaded.SchemaVersion);
+            Assert.Equal(legacy.ProjectId, loaded.ProjectId);
+            Assert.Equal(clip with { PlaybackSpeed = schema == 3 ? 1 : clip.PlaybackSpeed }, Assert.Single(loaded.Clips));
+            Assert.Equal(track, Assert.Single(loaded.Tracks));
+            Assert.Equal(placement, Assert.Single(loaded.Placements));
+            Assert.Equal(view, loaded.CompositionView);
+            Assert.Equal(legacy.Playhead, loaded.Playhead);
+            Assert.Equal(97, loaded.PixelsPerSecond);
+            Assert.Empty(loaded.Effects);
+            Assert.Empty(loaded.EffectTracks);
+            Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
     // 이전 형식은 원본 파일을 수정하지 않고 여백이 없는 현재 편집본으로 읽는다.
     [Fact]
     public async Task LegacyProjectLoadsWithoutRewritingAndNewGapsRoundTrip()

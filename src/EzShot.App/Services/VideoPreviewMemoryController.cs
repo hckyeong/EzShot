@@ -66,7 +66,7 @@ internal sealed class VideoPreviewMemoryController : IDisposable
         PublishState();
     }
 
-    // 비율 변경을 직렬화하고 백그라운드 회수·힙 반환이 끝나야 적용을 완료합니다.
+    // 비율 변경을 직렬화하고 실제 픽셀 회수와 예약 반환을 기다립니다.
     public async Task SetPercentAsync(int percent, CancellationToken token = default)
     {
         ValidatePercent(percent);
@@ -88,10 +88,7 @@ internal sealed class VideoPreviewMemoryController : IDisposable
                 Managed.SetLimitBytes(limit); _percent = percent; UpdateSessionBudgets();
             }
             PublishState();
-            var before = Managed.UsedBytes;
             await Task.Run(async () => { ReclaimMemory(reclaim); await WaitForSpaceAsync(0, linked.Token).ConfigureAwait(false); }, linked.Token).ConfigureAwait(false);
-            var released = Math.Max(0, before - Managed.UsedBytes);
-            if (released >= 256 * MiB) await VideoPreviewMemoryRelease.RequestAsync(released).ConfigureAwait(false);
         }
         catch
         {
@@ -276,14 +273,11 @@ internal sealed class VideoPreviewMemoryController : IDisposable
         return reclaim;
     }
 
-    // 유효 상한 초과나 안전 여유 부족분을 회수하고 대량 반환을 병합 요청합니다.
+    // 네이티브 픽셀을 직접 회수하므로 관리 힙 강제 수집 없이 예산을 반환합니다.
     private void ReclaimMemory(long reclaim)
     {
         if (reclaim <= 0 && Managed.UsedBytes <= Managed.LimitBytes) return;
-        var before = Managed.UsedBytes;
         Managed.Reclaim(reclaim);
-        var released = Math.Max(0, before - Managed.UsedBytes);
-        if (released >= 256 * MiB) _ = VideoPreviewMemoryRelease.RequestAsync(released);
     }
 
     // 종료·비율 축소·상태 조회 실패·실제 압력에서는 선택적 할당을 중지합니다.

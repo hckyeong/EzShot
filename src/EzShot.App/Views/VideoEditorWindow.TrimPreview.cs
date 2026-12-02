@@ -63,7 +63,7 @@ public sealed partial class VideoEditorWindow
                     var size = await GetDisplaySizeAsync(asset);
                     var project = CreateSourcePreviewProject(asset, size.Width, size.Height);
                     var (width, height) = GetPreviewDimensions(project.CanvasBounds.Width, project.CanvasBounds.Height);
-                    var frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, project,
+                    var frames = new VideoCompositionFrameSource(project,
                         new Dictionary<Guid, string> { [asset.Id] = asset.VideoPath }, width, height,
                         new Dictionary<Guid, VideoAsset> { [asset.Id] = asset });
                     try

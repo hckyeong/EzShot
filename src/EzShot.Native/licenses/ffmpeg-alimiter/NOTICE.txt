@@ -1,0 +1,11 @@
+음량 제한기의 선형 감쇠 규약은 FFmpeg n8.1.2 libavfilter/af_alimiter.c를 참고하여
+Rust의 제한된 순환 버퍼·이벤트 큐·표본 수명 API로 구현했습니다.
+FFmpeg 라이브러리나 실행 파일을 호출하거나 링크하지 않습니다.
+
+원본: https://github.com/FFmpeg/FFmpeg/blob/n8.1.2/libavfilter/af_alimiter.c
+Copyright (C) 2001-2010 Krzysztof Foltman, Markus Schmidt, Thor Harald Johansen and others
+Copyright (c) 2015 Paul B Mahol
+라이선스: LGPL-2.1-or-later
+원본의 무보증 조건과 재배포·수정 조건을 유지합니다.
+전문: COPYING.LGPLv2.1
+EzShot의 파생 구현과 대응 소스는 프로젝트의 GPL-3.0-or-later 조건으로 함께 제공합니다.

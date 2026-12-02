@@ -1,4 +1,5 @@
 using System.Globalization;
+using EzShot.NativeBridge;
 
 namespace EzShot.Core.Recording;
 
@@ -16,45 +17,12 @@ public static class RecordingPlaybackSpeedPolicy
         return speed;
     }
 
-    // 범위를 임의로 제한하거나 반올림하지 않고 유효한 배속인지 검사합니다.
-    public static void Validate(double playbackSpeed)
-    {
-        if (!double.IsFinite(playbackSpeed) || playbackSpeed <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(playbackSpeed), "배속은 0보다 큰 유한한 수여야 합니다.");
-        }
-    }
+    // 범위를 임의로 제한하지 않는 기존 배속 검증을 Rust에 요청합니다.
+    public static void Validate(double playbackSpeed) => NativeRecordingPolicy.ValidateSpeed(playbackSpeed);
 
-    // 배속 적용 길이를 계산하고 시간 표현 범위와 최소 출력 길이를 검사합니다.
-    public static TimeSpan CalculateOutputDuration(TimeSpan sourceDuration, double playbackSpeed, int outputFrameRate)
-    {
-        Validate(playbackSpeed);
-        if (sourceDuration <= TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(sourceDuration), "원본 길이는 0보다 커야 합니다.");
-        }
-
-        if (outputFrameRate <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(outputFrameRate), "출력 프레임률은 0보다 커야 합니다.");
-        }
-
-        var ticks = sourceDuration.Ticks / playbackSpeed;
-        var minimumTicks = Math.Max(RecordingTrimRange.MinimumDuration.Ticks,
-            Math.Ceiling((double)TimeSpan.TicksPerSecond / outputFrameRate));
-        if (playbackSpeed == 1 && sourceDuration.Ticks >= minimumTicks)
-        {
-            return sourceDuration;
-        }
-
-        if (!double.IsFinite(ticks) || ticks >= (double)long.MaxValue || ticks < minimumTicks)
-        {
-            throw new ArgumentOutOfRangeException(nameof(playbackSpeed),
-                "배속 적용 길이는 표현 가능한 시간 범위 안이며 최소 100ms 및 출력 한 프레임 이상이어야 합니다.");
-        }
-
-        return TimeSpan.FromTicks((long)Math.Round(ticks));
-    }
+    // Rust에서 계산·검증한 출력 길이를 기존 시간 형식으로 전달합니다.
+    public static TimeSpan CalculateOutputDuration(TimeSpan sourceDuration, double playbackSpeed, int outputFrameRate) =>
+        TimeSpan.FromTicks(NativeRecordingPolicy.OutputDuration(sourceDuration.Ticks, playbackSpeed, outputFrameRate));
 
     // 저장과 화면 표시에서 배속의 왕복 변환 정밀도를 보존합니다.
     public static string Format(double playbackSpeed)

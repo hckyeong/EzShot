@@ -7,6 +7,7 @@ namespace EzShot.App.Views;
 
 public sealed partial class RecordingSaveProgressWindow : Window
 {
+    // 저장 진행 화면의 독립 크기를 복원한다.
     public RecordingSaveProgressWindow()
     {
         InitializeComponent();
@@ -19,6 +20,7 @@ public sealed partial class RecordingSaveProgressWindow : Window
         }
 
         AppWindow.Resize(WindowSizingPolicy.GetRecordingSaveProgressWindowSize(AppWindow));
+        if (AppServices.SettingsLoaded) _ = new WindowStateController(this, "RecordingSaveProgress");
     }
 
     public void UpdateProgress(FfmpegProgress progress)

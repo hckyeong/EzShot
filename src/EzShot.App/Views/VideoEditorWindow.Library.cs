@@ -13,6 +13,7 @@ using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Media.Editing;
 using Windows.Storage;
+using Windows.System;
 
 namespace EzShot.App.Views;
 
@@ -25,27 +26,34 @@ public sealed partial class VideoEditorWindow
     // 원본 식별자로 라이브러리의 최신 메타데이터를 조회합니다.
     private VideoAsset? FindAsset(Guid id) => _library.Assets.FirstOrDefault(asset => asset.Id == id);
 
-    // 목록을 갱신하면서 이미 표시한 썸네일과 선택을 최대한 재사용합니다.
+    // 필요한 항목만 갱신하여 썸네일·복수 선택·목록의 Shift 기준점을 유지합니다.
     private void ReloadAssetList()
     {
-        var selected = (VideoList.SelectedItem as VideoAssetListItem)?.Asset.Id;
         var previous = _items.ToDictionary(item => item.Asset.Id);
-        _items.Clear();
-        foreach (var asset in _library.Assets.OrderByDescending(asset => asset.CreatedAt))
-            _items.Add(previous.GetValueOrDefault(asset.Id) ?? new VideoAssetListItem(asset));
-        VideoList.SelectedItem = _items.FirstOrDefault(item => item.Asset.Id == selected);
+        var desired = _library.Assets.Where(asset => !asset.RemovedFromLibrary).OrderByDescending(asset => asset.CreatedAt)
+            .Select(asset => previous.GetValueOrDefault(asset.Id) ?? new VideoAssetListItem(asset)).ToArray();
+        var retained = desired.ToHashSet();
+        for (var index = _items.Count - 1; index >= 0; index--)
+            if (!retained.Contains(_items[index])) _items.RemoveAt(index);
+        for (var index = 0; index < desired.Length; index++)
+        {
+            var existing = _items.IndexOf(desired[index]);
+            if (existing < 0) _items.Insert(index, desired[index]);
+            else if (existing != index) _items.Move(existing, index);
+        }
     }
 
-    // 원본 정리 중에는 새 미리보기를 시작하지 않고 실제 클릭한 항목만 엽니다.
+    // Ctrl·Shift 클릭은 선택만 변경하고 일반 클릭만 원본 미리보기를 엽니다.
     private async void VideoList_ItemClick(object sender, ItemClickEventArgs e)
     {
+        if (IsModifierDown(VirtualKey.Control) || IsModifierDown(VirtualKey.Shift)) return;
         if (_ready && !_workspaceBusy && !_closing && e.ClickedItem is VideoAssetListItem item) await ShowSourceAsync(item.Asset.Id);
     }
 
     // 원본 정리 중 드래그를 막고 나머지는 식별자만 전달합니다.
     private void VideoList_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {
-        if (!_ready || _workspaceBusy || _closing || e.Items.Count != 1 || e.Items[0] is not VideoAssetListItem item || !VideoLibraryStore.IsAvailable(item.Asset))
+        if (!_ready || _workspaceBusy || _closing || e.Items.Count != 1 || e.Items[0] is not VideoAssetListItem item || item.Asset.RemovedFromLibrary || !VideoLibraryStore.IsAvailable(item.Asset))
         { e.Cancel = true; return; }
         e.Data.SetText($"EzShot.VideoAsset:{item.Asset.Id:D}");
         e.Data.RequestedOperation = DataPackageOperation.Copy;
@@ -67,13 +75,13 @@ public sealed partial class VideoEditorWindow
             await _thumbnailGate.WaitAsync(_lifetime.Token);
             try
             {
-                if (_closed || _deletingAssetId == item.Asset.Id || FindAsset(item.Asset.Id) is null || sender.ContainerFromItem(item) is null) return;
+                if (_closed || _deletingAssetId == item.Asset.Id || FindAsset(item.Asset.Id) is not { RemovedFromLibrary: false } || sender.ContainerFromItem(item) is null) return;
                 using var lease = _library.AcquireLease(item.Asset.Id);
                 var path = await _media.EnsureThumbnailAsync(item.Asset, _lifetime.Token);
                 var bitmap = new BitmapImage { DecodePixelWidth = 144 };
                 using var stream = await (await StorageFile.GetFileFromPathAsync(path)).OpenReadAsync();
                 await bitmap.SetSourceAsync(stream);
-                if (_closed) return;
+                if (_closed || FindAsset(item.Asset.Id) is not { RemovedFromLibrary: false } || sender.ContainerFromItem(item) is null) return;
                 item.Thumbnail = bitmap;
                 _thumbnailLru.Enqueue(item);
                 while (_thumbnailLru.Count > 128) _thumbnailLru.Dequeue().Thumbnail = null;
@@ -98,19 +106,23 @@ public sealed partial class VideoEditorWindow
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
         if (!_ready || _dialogOpen || _workspaceBusy) return;
+        _workspaceBusy = true;
+        var target = CaptureImportTarget(true);
         try
         {
             var picker = new FileOpenPicker(AppWindow.Id) { SuggestedStartLocation = PickerLocationId.VideosLibrary };
             picker.FileTypeFilter.Add(".mp4");
             var file = await picker.PickSingleFileAsync();
             if (file is null || _closed) return;
-            var asset = await ReadExternalAssetAsync(file.Path);
-            await _library.AddExternalAsync(asset, _lifetime.Token);
-            ReloadAssetList();
-            VideoList.SelectedItem = _items.First(item => item.Asset.Id == asset.Id);
-            await ShowSourceAsync(asset.Id);
+            var result = await ImportPathsCoreAsync([file.Path], target);
+            if (result?.Assets.LastOrDefault() is { } asset && !_closed && !_closing)
+            {
+                VideoList.SelectedItem = _items.FirstOrDefault(item => item.Asset.Id == asset.Id);
+                await ShowSourceAsync(asset.Id);
+            }
         }
         catch (Exception ex) { ShowOperationError(ex); }
+        finally { _workspaceBusy = false; }
     }
 
     // 외부 MP4의 실제 재생 길이와 유리수 프레임 정보를 읽습니다.
@@ -134,53 +146,9 @@ public sealed partial class VideoEditorWindow
     // 목록 메뉴도 Delete 키와 같은 원본 정리 경로를 사용합니다.
     private async void DeleteAsset_Click(object sender, RoutedEventArgs e) => await DeleteSelectedAssetAsync();
 
-    // 사용 중인 원본은 보호하고 선택한 앱 보관 영상·오디오를 휴지통 없이 정리합니다.
-    private async Task DeleteSelectedAssetAsync()
-    {
-        if (!_ready || _closed || _workspaceBusy || _closing || _dialogOpen || Timeline.IsInteracting ||
-            _draggedAsset is not null || VideoList.SelectedItem is not VideoAssetListItem item) return;
-        _workspaceBusy = true;
-        try
-        {
-            var references = _editor.UsedAssetIds.ToHashSet();
-            var archive = Path.Combine(_workspaceRoot, "Projects");
-            if (Directory.Exists(archive))
-                foreach (var path in Directory.EnumerateFiles(archive, "*.json"))
-                {
-                    var project = await new VideoProjectStore(path).LoadAsync(_lifetime.Token);
-                    if (project is not null) references.UnionWith(project.Clips.Select(clip => clip.AssetId));
-                }
-            if (references.Contains(item.Asset.Id))
-            {
-                StatusText.Text = "현재 편집·실행 취소 기록 또는 보관한 프로젝트에서 사용 중인 원본은 삭제할 수 없습니다.";
-                return;
-            }
-            _deletingAssetId = item.Asset.Id;
-            if (_sourceAsset == item.Asset.Id)
-            {
-                _sourceAsset = null;
-                _sourcePosition = TimeSpan.Zero;
-                if (_showingSource) await RebuildProgramAsync();
-            }
-            await _sourcePreviewTask;
-            await _previewReleaseTask;
-            await _thumbnailGate.WaitAsync(_lifetime.Token);
-            try { await _library.DeleteAsync(item.Asset.Id, references, _lifetime.Token); }
-            finally { _thumbnailGate.Release(); }
-            _previewFrameCache.InvalidateSource(item.Asset.Id);
-            var index = VideoList.SelectedIndex;
-            item.Thumbnail = null;
-            ReloadAssetList();
-            VideoList.SelectedIndex = Math.Min(index, _items.Count - 1);
-            StatusText.Text = item.Asset.Ownership == VideoAssetOwnership.Managed
-                ? $"{item.Asset.Name}: 보관 영상과 연결 오디오를 영구 삭제했습니다."
-                : $"{item.Asset.Name}: 목록에서 제거했습니다. 외부 원본 파일은 유지됩니다.";
-        }
-        catch (Exception ex) { ShowOperationError(ex); }
-        finally { _deletingAssetId = null; _workspaceBusy = false; }
-    }
-
-    // 기존 편집본을 별도 파일로 보관한 뒤 빈 작업을 생성합니다.
+    // 목록 삭제는 원본 소유 유형에 맞는 확인과 정리 절차를 사용합니다.
+    private Task DeleteSelectedAssetAsync() => DeleteSelectedAssetsWithConfirmationAsync(ConfirmCapturedSourceDeletionAsync);
+    // 기존 편집본을 보관하고 네이티브 이력을 해제한 뒤 빈 작업을 생성합니다.
     private async void NewProject_Click(object sender, RoutedEventArgs e)
     {
         if (!_ready || _closing || _workspaceBusy || _dialogOpen) return;
@@ -193,7 +161,7 @@ public sealed partial class VideoEditorWindow
             if (_editor.Project.HasContent)
                 await new VideoProjectStore(Path.Combine(_workspaceRoot, "Projects", $"{_editor.Project.ProjectId:N}.json"))
                     .SaveAsync(_editor.Project, _lifetime.Token);
-            _editor = new VideoTimelineEditor(VideoTimelineProject.Create());
+            ReplaceEditor(new VideoTimelineEditor(VideoTimelineProject.Create()));
             Timeline.Selection.Clear();
             _timelineSelectionHistory.Clear();
             _previewFrameCache.Clear();
@@ -232,6 +200,7 @@ public sealed partial class VideoEditorWindow
             var folder = await picker.PickSingleFolderAsync();
             if (folder is null || _closed) return;
             await _library.ChangeRecordingDirectoryAsync(folder.Path, _lifetime.Token);
+            if (_rememberPreferences) await EzShot.App.Services.AppServices.UpdatePreferencesAsync(p => p with { RecordingLibraryDirectory = folder.Path });
             StatusText.Text = $"다음 캡처 보관 위치: {_library.CurrentRecordingDirectory}";
         }
         catch (Exception ex) { ShowOperationError(ex); }

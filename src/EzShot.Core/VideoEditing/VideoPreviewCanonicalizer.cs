@@ -5,45 +5,19 @@ namespace EzShot.Core.VideoEditing;
 // 편집용 식별자와 픽셀·오디오를 만드는 연속 원본 구간을 분리합니다.
 public static class VideoPreviewCanonicalizer
 {
-    // 출력 시각 0에 대응하는 원본 시각을 반올림 없이 계산하여 트림 전후 같은 표본 위상을 유지합니다.
-    public static decimal SourceOriginTicks(VideoTimelineClip clip) => (decimal)clip.SourceIn.Ticks -
-        (decimal)clip.Start.Ticks * (decimal)clip.PlaybackSpeed;
+    // Rust에서 원본 위상을 소수로 계산하여 트림 전후 같은 표본 키를 유지합니다.
+    public static decimal SourceOriginTicks(VideoTimelineClip clip) =>
+        EzShot.NativeBridge.NativeTimelineTime.SourceOrigin(VideoNativeTimeline.Clip(clip));
 
-    // 같은 트랙의 연속 원본만 합치고 겹침·반올림 오차가 있는 구간은 그대로 보존합니다.
+    // Rust가 정규화한 원본 인덱스·끝 시각을 기존 불변 편집 모델에 반영합니다.
     public static VideoTimelineProject Normalize(VideoTimelineProject project, bool audio = false)
     {
-        var clips = new List<VideoTimelineClip>();
-        foreach (var track in project.Tracks)
-        {
-            var ordered = project.Clips.Where(c => c.TrackId == track.Id).OrderBy(c => c.Start).ToArray();
-            var overlaps = ordered.Zip(ordered.Skip(1)).Any(pair =>
-                pair.First.Start + VideoTimelineLayout.GetClipBaseDuration(pair.First) > pair.Second.Start);
-            if (overlaps) { clips.AddRange(project.Clips.Where(c => c.TrackId == track.Id)); continue; }
-            foreach (var clip in ordered)
-            {
-                var previous = clips.LastOrDefault();
-                if (previous is not null && CanMerge(project, previous, clip, audio))
-                    clips[^1] = previous with { SourceOut = clip.SourceOut };
-                else clips.Add(clip);
-            }
-        }
+        var normalized = EzShot.NativeBridge.NativeTimelineNormalizer.Normalize(VideoNativeTimeline.Entries(project.Clips),
+            project.Tracks.Select(t => t.Id).ToArray(), VideoNativeTimeline.Placements(project.Placements), project.Settings.PlaybackSpeed, audio);
+        var clips = normalized.Select(item => project.Clips[checked((int)item.Index)] with { SourceOut = TimeSpan.FromTicks(item.SourceOut) }).ToArray();
         return new(project.ProjectId, project.SchemaVersion, project.Settings, clips, project.Playhead,
             project.PixelsPerSecond, project.Tracks, project.Placements, project.CompositionView,
             project.Effects, project.EffectTracks, project.BackgroundColor, project.RetainedCanvasBounds, project.LayerOrder);
-    }
-
-    // 원본 시각의 일차식과 끝 시각이 정확히 같을 때만 컷 경계를 지웁니다.
-    private static bool CanMerge(VideoTimelineProject project, VideoTimelineClip left, VideoTimelineClip right, bool audio)
-    {
-        if (left.TrackId != right.TrackId || left.AssetId != right.AssetId || left.SourceOut != right.SourceIn ||
-            left.PlaybackSpeed != right.PlaybackSpeed || left.Start + VideoTimelineLayout.GetClipBaseDuration(left) != right.Start ||
-            (decimal)left.SourceIn.Ticks - (decimal)left.Start.Ticks * (decimal)left.PlaybackSpeed !=
-            (decimal)right.SourceIn.Ticks - (decimal)right.Start.Ticks * (decimal)right.PlaybackSpeed)
-            return false;
-        if (!audio && PixelPlacement(project.Placements.Single(p => p.Id == left.PlacementId)) !=
-            PixelPlacement(project.Placements.Single(p => p.Id == right.PlacementId))) return false;
-        return VideoTimelineLayout.GetClipEnd(project, left with { SourceOut = right.SourceOut }) ==
-            VideoTimelineLayout.GetClipEnd(project, right);
     }
 
     // 비율 유지 편집 옵션과 배치 식별자를 실제 렌더 속성에서 제외합니다.

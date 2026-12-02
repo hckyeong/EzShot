@@ -1,5 +1,6 @@
 // ShareX.ImageEditor, Copyright (c) 2007-2026 ShareX Team. GPL-2.0-or-later.
 // 기존 합성 순서를 유지하며 이동 표시용 픽셀의 소유권과 예산을 분리합니다.
+using EzShot.ImageEditing.ShareX.Annotations;
 using ShareX.ImageEditor.Core.Annotations;
 using SkiaSharp;
 
@@ -47,7 +48,7 @@ public static partial class ShareXSceneRenderer
         }
     }
 
-    /// <summary>원본과 기존 자원 및 효과의 최대 동시 작업량을 합산하여 512MiB 초과를 준비 전에 거부합니다.</summary>
+    /// <summary>원본·확정 픽셀·효과의 최대 동시 작업량을 합산하여 512MiB 초과를 준비 전에 거부합니다.</summary>
     private static void ValidatePreviewWorkingMemory(SKBitmap source, IReadOnlyList<Annotation> annotations, long previewBytes)
     {
         double resident = (double)source.RowBytes * source.Height + previewBytes;
@@ -56,7 +57,7 @@ public static partial class ShareXSceneRenderer
         foreach (var annotation in annotations)
         {
             SKBitmap? existing = annotation switch { ImageAnnotation image => image.ImageBitmap,
-                BaseEffectAnnotation effect => effect.EffectBitmap, _ => null };
+                BaseEffectAnnotation effect => effect.EffectBitmap, RasterizedDrawingAnnotation raster => raster.Bitmap, _ => null };
             if (existing != null && bitmaps.Add(existing)) resident += (double)existing.RowBytes * existing.Height;
             if (annotation is SpotlightAnnotation spotlight && spotlight.BlurAmount > 0)
             {

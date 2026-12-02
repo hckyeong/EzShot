@@ -22,18 +22,11 @@ public sealed class RecordingStartupCoordinator
     // 디스패처 경계를 넘기 전에 현재 시도의 진단 문맥을 읽어 명시적으로 전달합니다.
     public static RecordingStartupAttemptContext? CurrentAttemptContext => AttemptContext.Value;
 
-    // 실제 시작에 성공한 인코더를 기억하며 첫 녹화의 저장 검사를 연결합니다.
-    public RecordingStartupCoordinator(string ffmpegPath, FfmpegEncoderCapabilityProbe probe,
-        RecordingEncoderPreferenceStore preferenceStore, FfmpegRecordingDiagnosticsStore? diagnostics = null)
-        : this(ct => probe.ReadAvailableEncodersAsync(ffmpegPath, ct),
-            (rect, options, ct) => probe.ValidateAsync(ffmpegPath, rect, options, ct),
-            preferenceStore.LoadAsync, preferenceStore.SaveAsync, diagnostics, TimeSpan.FromSeconds(60))
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ffmpegPath);
-        ArgumentNullException.ThrowIfNull(probe);
-        ArgumentNullException.ThrowIfNull(preferenceStore);
-        _ffmpegIdentity = ReadFfmpegIdentity(ffmpegPath);
-    }
+    // 네이티브 엔진에서도 성공한 제조사의 기억·재시도 순서와 기존 설정 파일을 유지합니다.
+    public RecordingStartupCoordinator(NativeRecordingEncoderProbe probe, RecordingEncoderPreferenceStore preferenceStore,
+        FfmpegRecordingDiagnosticsStore? diagnostics = null)
+        : this(probe.ReadAvailableEncodersAsync, probe.ValidateAsync, preferenceStore.LoadAsync, preferenceStore.SaveAsync,
+            diagnostics, TimeSpan.FromSeconds(60), "Rust Windows Media Foundation") { }
 
     // 외부 프로세스 없이 선택 순서와 제한 시간을 검증할 의존성을 주입합니다.
     internal RecordingStartupCoordinator(
@@ -141,7 +134,7 @@ public sealed class RecordingStartupCoordinator
             }
 
             ct.ThrowIfCancellationRequested();
-            var reason = lastFailure?.Message ?? "현재 FFmpeg에서 지원하는 후보 인코더가 없습니다.";
+            var reason = lastFailure?.Message ?? "현재 녹화 엔진에서 지원하는 후보 인코더가 없습니다.";
             throw new InvalidOperationException($"사용 가능한 녹화 인코더를 찾지 못했습니다.\n{reason}", lastFailure);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
@@ -163,21 +156,6 @@ public sealed class RecordingStartupCoordinator
         RealtimeRecordingEncoderKind.MediaFoundationH264 => "MF 소프트웨어",
         _ => encoder.ToString()
     };
-
-    // 경로 노출이나 프로세스 실행 없이 실행 파일 메타데이터를 진단 식별자로 만듭니다.
-    private static string ReadFfmpegIdentity(string ffmpegPath)
-    {
-        var name = Path.GetFileName(ffmpegPath);
-        try
-        {
-            var file = new FileInfo(ffmpegPath);
-            return file.Exists ? $"{name};{file.Length};{file.LastWriteTimeUtc:O}" : name;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return name;
-        }
-    }
 
     // 검사와 선호 저장 실패를 기록하되 진단 파일 오류로 녹화 흐름을 중단하지 않습니다.
     private async Task RecordFailureAsync(ScreenRect rect, RealtimeRecordingEncodingOptions options,

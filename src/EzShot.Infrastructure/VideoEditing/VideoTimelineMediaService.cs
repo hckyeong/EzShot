@@ -1,12 +1,9 @@
-using System.Diagnostics;
-using System.Buffers.Binary;
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
 using EzShot.Infrastructure.Recording;
+using EzShot.NativeBridge;
 
 namespace EzShot.Infrastructure.VideoEditing;
 
@@ -26,295 +23,139 @@ public sealed partial class VideoTimelineMediaService
 {
     public const long PreviewCacheLimitBytes = 2L * 1024 * 1024 * 1024;
     private const int WaveformBucketCount = 1024;
-    private readonly string _ffmpegPath;
     private readonly string _cacheRoot;
     private readonly VideoEffectRasterizer? _effectRasterizer;
+    private readonly VideoEffectPixelRenderer? _effectPixelRenderer;
+    private readonly Func<long, CancellationToken, Task<IDisposable>>? _exportMemory;
+    private readonly NativeMp4CompositionRenderer _renderMp4;
+    private readonly NativeGifCompositionRenderer _renderGif;
+    private readonly Func<VideoAsset, string, CancellationToken, Task> _renderThumbnail;
     private readonly SemaphoreSlim _previewGate = new(1, 1);
-    private readonly object _cacheLock = new();
-    private readonly Dictionary<string, int> _previewLeases = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Func<IReadOnlyList<string>, TimeSpan, IProgress<FfmpegProgress>?, CancellationToken, Task> _run;
+    private readonly NativePreviewDiskCache _previewCache;
+    private readonly Func<IReadOnlyList<NativeAudioClip>, long, string, CancellationToken, Task> _renderAudio;
 
-    // FFmpeg 실행 파일과 디스크 미리보기 캐시의 위치를 지정한다.
+    // 외부 실행 파일 없이 캐시와 Rust 렌더러만 연결하는 제품 생성자입니다.
+    public VideoTimelineMediaService(string cacheRoot, VideoEffectRasterizer? effectRasterizer = null,
+        VideoEffectPixelRenderer? effectPixelRenderer = null, Func<long, CancellationToken, Task<IDisposable>>? exportMemory = null)
+        : this(null, cacheRoot, null, effectRasterizer, null, effectPixelRenderer, exportMemory) { }
+
+    // 기존 PNG 도형 콜백과 생성자 계약을 유지하며 MP4·GIF는 Rust 출력기를 사용합니다.
     public VideoTimelineMediaService(string ffmpegPath, string cacheRoot, VideoEffectRasterizer? effectRasterizer = null)
         : this(ffmpegPath, cacheRoot, null, effectRasterizer) { }
 
-    // 실제 파일 생성 없이 명령과 실패 처리를 검증할 실행기를 주입한다.
-    internal VideoTimelineMediaService(string ffmpegPath, string cacheRoot,
+    // 편집창의 도형 픽셀과 공통 메모리 예산을 파일 변환 없이 연결합니다.
+    public VideoTimelineMediaService(string ffmpegPath, string cacheRoot, VideoEffectRasterizer? effectRasterizer,
+        VideoEffectPixelRenderer effectPixelRenderer, Func<long, CancellationToken, Task<IDisposable>> exportMemory)
+        : this(ffmpegPath, cacheRoot, null, effectRasterizer, null, effectPixelRenderer, exportMemory) { }
+
+    // 기존 생성자 인수는 호환성으로 받고 실제 작업은 주입한 Rust 출력 경계로만 실행합니다.
+    internal VideoTimelineMediaService(string? ffmpegPath, string cacheRoot,
         Func<IReadOnlyList<string>, TimeSpan, IProgress<FfmpegProgress>?, CancellationToken, Task>? runner,
-        VideoEffectRasterizer? effectRasterizer = null)
+        VideoEffectRasterizer? effectRasterizer = null,
+        Func<IReadOnlyList<NativeAudioClip>, long, string, CancellationToken, Task>? audioRenderer = null,
+        VideoEffectPixelRenderer? effectPixelRenderer = null,
+        Func<long, CancellationToken, Task<IDisposable>>? exportMemory = null,
+        NativeMp4CompositionRenderer? mp4Renderer = null,
+        NativeGifCompositionRenderer? gifRenderer = null,
+        Func<VideoAsset, string, CancellationToken, Task>? thumbnailRenderer = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ffmpegPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheRoot);
-        _ffmpegPath = Path.GetFullPath(ffmpegPath);
         _cacheRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheRoot));
-        _run = runner ?? RunProcessAsync;
+        _previewCache = new NativePreviewDiskCache(_cacheRoot);
+        _renderAudio = audioRenderer ?? NativeAudioComposition.RenderAsync;
         _effectRasterizer = effectRasterizer;
+        _effectPixelRenderer = effectPixelRenderer; _exportMemory = exportMemory;
+        _renderMp4 = mp4Renderer ?? RenderNativeMp4Async;
+        _renderGif = gifRenderer ?? RenderNativeGifAsync;
+        _renderThumbnail = thumbnailRenderer ?? RenderNativeThumbnailAsync;
     }
 
-    // 원본 프레임률과 별도 오디오 지연을 유지한 최대 720p 미리보기를 디스크에 만든다.
+    // 원본 FPS와 오디오 지연을 유지하고 Rust 캐시가 준비한 임시 경로에 프록시를 렌더링합니다.
     public async Task<string> EnsurePreviewAsync(VideoAsset asset, CancellationToken cancellationToken = default)
     {
         asset.Validate();
-        var key = BuildPreviewKey(asset);
+        var key = BuildNativeDiskPreviewKey(asset);
         await _previewGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        string? pending = null;
         try
         {
-            Directory.CreateDirectory(_cacheRoot);
-            var target = Path.Combine(_cacheRoot, key + ".mp4");
-            if (File.Exists(target) && new FileInfo(target).Length > 0)
-            {
-                File.SetLastWriteTimeUtc(target, DateTime.UtcNow);
-                TrimPreviewCache(target);
-                return target;
-            }
-            PreparePreviewSpace(target, asset.Duration);
-            pending = Path.Combine(_cacheRoot, key + "." + Guid.NewGuid().ToString("N") + ".mp4");
+            using var job = _previewCache.Begin(NativePreviewCacheKind.Preview, key, asset.Duration.TotalSeconds);
+            if (job.PendingPath is not { } pending) return job.TargetPath;
             var ratio = Math.Min(1d, Math.Min(1280d / asset.Width, 720d / asset.Height));
             var width = EvenDimension(asset.Width * ratio);
             var height = EvenDimension(asset.Height * ratio);
-            var frames = checked((long)decimal.Round((decimal)asset.Duration.Ticks * asset.FrameRateNumerator /
-                TimeSpan.TicksPerSecond / asset.FrameRateDenominator, 0, MidpointRounding.AwayFromZero));
-            if (frames < 1) throw new InvalidDataException("미리보기 영상에 표시할 프레임이 없습니다.");
-            var clip = new VideoTimelineClip(Guid.NewGuid(), asset.Id, TimeSpan.Zero, asset.Duration);
-            var duration = TimeSpan.FromSeconds((double)frames * asset.FrameRateDenominator / asset.FrameRateNumerator);
-            var arguments = BuildSegmentArguments(asset, clip, width, height, asset.FrameRateNumerator,
-                asset.FrameRateDenominator, 1, frames, duration, asset.AudioKind != VideoAudioKind.None,
-                pending, lossless: false, naturalSize: true);
-            await _run(arguments, duration, null, cancellationToken).ConfigureAwait(false);
-            await ValidateOutputAsync(pending, cancellationToken).ConfigureAwait(false);
-            if (!string.Equals(key, BuildPreviewKey(asset), StringComparison.Ordinal))
+            var settings = new NativeTranscodeSettings((uint)width, (uint)height, (uint)asset.FrameRateNumerator,
+                (uint)asset.FrameRateDenominator, 4_000_000, 128_000, 0, 256, 0, asset.Duration.Ticks, 1);
+            string? audio = asset.AudioKind switch { VideoAudioKind.Sidecar => asset.AudioPath, VideoAudioKind.Embedded => asset.VideoPath, _ => null };
+            await new NativeRecordingExporter().ExportAsync(new(asset.VideoPath, pending, settings, audio,
+                asset.AudioKind == VideoAudioKind.Sidecar ? asset.AudioOffset : TimeSpan.Zero), null, cancellationToken).ConfigureAwait(false);
+            if (key != BuildNativeDiskPreviewKey(asset))
                 throw new IOException("미리보기를 만드는 동안 원본 파일이 변경되었습니다. 다시 시도하세요.");
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(pending, target, true);
-            TrimPreviewCache(target);
-            return target;
+            job.Publish(cancellationToken);
+            return job.TargetPath;
         }
-        finally
-        {
-            try { if (pending is not null && File.Exists(pending)) File.Delete(pending); }
-            finally { _previewGate.Release(); }
-        }
+        finally { _previewGate.Release(); }
     }
 
-    // 재생 중인 프록시가 캐시 정리로 삭제되지 않도록 명시적인 사용권을 발급한다.
-    public IDisposable AcquirePreviewLease(string previewPath)
-    {
-        var path = Path.GetFullPath(previewPath);
-        lock (_cacheLock)
-        {
-            if (!IsPreviewCacheFile(path) || !File.Exists(path))
-                throw new FileNotFoundException("사용할 미리보기 캐시가 없습니다.", path);
-            _previewLeases[path] = _previewLeases.GetValueOrDefault(path) + 1;
-            return new PreviewLease(this, path);
-        }
-    }
+    // 재생 중인 프록시를 캐시 정리에서 보호하는 Rust 사용권을 발급합니다.
+    public IDisposable AcquirePreviewLease(string previewPath) => _previewCache.Acquire(previewPath);
 
-    // 첫 영상 프레임을 고정 크기의 작은 PNG로 디스크에 캐시한다.
+    // 첫 프레임을 고정 크기 PNG로 렌더링하고 원본 변경 검사 후 Rust 캐시에 게시합니다.
     public async Task<string> EnsureThumbnailAsync(VideoAsset asset, CancellationToken cancellationToken = default)
     {
         asset.Validate();
         var key = BuildPreviewKey(asset);
         await _previewGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        string? pending = null;
         try
         {
-            Directory.CreateDirectory(_cacheRoot);
-            var target = Path.Combine(_cacheRoot, key + ".thumbnail.png");
-            if (File.Exists(target) && new FileInfo(target).Length > 0) return target;
-            pending = Path.Combine(_cacheRoot, key + "." + Guid.NewGuid().ToString("N") + ".png");
-            var args = CommonArguments();
-            args.AddRange(["-i", asset.VideoPath, "-map", "0:v:0", "-an", "-vf",
-                "scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,setsar=1",
-                "-frames:v", "1", "-update", "1", pending]);
-            await _run(args, TimeSpan.Zero, null, cancellationToken).ConfigureAwait(false);
-            await ValidateOutputAsync(pending, cancellationToken).ConfigureAwait(false);
+            using var job = _previewCache.Begin(NativePreviewCacheKind.Thumbnail, key);
+            if (job.PendingPath is not { } pending) return job.TargetPath;
+            await _renderThumbnail(asset, pending, cancellationToken).ConfigureAwait(false);
             if (key != BuildPreviewKey(asset)) throw new IOException("대표 이미지를 만드는 동안 원본이 변경되었습니다.");
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(pending, target, true);
-            return target;
+            job.Publish(cancellationToken);
+            return job.TargetPath;
         }
-        finally
-        {
-            try { if (pending is not null && File.Exists(pending)) File.Delete(pending); }
-            finally { _previewGate.Release(); }
-        }
+        finally { _previewGate.Release(); }
     }
 
-    // 1kHz 단일 채널 스트림의 최대 진폭을 고정 크기로 집계하여 작은 파형 배열을 반환한다.
+    // 기존 모노 파형의 고정 크기 캐시와 구간별 최대 진폭을 Rust에서 받습니다.
     public async Task<float[]> GetWaveformAsync(VideoAsset asset, int buckets = 256, CancellationToken cancellationToken = default)
     {
         asset.Validate();
         if (buckets is < 1 or > WaveformBucketCount) throw new ArgumentOutOfRangeException(nameof(buckets), "파형 구간 수는 1~1024여야 합니다.");
         var key = BuildPreviewKey(asset);
         await _previewGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        string? pending = null;
         try
         {
-            Directory.CreateDirectory(_cacheRoot);
-            var target = Path.Combine(_cacheRoot, key + ".waveform.json");
-            var peaks = await ReadWaveformCacheAsync(target, cancellationToken).ConfigureAwait(false);
-            if (peaks is null)
-            {
-                var audioPath = asset.AudioKind == VideoAudioKind.Sidecar ? asset.AudioPath! : asset.VideoPath;
-                peaks = asset.AudioKind == VideoAudioKind.None || new FileInfo(audioPath).Length == 0
-                    ? new float[WaveformBucketCount]
-                    : await ReadWaveformProcessAsync(asset, cancellationToken).ConfigureAwait(false);
-                if (key != BuildPreviewKey(asset)) throw new IOException("파형을 분석하는 동안 원본이 변경되었습니다.");
-                pending = Path.Combine(_cacheRoot, key + "." + Guid.NewGuid().ToString("N") + ".json");
-                await using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
-                    await JsonSerializer.SerializeAsync(stream, peaks, cancellationToken: cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                File.Move(pending, target, true);
-            }
+            using var job = _previewCache.Begin(NativePreviewCacheKind.Waveform, key);
             var result = new float[buckets];
-            for (var i = 0; i < peaks.Length; i++)
-            {
-                var bucket = Math.Min(buckets - 1, i * buckets / peaks.Length);
-                result[bucket] = Math.Max(result[bucket], peaks[i]);
-            }
+            if (await job.ReadWaveformAsync(result, cancellationToken).ConfigureAwait(false)) return result;
+
+            var audioPath = asset.AudioKind == VideoAudioKind.Sidecar ? asset.AudioPath! : asset.VideoPath;
+            var peaks = asset.AudioKind == VideoAudioKind.None || !NativePreviewDiskCache.HasAudioSamples(audioPath)
+                ? new float[WaveformBucketCount]
+                : await ReadNativeWaveformAsync(asset, cancellationToken).ConfigureAwait(false);
+            if (key != BuildPreviewKey(asset)) throw new IOException("파형을 분석하는 동안 원본이 변경되었습니다.");
+            await job.WriteWaveformAsync(peaks, result, cancellationToken).ConfigureAwait(false);
+            job.Publish(cancellationToken);
             return result;
         }
-        finally
-        {
-            try { if (pending is not null && File.Exists(pending)) File.Delete(pending); }
-            finally { _previewGate.Release(); }
-        }
+        finally { _previewGate.Release(); }
     }
 
-    // 오래된 프록시부터 회수하되 현재 생성한 파일과 활성 사용권은 상한 초과 상태에서도 유지한다.
-    internal void TrimPreviewCache(string protectedPath, long byteLimit = PreviewCacheLimitBytes)
-    {
-        lock (_cacheLock)
-        {
-            if (!Directory.Exists(_cacheRoot) || (File.GetAttributes(_cacheRoot) & FileAttributes.ReparsePoint) != 0) return;
-            var files = Directory.EnumerateFiles(_cacheRoot, "*", SearchOption.TopDirectoryOnly)
-                .Where(IsPreviewCacheFile).Select(path => new FileInfo(path)).OrderBy(file => file.LastWriteTimeUtc).ToArray();
-            // 사용권 해제 후에도 가장 최근의 단일 대용량 프록시는 다시 생성하지 않도록 유지한다.
-            if (string.IsNullOrEmpty(protectedPath)) protectedPath = files.LastOrDefault()?.FullName ?? string.Empty;
-            var bytes = files.Sum(file => file.Length);
-            foreach (var file in files)
-            {
-                if (bytes <= byteLimit) break;
-                if (string.Equals(file.FullName, protectedPath, StringComparison.OrdinalIgnoreCase) || _previewLeases.ContainsKey(file.FullName)) continue;
-                try
-                {
-                    if ((file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                    var length = file.Length;
-                    file.Delete();
-                    bytes -= length;
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-    }
+    // 활성 사용권과 보호 경로를 유지하며 지정한 바이트 상한으로 Rust 캐시를 정리합니다.
+    internal void TrimPreviewCache(string protectedPath, long byteLimit = PreviewCacheLimitBytes) =>
+        _previewCache.Trim(protectedPath, byteLimit);
 
-    // 캐시가 소유한 완성 영상·혼합 오디오 파일 이름과 직접 상위 폴더를 검사한다.
-    private bool IsPreviewCacheFile(string path)
-    {
-        var full = Path.GetFullPath(path);
-        var name = Path.GetFileNameWithoutExtension(full);
-        return string.Equals(Path.GetDirectoryName(full), _cacheRoot, StringComparison.OrdinalIgnoreCase) &&
-            (string.Equals(Path.GetExtension(full), ".mp4", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(Path.GetExtension(full), ".wav", StringComparison.OrdinalIgnoreCase)) &&
-            name.Length == 64 && name.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
-    }
-
-    // 예상 프록시 공간이 부족하면 이전 캐시를 회수하고 명확한 디스크 부족 오류를 반환한다.
-    private void PreparePreviewSpace(string target, TimeSpan duration, long bytesPerSecond = 530_000)
-    {
-        TrimPreviewCache(target);
-        var estimate = checked((long)Math.Ceiling(duration.TotalSeconds * bytesPerSecond) + 16 * 1024 * 1024);
-        var drive = new DriveInfo(Path.GetPathRoot(_cacheRoot)!);
-        if (drive.AvailableFreeSpace >= estimate) return;
-        var cacheBytes = Directory.EnumerateFiles(_cacheRoot, "*").Where(IsPreviewCacheFile).Sum(path => new FileInfo(path).Length);
-        var deficit = estimate - drive.AvailableFreeSpace;
-        TrimPreviewCache(target, Math.Max(0, cacheBytes - deficit));
-        if (drive.AvailableFreeSpace < estimate)
-            throw new IOException("미리보기 파일을 만들 디스크 공간이 부족합니다. 저장 공간을 확보한 뒤 다시 시도하세요. 원본은 보존됩니다.");
-    }
-
-    // 파형 캐시의 크기와 배열 내용을 제한하여 손상된 캐시를 안전하게 다시 생성한다.
-    private static async Task<float[]?> ReadWaveformCacheAsync(string path, CancellationToken token)
-    {
-        if (!File.Exists(path) || new FileInfo(path).Length > 65536) return null;
-        try
-        {
-            await using var stream = File.OpenRead(path);
-            var values = await JsonSerializer.DeserializeAsync<float[]>(stream, cancellationToken: token).ConfigureAwait(false);
-            return values is { Length: WaveformBucketCount } && values.All(value => float.IsFinite(value) && value is >= 0 and <= 1) ? values : null;
-        }
-        catch (JsonException) { return null; }
-    }
-
-    // 별도 오디오 시차를 반영한 파형 추출 명령을 셸 인용 없이 구성한다.
-    internal static IReadOnlyList<string> BuildWaveformArguments(VideoAsset asset)
-    {
-        var input = asset.AudioKind == VideoAudioKind.Sidecar ? asset.AudioPath! : asset.VideoPath;
-        var filter = "asetpts=PTS-STARTPTS,";
-        if (asset.AudioKind == VideoAudioKind.Sidecar && asset.AudioOffset > TimeSpan.Zero)
-            filter += "adelay=" + Number(asset.AudioOffset.TotalMilliseconds) + ":all=1,";
-        else if (asset.AudioKind == VideoAudioKind.Sidecar && asset.AudioOffset < TimeSpan.Zero)
-            filter += "atrim=start=" + Number(-asset.AudioOffset.TotalSeconds) + ",asetpts=PTS-STARTPTS,";
-        // 고주파 음성이 1kHz 다운샘플링에서 사라지지 않도록 진폭을 정류한 뒤 축소한다.
-        filter += "atrim=duration=" + Number(asset.Duration.TotalSeconds) + ",aformat=channel_layouts=mono,aeval=abs(val(0)),aresample=1000";
-        return ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", input, "-map", "0:a:0", "-vn", "-af", filter,
-            "-ac", "1", "-ar", "1000", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"];
-    }
-
-    // 오디오 전체를 저장하지 않고 표준 출력의 작은 버퍼를 즉시 파형으로 집계한다.
-    private async Task<float[]> ReadWaveformProcessAsync(VideoAsset asset, CancellationToken token)
+    // 오디오 읽기·모노 진폭·축소·구간 집계를 Rust에서 끝내고 요약 결과만 받습니다.
+    private static async Task<float[]> ReadNativeWaveformAsync(VideoAsset asset, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var start = new ProcessStartInfo(_ffmpegPath) { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in BuildWaveformArguments(asset)) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("오디오 파형 분석을 시작할 수 없습니다.");
-        var errors = ReadErrorsAsync(process.StandardError);
-        try
-        {
-            var peaks = await AggregateWaveformAsync(process.StandardOutput.BaseStream, asset.Duration, token).ConfigureAwait(false);
-            await process.WaitForExitAsync(token).ConfigureAwait(false);
-            var error = await errors.ConfigureAwait(false);
-            if (process.ExitCode != 0) throw new InvalidOperationException("오디오 파형 분석에 실패했습니다.\n" + error);
-            return peaks;
-        }
-        catch
-        {
-            try { if (!process.HasExited) process.Kill(true); }
-            catch (InvalidOperationException) { }
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            await errors.ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    // 최대 8KiB 샘플 버퍼와 1024개 진폭만 유지하면서 임의 길이 음성을 집계한다.
-    internal static async Task<float[]> AggregateWaveformAsync(Stream stream, TimeSpan duration, CancellationToken token)
-    {
         var peaks = new float[WaveformBucketCount];
-        var buffer = new byte[8192];
-        var remaining = 0;
-        long sample = 0;
-        var expectedSamples = Math.Max(1d, duration.TotalSeconds * 1000);
-        while (true)
+        await NativeWaveform.AnalyzeSummaryFileAsync(asset.AudioKind == VideoAudioKind.Sidecar ? asset.AudioPath! : asset.VideoPath,
+            asset.Duration.TotalSeconds, asset.AudioKind == VideoAudioKind.Sidecar ? asset.AudioOffset.TotalSeconds : 0, records =>
         {
-            var count = await stream.ReadAsync(buffer.AsMemory(remaining), token).ConfigureAwait(false);
-            if (count == 0) break;
-            var available = remaining + count;
-            var complete = available / 4 * 4;
-            for (var offset = 0; offset < complete; offset += 4)
-            {
-                var value = BinaryPrimitives.ReadSingleLittleEndian(buffer.AsSpan(offset, 4));
-                var bucket = (int)Math.Min(WaveformBucketCount - 1, sample / expectedSamples * WaveformBucketCount);
-                if (float.IsFinite(value)) peaks[bucket] = Math.Max(peaks[bucket], Math.Min(1, Math.Abs(value)));
-                sample++;
-            }
-            remaining = available - complete;
-            buffer.AsSpan(complete, remaining).CopyTo(buffer);
-        }
-        if (remaining != 0) throw new InvalidDataException("오디오 파형 샘플이 불완전합니다.");
+            foreach (var record in records) peaks[checked((int)record.Index)] = record.Maximum;
+        }, token).ConfigureAwait(false);
         return peaks;
     }
 
@@ -324,9 +165,9 @@ public sealed partial class VideoTimelineMediaService
         CancellationToken cancellationToken = default)
     {
         ValidateExport(project, assets, outputPath, options);
-        if (project.Effects.Count > 0 && _effectRasterizer is null)
+        if (project.Effects.Count > 0 && _effectRasterizer is null && _effectPixelRenderer is null)
             throw new InvalidOperationException("효과 도형 렌더러가 연결되지 않았습니다.");
-        await ExportCompositionAsync(project, assets, outputPath, options, progress, cancellationToken).ConfigureAwait(false);
+        await ExportNativeCompositionAsync(project, assets, outputPath, options, progress, cancellationToken).ConfigureAwait(false);
     }
 
     // 영상 크기·시간·오디오를 동일한 규격으로 맞추는 구간 명령을 생성한다.
@@ -432,89 +273,16 @@ public sealed partial class VideoTimelineMediaService
             throw new ArgumentException("MP4 캔버스는 가로·세로 34픽셀 이상이어야 하며 H.264 최대 프레임 크기를 초과할 수 없습니다. 영상 크기나 배치를 조정하세요.");
     }
 
-    // 원본 파일 상태와 오디오·프레임 설정을 포함한 미리보기 캐시 키를 계산한다.
-    internal static string BuildPreviewKey(VideoAsset asset)
-    {
-        var video = new FileInfo(asset.VideoPath);
-        if (!video.Exists) throw new FileNotFoundException("미리보기 원본이 없습니다.", asset.VideoPath);
-        var fingerprint = $"preview-v2|{video.FullName}|{video.Length}|{video.LastWriteTimeUtc.Ticks}|{asset.Duration.Ticks}|{asset.Width}|{asset.Height}|{asset.FrameRateNumerator}/{asset.FrameRateDenominator}|{asset.AudioKind}|{asset.AudioOffset.Ticks}";
-        if (asset.AudioPath is not null)
-        {
-            var audio = new FileInfo(asset.AudioPath);
-            if (!audio.Exists) throw new FileNotFoundException("미리보기 오디오 원본이 없습니다.", asset.AudioPath);
-            fingerprint += $"|{audio.FullName}|{audio.Length}|{audio.LastWriteTimeUtc.Ticks}";
-        }
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprint))).ToLowerInvariant();
-    }
+    // 썸네일과 파형에서 공통으로 사용하는 원본 지문을 Rust에서 계산합니다.
+    internal static string BuildPreviewKey(VideoAsset asset) => NativePreviewDiskCache.PreviewKey(PreviewKeyAsset(asset), false);
 
-    // 생성된 결과의 크기와 실제 영상 디코딩 가능 여부를 확인한다.
-    private async Task ValidateOutputAsync(string path, CancellationToken token)
-    {
-        if (!File.Exists(path) || new FileInfo(path).Length == 0) throw new InvalidDataException("FFmpeg가 유효한 출력 파일을 만들지 못했습니다.");
-        await _run(["-hide_banner", "-v", "error", "-xerror", "-nostdin", "-i", path, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"],
-            TimeSpan.Zero, null, token).ConfigureAwait(false);
-    }
+    // 영상 프록시의 독립 버전을 포함한 기존 디스크 키를 Rust에서 계산합니다.
+    private static string BuildNativeDiskPreviewKey(VideoAsset asset) => NativePreviewDiskCache.PreviewKey(PreviewKeyAsset(asset), true);
 
-    // 인수를 셸 없이 전달하고 제한된 오류 출력과 진행률을 읽으며 취소 시 자식 프로세스를 종료한다.
-    private async Task RunProcessAsync(IReadOnlyList<string> arguments, TimeSpan duration,
-        IProgress<FfmpegProgress>? progress, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var start = new ProcessStartInfo(_ffmpegPath) { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("FFmpeg를 시작할 수 없습니다.");
-        var errors = ReadErrorsAsync(process.StandardError);
-        var output = ReadProgressAsync(process.StandardOutput, duration, progress);
-        try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
-        catch (OperationCanceledException)
-        {
-            try { if (!process.HasExited) process.Kill(true); }
-            catch (InvalidOperationException) { }
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            await Task.WhenAll(errors, output).ConfigureAwait(false);
-            throw;
-        }
-        await Task.WhenAll(errors, output).ConfigureAwait(false);
-        if (process.ExitCode != 0)
-        {
-            var error = await errors.ConfigureAwait(false);
-            if (error.Contains("No space left", StringComparison.OrdinalIgnoreCase) ||
-                error.Contains("not enough space", StringComparison.OrdinalIgnoreCase) ||
-                error.Contains("disk full", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("영상 처리에 필요한 디스크 공간이 부족합니다. 원본 파일은 보존됩니다.");
-            throw new InvalidOperationException("FFmpeg 영상 처리에 실패했습니다. 필요한 코덱 또는 필터를 확인하세요.\n" + error);
-        }
-        progress?.Report(new FfmpegProgress(duration, 100));
-    }
-
-    // FFmpeg 오류의 최근 일부만 유지하여 장시간 작업의 로그 메모리를 제한한다.
-    private static async Task<string> ReadErrorsAsync(StreamReader reader)
-    {
-        var builder = new StringBuilder();
-        var buffer = new char[2048];
-        int count;
-        while ((count = await reader.ReadAsync(buffer).ConfigureAwait(false)) > 0)
-        {
-            builder.Append(buffer, 0, count);
-            if (builder.Length > 16384) builder.Remove(0, builder.Length - 16384);
-        }
-        return builder.ToString();
-    }
-
-    // 진행 프로토콜의 출력 시각을 전체 단계 진행률로 변환한다.
-    private static async Task ReadProgressAsync(StreamReader reader, TimeSpan duration, IProgress<FfmpegProgress>? progress)
-    {
-        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
-                long.TryParse(line.AsSpan(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var microseconds) && duration > TimeSpan.Zero)
-            {
-                var seconds = Math.Max(0, microseconds / 1_000_000d);
-                progress?.Report(new FfmpegProgress(TimeSpan.FromSeconds(seconds), Math.Clamp(seconds / duration.TotalSeconds * 100, 0, 100)));
-            }
-        }
-    }
+    // 영상 원본 정보를 캐시 지문용 값과 경로로 전달합니다.
+    private static NativePreviewKeyAsset PreviewKeyAsset(VideoAsset asset) =>
+        new(asset.VideoPath, asset.AudioPath, asset.Duration.Ticks, asset.Width, asset.Height,
+            asset.FrameRateNumerator, asset.FrameRateDenominator, (int)asset.AudioKind, asset.AudioOffset.Ticks);
 
     // FFmpeg 기본 출력과 진행률 옵션을 구성한다.
     private static List<string> CommonArguments() => ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"];
@@ -538,25 +306,6 @@ public sealed partial class VideoTimelineMediaService
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-    }
-
-    private sealed class PreviewLease : IDisposable
-    {
-        private VideoTimelineMediaService? _owner;
-        private readonly string _path;
-        // 캐시 사용권이 보호하는 프록시 경로를 보관한다.
-        public PreviewLease(VideoTimelineMediaService owner, string path) { _owner = owner; _path = path; }
-        // 마지막 사용자가 재생을 끝내면 이후 캐시 회수 대상에 포함한다.
-        public void Dispose()
-        {
-            var owner = Interlocked.Exchange(ref _owner, null);
-            if (owner is null) return;
-            lock (owner._cacheLock)
-            {
-                if (--owner._previewLeases[_path] == 0) owner._previewLeases.Remove(_path);
-            }
-            owner.TrimPreviewCache(string.Empty);
-        }
     }
 
     private sealed class StageProgress : IProgress<FfmpegProgress>

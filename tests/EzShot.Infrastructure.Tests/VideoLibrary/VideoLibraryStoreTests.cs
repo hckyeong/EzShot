@@ -3,7 +3,7 @@ using EzShot.Infrastructure.VideoLibrary;
 
 namespace EzShot.Infrastructure.Tests.VideoLibrary;
 
-public sealed class VideoLibraryStoreTests : IDisposable
+public sealed partial class VideoLibraryStoreTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "EzShot-library-tests-" + Guid.NewGuid().ToString("N"));
 
@@ -516,6 +516,54 @@ public sealed class VideoLibraryStoreTests : IDisposable
         Assert.Throws<ArgumentException>(() => (asset with { FrameRateDenominator = 0 }).Validate());
         Assert.Throws<ArgumentException>(() => (asset with { AudioKind = VideoAudioKind.Sidecar }).Validate());
         Assert.Throws<ArgumentException>(() => (asset with { AudioPath = CreateFile("invalid.wav") }).Validate());
+    }
+
+    // 관리 루트가 이동하면 기존 물리 삭제 경로가 실패하는 원인을 재현한다.
+    [Fact]
+    public async Task MissingManagedRoot_ReproducesDeletionFailure()
+    {
+        var store = new VideoLibraryStore(Path.Combine(_directory, "library"));
+        var asset = await store.ImportRecordingAsync(CreateAsset());
+        var managedRoot = Path.GetDirectoryName(Path.GetDirectoryName(asset.VideoPath))!;
+        Directory.Move(managedRoot, managedRoot + "-moved");
+        await Assert.ThrowsAnyAsync<IOException>(() => store.DeleteAsync(asset.Id, new HashSet<Guid>()));
+        Assert.Contains(store.Assets, item => item.Id == asset.Id);
+        Assert.False(Directory.Exists(managedRoot));
+        using var lease = store.AcquireLease(asset.Id);
+        Assert.True(await store.RemoveMissingFromLibraryAsync(asset.Id));
+        Assert.True(Assert.Single(store.Assets).RemovedFromLibrary);
+        Assert.False(Directory.Exists(managedRoot));
+        var restarted = new VideoLibraryStore(Path.Combine(_directory, "library"));
+        await restarted.LoadAsync();
+        Assert.Equal(asset with { RemovedFromLibrary = true }, Assert.Single(restarted.Assets));
+    }
+
+    // 오디오만 누락된 항목을 제외해도 남은 영상과 기존 원본은 변경하지 않는다.
+    [Fact]
+    public async Task RemoveMissingSidecar_PreservesVideoAndRejectsAvailableAsset()
+    {
+        var store = new VideoLibraryStore(Path.Combine(_directory, "library"));
+        var asset = await store.ImportRecordingAsync(CreateAsset() with { AudioKind = VideoAudioKind.Sidecar, AudioPath = CreateFile("missing-audio.wav") });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.RemoveMissingFromLibraryAsync(asset.Id));
+        File.Delete(asset.AudioPath!);
+        var bytes = File.ReadAllBytes(asset.VideoPath);
+        Assert.True(await store.RemoveMissingFromLibraryAsync(asset.Id));
+        Assert.False(await store.RemoveMissingFromLibraryAsync(asset.Id));
+        Assert.Equal(bytes, File.ReadAllBytes(asset.VideoPath));
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(asset.VideoPath)!, ".delete.json")));
+    }
+
+    // 인덱스 교체가 실패하면 누락 항목도 계속 목록에 남는다.
+    [Fact]
+    public async Task RemoveMissing_IndexFailurePreservesVisibility()
+    {
+        var root = Path.Combine(_directory, "library");
+        var store = new VideoLibraryStore(root);
+        var asset = await store.AddExternalAsync(CreateAsset());
+        File.Delete(asset.VideoPath);
+        using var held = new FileStream(Path.Combine(root, "library.json"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        await Assert.ThrowsAnyAsync<IOException>(() => store.RemoveMissingFromLibraryAsync(asset.Id));
+        Assert.False(Assert.Single(store.Assets).RemovedFromLibrary);
     }
 
     // 유효한 영상 메타데이터와 입력 파일을 구성한다.

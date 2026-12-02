@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NativeOutput>$(MSBuildThisFileDirectory)..\..\artifacts\native-rust\$(Configuration)\ezshot_native.dll</NativeOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(NativeOutput)" Link="ezshot_native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\EzShot.Native\licenses\**\*" Link="licenses\rust\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- 연결 계층을 빌드하기 전에 같은 구성의 Rust DLL을 준비합니다. -->
+  <Target Name="BuildRustBackend" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\scripts\Build-RustBackend.ps1&quot; -Configuration $(Configuration)" />
+  </Target>
+</Project>

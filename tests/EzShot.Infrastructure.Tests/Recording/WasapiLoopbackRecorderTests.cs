@@ -1,5 +1,6 @@
 using System.Text;
 using EzShot.Infrastructure.Recording;
+using WasapiWaveFileWriter = EzShot.NativeBridge.NativeCaptureWaveWriter;
 
 namespace EzShot.Infrastructure.Tests.Recording;
 

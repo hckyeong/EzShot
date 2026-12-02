@@ -4,6 +4,7 @@ namespace EzShot.Core.Settings;
 
 public sealed record AppSettings
 {
+    public int SchemaVersion { get; init; } = 1;
     public HotkeyGesture DirectCaptureHotkey { get; init; } = HotkeyGesture.None;
 
     public HotkeyGesture RegionCaptureHotkey { get; init; } = HotkeyGesture.None;

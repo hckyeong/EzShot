@@ -18,22 +18,13 @@ public sealed record VideoAsset
     public VideoAudioKind AudioKind { get; init; }
     public string? AudioPath { get; init; }
     public TimeSpan AudioOffset { get; init; }
+    public bool RemovedFromLibrary { get; init; }
+    public bool SourceDeleted { get; init; }
+    public long? ImportedFileLength { get; init; }
+    public DateTime? ImportedLastWriteUtc { get; init; }
 
-    // 원본 정보와 별도 오디오 경로의 일관성을 검사한다.
-    public void Validate()
-    {
-        if (Id == Guid.Empty || Duration <= TimeSpan.Zero || Width <= 0 || Height <= 0 ||
-            FrameRateNumerator <= 0 || FrameRateDenominator <= 0 || string.IsNullOrWhiteSpace(Name) ||
-            string.IsNullOrWhiteSpace(VideoPath) || !Path.IsPathFullyQualified(VideoPath) ||
-            !Enum.IsDefined(Ownership) || !Enum.IsDefined(AudioKind))
-            throw new ArgumentException("영상 원본 정보가 올바르지 않습니다.");
-        if (AudioKind == VideoAudioKind.Sidecar)
-        {
-            if (string.IsNullOrWhiteSpace(AudioPath) || !Path.IsPathFullyQualified(AudioPath) ||
-                string.Equals(Path.GetFullPath(VideoPath), Path.GetFullPath(AudioPath), StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("별도 오디오 파일 경로가 올바르지 않습니다.");
-        }
-        else if (AudioPath is not null || AudioOffset != TimeSpan.Zero)
-            throw new ArgumentException("별도 오디오가 없는 영상에는 오디오 경로와 보정값을 지정할 수 없습니다.");
-    }
+    // 원본 정보·별도 오디오와 영구 삭제 상태의 불변식을 Rust에서 검사합니다.
+    public void Validate() => EzShot.NativeBridge.NativeLibraryValidation.ValidateAsset(Id, Duration.Ticks, Width, Height,
+        FrameRateNumerator, FrameRateDenominator, Name, VideoPath, (int)Ownership, (int)AudioKind, AudioPath,
+        AudioOffset.Ticks, RemovedFromLibrary, SourceDeleted);
 }

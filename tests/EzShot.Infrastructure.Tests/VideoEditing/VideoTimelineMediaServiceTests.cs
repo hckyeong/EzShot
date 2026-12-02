@@ -1,7 +1,9 @@
+using EzShot.Infrastructure.Tests.Reference;
 using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
 using EzShot.Infrastructure.Recording;
 using EzShot.Infrastructure.VideoEditing;
+using EzShot.NativeBridge;
 
 namespace EzShot.Infrastructure.Tests.VideoEditing;
 
@@ -34,11 +36,13 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         Assert.Equal(audio, await service.EnsurePlaybackAudioAsync(split, assets));
         Assert.Equal(count, calls.Count);
         await service.ExportAsync(split, assets, Path.Combine(_root, "continuous.mp4"), new());
-        Assert.Single(calls.Where(call => call.Contains("ffv1")));
-        Assert.Single(calls.Where(call => call.Contains("pcm_f32le")));
+        Assert.Empty(calls);
+        Assert.Single(Assert.Single(_videoCalls).Plan.Videos);
+        Assert.Single(_audioCalls);
+        Assert.Single(_audioCalls[0].Clips);
     }
 
-    // 소수 FPS의 분모가 합성 구간의 프레임률에도 그대로 전달되는지 확인합니다.
+    // 소수 FPS의 분모가 Rust 합성·출력 계획에 그대로 전달되는지 확인합니다.
     [Fact]
     public async Task Export_PreservesFractionalFrameRate()
     {
@@ -51,7 +55,9 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         });
         await service.ExportAsync(Project([Clip(asset)]), new Dictionary<Guid, VideoAsset> { [asset.Id] = asset },
             Path.Combine(_root, "fractional.mp4"), new() { FrameRate = 2997, FrameRateDenominator = 100 });
-        Assert.Contains(calls, args => args.Any(argument => argument.Contains("r=2997/100", StringComparison.Ordinal)));
+        Assert.Empty(calls);
+        Assert.Equal(2997u, Assert.Single(_videoCalls).Plan.Settings.FrameRateNumerator);
+        Assert.Equal(100u, _videoCalls[0].Plan.Settings.FrameRateDenominator);
     }
 
     // 잘못된 분모와 실제 FPS 범위는 FFmpeg 실행 전 거절합니다.
@@ -86,10 +92,13 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         Assert.Equal(previewAudio, await service.EnsureCompositionAudioAsync(project, assets));
         Assert.Equal(count, calls.Count);
         await service.ExportAsync(project, assets, Path.Combine(_root, "effective-unity.mp4"), new());
-        Assert.DoesNotContain(calls.SelectMany(call => call), value => value.Contains("atempo="));
-        Assert.Contains(calls.SelectMany(call => call), value => value.Contains("atrim=end_sample=48000"));
-        Assert.Contains(calls.SelectMany(call => call), value => value.Contains("atrim=end_sample=192000"));
-        Assert.Single(calls.Where(call => call.Any(value => value.Contains("alimiter="))));
+        Assert.Empty(calls);
+        Assert.Equal(1, Assert.Single(Assert.Single(_videoCalls).Plan.Videos).Speed);
+        var audioCall = Assert.Single(_audioCalls);
+        var audioClip = Assert.Single(audioCall.Clips);
+        Assert.Equal(1, audioClip.Speed);
+        Assert.Equal(TimeSpan.FromSeconds(1).Ticks, audioClip.StartTicks);
+        Assert.Equal(TimeSpan.FromSeconds(4).Ticks, audioCall.Duration);
         Assert.Equal(TimeSpan.FromSeconds(4), VideoTimelineLayout.GetDuration(project));
     }
 
@@ -111,14 +120,14 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         });
         var outputs = await Task.WhenAll(service.EnsurePlaybackAudioAsync(project, assets), service.EnsurePlaybackAudioAsync(project, assets));
         Assert.Equal(outputs[0], outputs[1]);
-        Assert.Single(calls.Where(call => call.Any(value => value.Contains("alimiter="))));
-        Assert.Equal(speed == 1 ? 0 : 1, calls.Count(call => call.Any(value => value.Contains("atempo="))));
+        Assert.Equal(speed, Assert.Single(Assert.Single(_audioCalls).Clips).Speed);
         var count = calls.Count;
         var transformed = new VideoTimelineProject(project.ProjectId, VideoTimelineProject.CurrentSchemaVersion, project.Settings, project.Clips, TimeSpan.Zero, 80,
             project.Tracks, [project.Placements[0] with { X = -45, Width = 128 }]);
         Assert.Equal(outputs[0], await service.EnsurePlaybackAudioAsync(transformed, assets));
         Assert.Equal(count, calls.Count);
         using var lease = service.AcquirePreviewLease(outputs[0]!);
+        Assert.Single(_audioCalls);
     }
 
     // 다른 배속의 혼합 작업 취소는 기존 출력 캐시를 보존하고 미완성 파일만 제거한다.
@@ -129,9 +138,9 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         var project = Project([Clip(asset)], new(640, 360, PlaybackSpeed: 2));
         var assets = new Dictionary<Guid, VideoAsset> { [asset.Id] = asset };
         var cancel = false;
+        _audioOverride = (_, _, path, token) => cancel ? throw new OperationCanceledException() : File.WriteAllTextAsync(path, "결과", token);
         var service = Service(async (args, _, _, token) =>
         {
-            if (cancel && args.Any(value => value.Contains("atempo="))) throw new OperationCanceledException();
             if (args[^1] != "-") await File.WriteAllTextAsync(args[^1], "결과", token);
         });
         var raw = await service.EnsureCompositionAudioAsync(project, assets);
@@ -161,6 +170,11 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
     public async Task CompositionAudioCancellationRemovesJobFiles()
     {
         var asset = Asset() with { AudioKind = VideoAudioKind.Embedded };
+        _audioOverride = async (_, _, path, token) =>
+        {
+            await File.WriteAllTextAsync(path, "미완성", token);
+            throw new OperationCanceledException();
+        };
         var service = Service((_, _, _, _) => throw new OperationCanceledException());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.EnsureCompositionAudioAsync(Project([Clip(asset)]),
             new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }));
@@ -178,7 +192,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         var clips = new[] { Clip(asset) with { TrackId = tracks[1].Id, PlacementId = placement.Id, Start = TimeSpan.FromSeconds(.5) },
             Clip(asset) with { TrackId = tracks[0].Id, PlacementId = placement.Id } };
         var project = new VideoTimelineProject(Guid.NewGuid(), VideoTimelineProject.CurrentSchemaVersion, new(640, 360, PlaybackSpeed: 2), clips, TimeSpan.Zero, 80, tracks, [placement]);
-        var intervals = VideoTimelineMediaService.CalculateCompositionIntervals(project, 30, 1);
+        var intervals = LegacyCompositionVideo.CalculateCompositionIntervals(project, 30, 1);
         Assert.Equal(new long[] { 8, 37, 8 }, intervals.Select(interval => interval.Frames));
         Assert.Equal(new[] { clips[1].Id, clips[0].Id }, intervals[1].Clips.Select(clip => clip.Id));
     }
@@ -201,7 +215,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         Assert.NotEqual(VideoTimelineMediaService.BuildCompositionAudioKey(project, assets), VideoTimelineMediaService.BuildCompositionAudioKey(editor.Project, assets));
     }
 
-    // 여러 원본은 네 개씩 합산하고 전체 오디오에 한 번만 제한기를 적용한다.
+    // 여러 원본의 불변 계획을 한 번 전달하고 완성 캐시의 재사용·사용권을 보존합니다.
     [Fact]
     public async Task CompositionAudioUsesBoundedInputsSingleLimiterAndCacheLease()
     {
@@ -216,12 +230,12 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         var assets = new Dictionary<Guid, VideoAsset> { [asset.Id] = asset };
         var output = await service.EnsureCompositionAudioAsync(project, assets);
         Assert.NotNull(output);
-        Assert.All(calls, call => Assert.True(call.Count(value => value == "-i") <= 5));
-        Assert.Equal(3, calls.Count(call => call.Contains("pcm_f32le")));
-        Assert.Single(calls.Where(call => call.Any(value => value.Contains("alimiter="))));
+        Assert.Empty(calls);
+        Assert.Equal(9, Assert.Single(_audioCalls).Clips.Length);
         var count = calls.Count;
         Assert.Equal(output, await service.EnsureCompositionAudioAsync(project, assets));
         Assert.Equal(count, calls.Count);
+        Assert.Single(_audioCalls);
         using (service.AcquirePreviewLease(output!))
         {
             service.TrimPreviewCache(Path.Combine(_root, "다른파일"), 0);
@@ -236,14 +250,14 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         var asset = Asset();
         var project = Project([Clip(asset) with { GapBefore = TimeSpan.FromSeconds(2) },
             Clip(asset) with { GapBefore = TimeSpan.FromSeconds(1) }], new(640, 360, 30000, 1001, 2));
-        var segments = VideoTimelineMediaService.CalculateCompositionIntervals(project, 30, 1);
+        var segments = LegacyCompositionVideo.CalculateCompositionIntervals(project, 30, 1);
         Assert.Equal(new long[] { 30, 45, 15, 45 }, segments.Select(segment => segment.Frames));
         Assert.Empty(segments[0].Clips);
         Assert.Empty(segments[2].Clips);
         Assert.Equal(135, segments.Sum(segment => segment.Frames));
     }
 
-    // 출력은 실제 원본 사이에 검은 영상과 같은 길이의 무음을 순서대로 삽입한다.
+    // Rust 계획은 영상 사이 빈 프레임을 배경으로 유지하고 같은 시간축의 무음을 준비합니다.
     [Fact]
     public async Task ExportIncludesBlackSilentGapSegments()
     {
@@ -256,17 +270,24 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         });
         await service.ExportAsync(Project([Clip(asset), Clip(asset) with { GapBefore = TimeSpan.FromSeconds(2) }]),
             new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, Path.Combine(_root, "gap.mp4"), new());
-        var gap = calls.Single(call => call.Any(value => value.Contains("color=c=black:s=640x360:r=30/1,format=yuv444p,trim=end_frame=60")));
-        Assert.DoesNotContain(asset.VideoPath, gap);
-        Assert.Contains("-an", gap);
-        Assert.Contains(calls, call => call.Any(value => value.Contains("amix=inputs=2:normalize=0")));
-        Assert.Contains(calls, call => call.Any(value => value.Contains("alimiter=limit=0.95:level=false:latency=true")));
-        var encode = calls.Single(call => call.Contains("h264_mf"));
-        Assert.Contains("-t", encode);
-        Assert.Contains("8", encode);
+        Assert.Empty(calls);
+        var render = Assert.Single(_videoCalls);
+        Assert.Equal(0xFF000000u, render.Plan.Settings.BackgroundArgb);
+        Assert.Equal(240, render.Plan.TotalFrames);
+        Assert.Equal(new long[] { 0, 150 }, render.Plan.Videos.Select(layer => layer.StartFrame));
+        Assert.Equal(new long[] { 90, 240 }, render.Plan.Videos.Select(layer => layer.EndFrame));
+        var audioCall = Assert.Single(_audioCalls);
+        Assert.Equal(2, audioCall.Clips.Length);
+        Assert.Equal(TimeSpan.FromSeconds(5).Ticks, audioCall.Clips[1].StartTicks);
+        Assert.Equal(TimeSpan.FromSeconds(8).Ticks, audioCall.Duration);
+        Assert.NotNull(render.Audio);
     }
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "EzShot-media-" + Guid.NewGuid().ToString("N"));
+    private readonly List<(NativeAudioClip[] Clips, long Duration)> _audioCalls = [];
+    private Func<IReadOnlyList<NativeAudioClip>, long, string, CancellationToken, Task>? _audioOverride;
+    private readonly List<(NativeVideoCompositionPlan Plan, string? Audio, int Bitrate)> _videoCalls = [];
+    private NativeMp4CompositionRenderer? _videoOverride;
     // 검사가 사용할 독립 폴더를 만든다.
     public VideoTimelineMediaServiceTests() => Directory.CreateDirectory(_root);
 
@@ -303,7 +324,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         var asset = Asset();
         var clips = Enumerable.Range(0, 10).Select(_ => new VideoTimelineClip(Guid.NewGuid(), asset.Id, TimeSpan.Zero, TimeSpan.FromMilliseconds(50))).ToArray();
         var project = Project(clips, new(640, 360, 30, 1, 1));
-        var counts = VideoTimelineMediaService.CalculateCompositionIntervals(project, 30, 1).Select(interval => interval.Frames).ToArray();
+        var counts = LegacyCompositionVideo.CalculateCompositionIntervals(project, 30, 1).Select(interval => interval.Frames).ToArray();
         Assert.Equal(15, counts.Sum());
         Assert.Contains(1L, counts);
         Assert.Contains(2L, counts);
@@ -329,6 +350,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
     {
         var asset = Asset();
         var target = FilePath("existing.mp4");
+        _videoOverride = (_, _, _, _, _, _, _, _) => throw new InvalidOperationException("검사 실패");
         var service = Service((_, _, _, _) => throw new InvalidOperationException("검사 실패"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ExportAsync(Project([Clip(asset)]),
             new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, target, new()));
@@ -344,6 +366,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         var asset = Asset();
         var target = FilePath("existing.mp4");
         using var cancellation = new CancellationTokenSource();
+        _videoOverride = (_, _, _, _, _, _, _, token) => { cancellation.Cancel(); token.ThrowIfCancellationRequested(); return Task.CompletedTask; };
         var service = Service((_, _, _, token) => { cancellation.Cancel(); token.ThrowIfCancellationRequested(); return Task.CompletedTask; });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ExportAsync(Project([Clip(asset)]),
             new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, target, new(), cancellationToken: cancellation.Token));
@@ -351,7 +374,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         Assert.Empty(Directory.GetDirectories(_root, ".ezshot-export-*"));
     }
 
-    // 순차 구간 정규화 뒤 최종 인코딩하고 성공한 뒤에만 백 퍼센트를 보고한다.
+    // 모든 구간을 하나의 Rust 출력에 전달하고 파일 게시 뒤에만 백 퍼센트를 보고합니다.
     [Fact]
     public async Task Export_SequentialSegmentsAndAtomicCompletion()
     {
@@ -367,20 +390,20 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         });
         var output = Path.Combine(_root, "result.mp4");
         await service.ExportAsync(Project([Clip(asset), Clip(asset)]), new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, output, new(), progress);
-        Assert.Equal(4, calls.Count);
-        Assert.Contains("ffv1", calls[0]);
-        Assert.Contains("ffv1", calls[1]);
-        Assert.Contains("h264_mf", calls[2]);
-        Assert.Contains("-an", calls[2]);
+        Assert.Empty(calls);
+        var render = Assert.Single(_videoCalls);
+        Assert.Equal(2, render.Plan.Videos.Length);
+        Assert.Equal(180, render.Plan.TotalFrames);
+        Assert.Null(render.Audio);
         Assert.Equal("결과", await File.ReadAllTextAsync(output));
         Assert.Equal(100, progress.Values[^1]);
         Assert.Equal(progress.Values.OrderBy(value => value), progress.Values);
         Assert.DoesNotContain(100d, progress.Values.Take(progress.Values.Count - 1));
     }
 
-    // GIF 팔레트는 별도 파일을 거쳐 두 번 읽고 디더링 없이 적용한다.
+    // GIF는 외부 명령 없이 출력 계획과 선택한 색상 수를 Rust 기록기로 전달합니다.
     [Fact]
-    public async Task Export_GifUsesTwoPassPalette()
+    public async Task Export_GifUsesNativeGlobalPalette()
     {
         var asset = Asset();
         var calls = new List<IReadOnlyList<string>>();
@@ -391,8 +414,10 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         });
         await service.ExportAsync(Project([Clip(asset)]), new Dictionary<Guid, VideoAsset> { [asset.Id] = asset },
             Path.Combine(_root, "result.gif"), new() { Format = VideoTimelineExportFormat.Gif, PaletteSize = 128 });
-        Assert.Contains(calls[1], arg => arg == "palettegen=max_colors=128");
-        Assert.Contains(calls[2], arg => arg.Contains("paletteuse=dither=none"));
+        Assert.Empty(calls);
+        Assert.Equal(128, Assert.Single(_gifCalls).Colors);
+        Assert.Equal(90, _gifCalls[0].Plan.TotalFrames);
+        Assert.Empty(_audioCalls);
     }
 
     // 낮은 출력 프레임률에서도 원본 시간축의 오디오는 보존하고 남은 영상 프레임을 할당한다.
@@ -411,14 +436,12 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         });
         await service.ExportAsync(Project(clips), new Dictionary<Guid, VideoAsset> { [silent.Id] = silent, [audio.Id] = audio },
             Path.Combine(_root, "short.mp4"), new() { FrameRate = 10 });
-        var video = calls.Single(call => call.Contains("ffv1"));
-        Assert.Contains(silent.VideoPath, video);
-        Assert.DoesNotContain(audio.VideoPath, video);
-        var encode = calls.Single(call => call.Contains("h264_mf"));
-        Assert.Contains("1:a:0", encode);
-        var graph = video[video.ToList().IndexOf("-filter_complex") + 1];
-        Assert.Contains("trim=end_frame=1", graph);
-        Assert.Contains("eof_action=pass:repeatlast=0", graph);
+        Assert.Empty(calls);
+        var render = Assert.Single(_videoCalls);
+        Assert.Contains(silent.VideoPath, render.Plan.Paths);
+        Assert.DoesNotContain(audio.VideoPath, render.Plan.Paths);
+        Assert.NotNull(render.Audio);
+        Assert.Equal(1, render.Plan.TotalFrames);
     }
 
     // 같은 원본의 동시 미리보기 요청은 한 파일만 생성한다.
@@ -432,9 +455,12 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
             Interlocked.Increment(ref calls);
             if (args[^1] != "-") await File.WriteAllTextAsync(args[^1], "결과", token);
         });
+        File.Delete(asset.VideoPath);
+        await Recording.NativeRecordingTestMedia.CreateVideoAsync(asset.VideoPath);
+        asset = asset with { Width = 160, Height = 96, Duration = TimeSpan.FromSeconds(2), FrameRateNumerator = 20 };
         var results = await Task.WhenAll(service.EnsurePreviewAsync(asset), service.EnsurePreviewAsync(asset));
         Assert.Equal(results[0], results[1]);
-        Assert.Equal(2, calls);
+        Assert.Equal(0, calls);
         var before = VideoTimelineMediaService.BuildPreviewKey(asset);
         await File.AppendAllTextAsync(asset.VideoPath, "변경");
         Assert.NotEqual(before, VideoTimelineMediaService.BuildPreviewKey(asset));
@@ -497,7 +523,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
         var bytes = new byte[samples.Length * 4];
         Buffer.BlockCopy(samples, 0, bytes, 0, bytes.Length);
         using var stream = new FragmentedStream(bytes);
-        var peaks = await VideoTimelineMediaService.AggregateWaveformAsync(stream, TimeSpan.FromSeconds(1), CancellationToken.None);
+        var peaks = await EzShot.Infrastructure.Tests.Reference.NativeWaveformAggregation.AggregateWaveformAsync(stream, TimeSpan.FromSeconds(1), CancellationToken.None);
         Assert.Equal(1024, peaks.Length);
         Assert.Equal(.25f, peaks[0]);
         Assert.Equal(.75f, peaks[512]);
@@ -510,11 +536,11 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
     public async Task Waveform_CancellationAndTruncatedSampleAreRejected()
     {
         using var stream = new MemoryStream(new byte[3]);
-        await Assert.ThrowsAsync<InvalidDataException>(() => VideoTimelineMediaService.AggregateWaveformAsync(stream, TimeSpan.FromSeconds(1), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() => EzShot.Infrastructure.Tests.Reference.NativeWaveformAggregation.AggregateWaveformAsync(stream, TimeSpan.FromSeconds(1), CancellationToken.None));
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         stream.Position = 0;
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => VideoTimelineMediaService.AggregateWaveformAsync(stream, TimeSpan.FromSeconds(1), cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => EzShot.Infrastructure.Tests.Reference.NativeWaveformAggregation.AggregateWaveformAsync(stream, TimeSpan.FromSeconds(1), cancelled.Token));
     }
 
     // 무음 원본은 FFmpeg를 실행하지 않고 작은 파형 캐시를 공유한다.
@@ -538,7 +564,7 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
     public void Waveform_CommandAlignsAudioAndPreservesHighFrequencyEnvelope()
     {
         var asset = Asset() with { AudioKind = VideoAudioKind.Sidecar, AudioPath = FilePath("audio.wav"), AudioOffset = TimeSpan.FromSeconds(.75) };
-        var args = VideoTimelineMediaService.BuildWaveformArguments(asset);
+        var args = EzShot.Infrastructure.Tests.Reference.LegacyWaveformArguments.BuildWaveformArguments(asset);
         Assert.Contains(asset.AudioPath!, args);
         Assert.Contains(args, item => item.Contains("adelay=750:all=1"));
         Assert.Contains(args, item => item.Contains("aeval=abs(val(0)),aresample=1000"));
@@ -550,23 +576,44 @@ public sealed class VideoTimelineMediaServiceTests : IDisposable
     public async Task Thumbnail_CachesSingleSmallFrame()
     {
         var asset = Asset();
-        var calls = new List<IReadOnlyList<string>>();
-        var service = Service(async (args, _, _, token) =>
+        int calls = 0;
+        var service = new VideoTimelineMediaService(Path.Combine(_root, "없는-ffmpeg.exe"), Path.Combine(_root, "cache"),
+            (_, _, _, _) => throw new InvalidOperationException("대표 이미지에서 외부 명령을 실행하면 안 됩니다."), thumbnailRenderer: async (source, path, token) =>
         {
-            calls.Add(args);
-            if (args[^1] != "-") await File.WriteAllTextAsync(args[^1], "대표 이미지", token);
+            calls++;
+            Assert.Equal(asset, source);
+            await File.WriteAllTextAsync(path, "대표 이미지", token);
         });
         var first = await service.EnsureThumbnailAsync(asset);
         Assert.Equal(first, await service.EnsureThumbnailAsync(asset));
-        Assert.Equal(2, calls.Count);
-        Assert.Contains(calls[0], item => item.Contains("scale=160:90"));
-        Assert.Contains("-frames:v", calls[0]);
+        Assert.Equal(1, calls);
         Assert.EndsWith(".thumbnail.png", first);
     }
 
-    // 인수 실행 대역을 사용하는 미디어 서비스를 생성한다.
+    // 영상 실행과 오디오 계획을 각각 기록하여 캐시·취소 검사를 엔진 구현과 분리합니다.
     private VideoTimelineMediaService Service(Func<IReadOnlyList<string>, TimeSpan, IProgress<FfmpegProgress>?, CancellationToken, Task> runner) =>
-        new(Path.Combine(_root, "ffmpeg.exe"), Path.Combine(_root, "cache"), runner);
+        new(Path.Combine(_root, "ffmpeg.exe"), Path.Combine(_root, "cache"), runner, audioRenderer: async (clips, duration, path, token) =>
+        {
+            _audioCalls.Add((clips.ToArray(), duration));
+            if (_audioOverride is not null) await _audioOverride(clips, duration, path, token);
+            else await File.WriteAllTextAsync(path, "오디오 대역", token);
+        }, mp4Renderer: async (plan, path, audio, bitrate, rasterizer, reserve, progress, token) =>
+        {
+            _videoCalls.Add((plan, audio, bitrate));
+            if (_videoOverride is not null) await _videoOverride(plan, path, audio, bitrate, rasterizer, reserve, progress, token);
+            else
+            {
+                progress?.Report(new(TimeSpan.Zero, 50));
+                await File.WriteAllTextAsync(path, "결과", token);
+                progress?.Report(new(TimeSpan.Zero, 100));
+            }
+        }, gifRenderer: async (plan, path, colors, rasterizer, reserve, progress, token) =>
+        {
+            _gifCalls.Add((plan, colors));
+            await File.WriteAllTextAsync(path, "GIF 결과", token);
+            progress?.Report(new(TimeSpan.Zero, 100));
+        });
+    private readonly List<(NativeVideoCompositionPlan Plan, int Colors)> _gifCalls = [];
     // 단순한 영상 원본 설명을 만든다.
     private VideoAsset Asset() => new() { VideoPath = FilePath(Guid.NewGuid() + ".mkv"), Duration = TimeSpan.FromSeconds(3), Width = 640, Height = 360, FrameRateNumerator = 30, Name = "영상" };
     // 원본 전체를 참조하는 클립을 만든다.

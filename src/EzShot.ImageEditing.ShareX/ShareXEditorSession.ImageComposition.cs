@@ -68,10 +68,29 @@ public sealed partial class ShareXEditorSession
         }
     }
 
-    // 원본 사진과 남은 객체의 실제 영역만 합쳐 과거 자동 확장 여백을 제외합니다.
+    // 첫 이미지를 기다리는 기본 바탕은 제외하고 실제 원본과 다른 이미지의 정렬 바운드를 복사합니다.
+    public IReadOnlyList<SKRect> GetImageAlignmentBounds(Guid? excludedId = null)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            var targets = new List<SKRect>();
+            if (!IsAwaitingFirstImage && !Core.SourceContentBounds.IsEmpty) targets.Add(Core.SourceContentBounds);
+            foreach (var image in Core.Annotations.OfType<ImageAnnotation>())
+                if (image.Id != excludedId) targets.Add(GetRotatedImageBounds(image.GetBounds(), image.RotationAngle));
+            return targets;
+        }
+    }
+
+    // 미편집 빈 작업의 첫 이미지에만 기본 바탕을 제외하고 편집 이후에는 기존 영역을 보존합니다.
+    private SKRect GetCompositionSourceBounds(bool hasImage, Guid? replacedId) =>
+        hasImage && replacedId is null && IsAwaitingFirstImage ? SKRect.Empty : Core.SourceContentBounds;
+
+    // 기본 바탕 보존 여부와 이미지·주석의 바운드를 합쳐 자동 여백을 계산합니다.
     private SKRect GetCompositionBounds(SKRect? imageBounds, Guid? replacedId)
     {
-        var bounds = Core.SourceContentBounds;
+        var sourceBounds = GetCompositionSourceBounds(imageBounds.HasValue, replacedId);
+        var bounds = sourceBounds;
         foreach (var annotation in Core.Annotations)
         {
             if (annotation.Id == replacedId) continue;
@@ -84,9 +103,14 @@ public sealed partial class ShareXEditorSession
             };
             if (annotation is not ImageAnnotation)
                 visible = SKRect.Intersect(visible, new SKRect(0, 0, Width, Height));
-            if (!visible.IsEmpty) bounds = SKRect.Union(bounds, visible);
+            if (!visible.IsEmpty) bounds = bounds.IsEmpty ? visible : SKRect.Union(bounds, visible);
         }
-        if (imageBounds is { } candidate) bounds = SKRect.Union(bounds, candidate);
+        if (imageBounds is { IsEmpty: false } candidate) bounds = bounds.IsEmpty ? candidate : SKRect.Union(bounds, candidate);
+        // 마지막 객체를 삭제해도 편집 가능한 투명 화면은 남기되 고정 원본으로 만들지는 않습니다.
+        if (bounds.IsEmpty) return new SKRect(0, 0, Width, Height);
+        // 빈 작업에는 고정 픽셀 원점이 없으므로 소수점 이동만으로 1픽셀 여백을 추가하지 않습니다.
+        if (sourceBounds.IsEmpty)
+            return new SKRect(bounds.Left, bounds.Top, bounds.Left + (float)Math.Ceiling(bounds.Width), bounds.Top + (float)Math.Ceiling(bounds.Height));
         return new SKRect((float)Math.Floor(bounds.Left), (float)Math.Floor(bounds.Top),
             (float)Math.Ceiling(bounds.Right), (float)Math.Ceiling(bounds.Bottom));
     }
@@ -108,20 +132,20 @@ public sealed partial class ShareXEditorSession
             throw new ArgumentOutOfRangeException(nameof(position), "이미지 위치는 유한한 좌표여야 합니다.");
     }
 
-    // 삽입·이동·삭제의 맞춤 캔버스와 주석을 먼저 준비한 뒤 단일 트랜잭션으로 교체합니다.
+    // 첫 이미지 맞춤을 포함한 캔버스·바탕 보존 상태·주석을 단일 이력으로 교체합니다.
     private SKPoint ComposeImage(ImageAnnotation? image, Guid? replacedId, SKPoint imageDelta = default)
     {
         var imageBounds = image?.GetBounds() ?? SKRect.Empty;
         imageBounds.Offset(imageDelta);
         var (width, height, offset) = ValidateComposition(image == null ? null : GetRotatedImageBounds(imageBounds, image.RotationAngle),
             image?.ImageBitmap?.ByteCount ?? 0, replacedId: replacedId);
-        var contentBounds = Core.SourceContentBounds;
-        contentBounds.Offset(offset);
+        var contentBounds = GetCompositionSourceBounds(image != null, replacedId);
+        if (!contentBounds.IsEmpty) contentBounds.Offset(offset);
         SKBitmap? canvas = null;
         List<Annotation>? annotations = new();
         try
         {
-            if (width != Width || height != Height || offset != SKPoint.Empty)
+            if (width != Width || height != Height || offset != SKPoint.Empty || contentBounds != Core.SourceContentBounds)
             {
                 canvas = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
                 if (canvas.GetPixels() == IntPtr.Zero) throw new OutOfMemoryException("합성 캔버스를 할당할 수 없습니다.");
@@ -161,7 +185,7 @@ public sealed partial class ShareXEditorSession
         }
     }
 
-    // 현재 객체 합집합의 크기와 이력·주석 복제 메모리를 실제 할당 전에 검증합니다.
+    // 바탕 보존 상태가 바뀌는 첫 삽입까지 포함해 캔버스와 이력 복제 메모리를 검증합니다.
     private (int Width, int Height, SKPoint Offset) ValidateComposition(SKRect? imageBounds, long imageBytes,
         bool positionOnly = false, Guid? replacedId = null)
     {
@@ -180,7 +204,8 @@ public sealed partial class ShareXEditorSession
 
         long sourceBytes = Core.SourceImage?.ByteCount ?? 0;
         long extraBytes = checked(2 * imageBytes);
-        if (width != Width || height != Height || offset != SKPoint.Empty) extraBytes = checked(extraBytes + sourceBytes + 4L * (int)width * (int)height);
+        if (width != Width || height != Height || offset != SKPoint.Empty || GetCompositionSourceBounds(imageBounds.HasValue, replacedId) != Core.SourceContentBounds)
+            extraBytes = checked(extraBytes + sourceBytes + 4L * (int)width * (int)height);
         foreach (var annotation in Core.Annotations)
         {
             if (annotation is ImageAnnotation { ImageBitmap: { } bitmap }) extraBytes = checked(extraBytes + 2L * bitmap.ByteCount);

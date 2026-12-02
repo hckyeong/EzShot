@@ -3,9 +3,7 @@ param(
     [string] $RuntimeIdentifier = 'win-x64',
     [string] $PublishProfile = 'win-x64-portable',
     [string] $InnoCompilerPath = '',
-    [string] $WindowsSdkPath = '',
-    [string] $FfmpegPath = 'third_party\ffmpeg\bin\ffmpeg.exe',
-    [string] $LicenseDirectory = 'third_party\ffmpeg\licenses'
+    [string] $WindowsSdkPath = ''
 )
 
 $ErrorActionPreference = 'Stop'

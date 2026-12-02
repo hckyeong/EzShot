@@ -1,7 +1,7 @@
 ﻿using System.Buffers.Binary;
+using EzShot.Infrastructure.VideoEditing;
 using Windows.Media.Core;
 using Windows.Media.MediaProperties;
-using Windows.Storage.Streams;
 
 namespace EzShot.App.Services;
 
@@ -348,7 +348,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
 
     private sealed class InteractionPausedException : Exception { }
 
-    // 모든 관리·네이티브 복사본을 예약하고 중단 시 임대를 반환하여 같은 인덱스를 다시 공급합니다.
+    // 원본 임대에서 WinRT 샘플로 한 번만 복사하고 중단 시 같은 인덱스를 다시 공급합니다.
     private async Task SupplySampleAttemptAsync(MediaStreamSourceSampleRequest request, long version, CancellationToken token)
     {
         var video = request.StreamDescriptor is VideoStreamDescriptor;
@@ -368,7 +368,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
             }
             var timestamp = video ? VideoTime(index) : AudioTime(index);
             if (timestamp >= _duration) return;
-            byte[] bytes;
+            Memory<byte> bytes;
             TimeSpan end;
             long nextIndex;
             if (video)
@@ -401,7 +401,7 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
                 var read = 0;
                 while (read < available)
                 {
-                    var amount = await RandomAccess.ReadAsync(_wave.SafeFileHandle, bytes.AsMemory(read, available - read),
+                    var amount = await RandomAccess.ReadAsync(_wave.SafeFileHandle, bytes.Slice(read, available - read),
                         checked(_waveDataOffset + dataPosition + read), token).ConfigureAwait(false);
                     if (amount == 0) throw new EndOfStreamException("PCM 오디오 파일이 재생 중 예상보다 일찍 끝났습니다.");
                     read += amount;
@@ -410,12 +410,11 @@ public sealed class VideoCompositionPlaybackSource : IDisposable
                 end = AudioTime(nextIndex);
             }
             token.ThrowIfCancellationRequested();
-            using var writer = new DataWriter();
-            writer.WriteBytes(bytes);
+            var sampleBuffer = VideoPlaybackSampleBuffer.Copy(bytes);
             frameLease?.Dispose(); frameLease = null;
-            bytes = null!;
+            bytes = default;
             managedReservation?.Dispose(); managedReservation = null;
-            var sample = MediaStreamSample.CreateFromBuffer(writer.DetachBuffer(), timestamp);
+            var sample = MediaStreamSample.CreateFromBuffer(sampleBuffer, timestamp);
             sample.Duration = (end > _duration ? _duration : end) - timestamp;
             sample.KeyFrame = true;
             lock (_stateLock)

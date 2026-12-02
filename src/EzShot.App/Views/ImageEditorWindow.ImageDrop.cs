@@ -29,17 +29,19 @@ public sealed partial class ImageEditorWindow
     private FrameworkElement? _captureDragOwner;
     private RecentCaptureEntry? _capturePressEntry;
     private uint _captureDragPointer;
+    private VirtualKeyModifiers _capturePressModifiers;
     private int _captureSelectionAnchor = -1;
     private DispatcherTimer? _dropScrollTimer;
     private readonly Image _dropGhost = new() { Opacity = .55, Stretch = Stretch.Fill, IsHitTestVisible = false };
     private readonly Border _dropOutline = new() { BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 56, 189, 248)), IsHitTestVisible = false };
 
-    // 목록 누름을 보류하고 확정 이미지 해상도의 잡은 위치를 드래그에 전달합니다.
+    // 누른 순간의 조합키를 보관하고 확정 이미지의 잡은 위치를 드래그에 전달합니다.
     private void CaptureItem_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (sender is not FrameworkElement owner || owner.DataContext is not RecentCaptureEntry entry || !e.GetCurrentPoint(owner).Properties.IsLeftButtonPressed) return;
-        if (_dropActive || _captureDragOwner is not null) return;
+        if (_dropActive || _captureDragOwner is not null || _historyNativeDragActive || _isOutputActionInProgress) return;
         _capturePressEntry = entry;
+        _capturePressModifiers = e.KeyModifiers;
         _capturePressPoint = e.GetCurrentPoint(EditorScrollViewer).Position;
         _captureDragPointer = e.Pointer.PointerId;
         _captureDragOwner = owner;
@@ -65,15 +67,14 @@ public sealed partial class ImageEditorWindow
         return null;
     }
 
-    // 이동 임계값을 넘은 목록 입력만 복사 드래그로 전환합니다.
-    private void CaptureItem_PointerMoved(object sender, PointerRoutedEventArgs e)
+    // 이동 임계값을 넘은 목록 입력은 선택 묶음을 유지한 운영체제 드래그로 전환합니다.
+    private async void CaptureItem_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (_captureDragOwner is null || e.Pointer.PointerId != _captureDragPointer || _capturePressEntry is null) return;
         var point = e.GetCurrentPoint(EditorScrollViewer).Position;
-        if (!_dropActive && Math.Abs(point.X - _capturePressPoint.X) + Math.Abs(point.Y - _capturePressPoint.Y) >= 6)
-            BeginImageDrop(_capturePressEntry.Item, _dropHotSpot);
-        if (_dropActive) UpdateImageDrop(point);
         e.Handled = true;
+        if (Math.Abs(point.X - _capturePressPoint.X) + Math.Abs(point.Y - _capturePressPoint.Y) >= 6)
+            await StartCaptureNativeDragAsync(_captureDragOwner, e, _capturePressEntry);
     }
 
     // 클릭은 확장 선택 규칙대로 처리하고 드래그는 놓은 위치에서만 확정합니다.
@@ -83,18 +84,22 @@ public sealed partial class ImageEditorWindow
         var entry = _capturePressEntry;
         if (_dropActive) { UpdateImageDrop(e.GetCurrentPoint(EditorScrollViewer).Position); CompleteImageDrop(); }
         else if (entry is not null && Math.Abs(e.GetCurrentPoint(EditorScrollViewer).Position.X - _capturePressPoint.X) + Math.Abs(e.GetCurrentPoint(EditorScrollViewer).Position.Y - _capturePressPoint.Y) < 6)
-            SelectCaptureClick(entry);
+            SelectCaptureClick(entry, _capturePressModifiers);
         CancelImageDrop();
         e.Handled = true;
     }
 
-    // 단순 클릭·Ctrl 토글·Shift 범위 선택을 해제 시점에 적용합니다.
-    private void SelectCaptureClick(RecentCaptureEntry entry)
+    // 누른 순간의 조합키로 선택하여 마우스보다 키를 먼저 떼어도 복수 선택을 유지합니다.
+    private void SelectCaptureClick(RecentCaptureEntry entry, VirtualKeyModifiers modifiers)
+    {
+        ApplyCaptureSelection(entry, modifiers.HasFlag(VirtualKeyModifiers.Control), modifiers.HasFlag(VirtualKeyModifiers.Shift));
+    }
+
+    // 선택 조합을 한 번에 반영하여 Ctrl·Shift 입력 중 편집 대상이 반복해서 바뀌지 않게 합니다.
+    private void ApplyCaptureSelection(RecentCaptureEntry entry, bool control, bool shift)
     {
         var index = _recentCaptures.IndexOf(entry);
-        if (_isClosed || index < 0) return;
-        var control = (GetAsyncKeyState(VirtualKeyControl) & KeyStatePressed) != 0;
-        var shift = (GetAsyncKeyState(0x10) & KeyStatePressed) != 0;
+        if (_isClosed || index < 0 || _historyNativeDragActive || _isOutputActionInProgress) return;
         _isHistorySelectionInternal = true;
         try
         {
@@ -110,10 +115,16 @@ public sealed partial class ImageEditorWindow
             else RecentCaptureListView.SelectedItems.Add(entry);
             _captureSelectionAnchor = index;
         }
-        else { RecentCaptureListView.SelectedItem = entry; _captureSelectionAnchor = index; }
+        else
+        {
+            RecentCaptureListView.SelectedItems.Clear();
+            RecentCaptureListView.SelectedItems.Add(entry);
+            _captureSelectionAnchor = index;
+        }
         }
         finally { _isHistorySelectionInternal = false; }
-        if (RecentCaptureListView.SelectedItem is RecentCaptureEntry selected && selected.Item.Id != _sourceItem?.Id)
+        UpdateHistorySelectionActions();
+        if (!control && !shift && RecentCaptureListView.SelectedItems.Count == 1 && RecentCaptureListView.SelectedItem is RecentCaptureEntry selected && selected.Item.Id != _sourceItem?.Id)
             RecentCaptureListView_SelectionChanged(RecentCaptureListView, null!);
         RecentCaptureListView.Focus(FocusState.Programmatic);
     }
@@ -157,7 +168,7 @@ public sealed partial class ImageEditorWindow
             if (_dropActive && version == _dropPresentationVersion && ReferenceEquals(_dropItem, item)) { CancelImageDrop(); EditorStatusText.Text = $"이미지 미리보기를 준비하지 못했습니다. {ex.Message}"; }
         }
     }
-    // 실제 문서를 바꾸지 않고 작업 여백과 미리보기 타이머를 준비합니다.
+    // 실제 문서를 바꾸지 않고 정렬 대상·작업 여백·미리보기 타이머를 준비합니다.
     private void StartImageDropPresentation()
     {
         _dropSession = _session; _dropRevision = _session?.Revision ?? 0; _dropLoadVersion = _imageLoadVersion;
@@ -171,12 +182,13 @@ public sealed partial class ImageEditorWindow
         if (_dropMovingId is not null) AttachImageMoveDisplay();
         else ImageDropOverlay.Children.Add(_dropGhost);
         ImageDropOverlay.Children.Add(_dropOutline);
+        BeginImageSnap();
         _dropScrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         _dropScrollTimer.Tick += ImageDropScroll_Tick;
         _dropScrollTimer.Start();
     }
 
-    // 원본 좌표를 역산하고 확정과 같은 전체 바운드로 확장·축소 예정 영역을 표시합니다.
+    // 화면 좌표를 정렬한 뒤 확정과 같은 이미지 바운드로 맞춤 예정 영역을 표시합니다.
     private void UpdateImageDrop(Point viewportPoint)
     {
         if (!_dropActive) return;
@@ -186,14 +198,16 @@ public sealed partial class ImageEditorWindow
         _dropInside = viewportPoint.X >= 0 && viewportPoint.Y >= 0 && viewportPoint.X < EditorScrollViewer.ActualWidth && viewportPoint.Y < EditorScrollViewer.ActualHeight;
         _dropGhost.Visibility = _dropOutline.Visibility = _dropInside ? Visibility.Visible : Visibility.Collapsed;
         if (_dropMovingId is not null) _moveMovingImage.Visibility = _dropInside ? Visibility.Visible : Visibility.Collapsed;
-        if (!_dropInside) return;
+        if (!_dropInside) { HideImageSnapGuides(); return; }
         var local = EditorScrollViewer.TransformToVisual(ImageSurface).TransformPoint(viewportPoint);
         var x = local.X / _imageZoom - _dropHotSpot.X; var y = local.Y / _imageZoom - _dropHotSpot.Y;
         _dropPosition = _dropMovingId is null ? new SKPoint((float)Math.Round(x), (float)Math.Round(y)) : new SKPoint((float)x, (float)y);
+        var allowX = true; var allowY = true;
         if (_dropMovingId != null && (GetAsyncKeyState(0x10) & KeyStatePressed) != 0)
         {
             var delta = _dropPosition - _modifierMoveOrigin;
-            _dropPosition = _modifierMoveOrigin + (Math.Abs(delta.X) >= Math.Abs(delta.Y) ? new SKPoint(delta.X, 0) : new SKPoint(0, delta.Y));
+            allowX = Math.Abs(delta.X) >= Math.Abs(delta.Y); allowY = !allowX;
+            _dropPosition = _modifierMoveOrigin + (allowX ? new SKPoint(delta.X, 0) : new SKPoint(0, delta.Y));
         }
         var origin = ImageSurface.TransformToVisual(ImageDropOverlay).TransformPoint(new Point());
         var angle = _dropRotation * Math.PI / 180;
@@ -203,6 +217,7 @@ public sealed partial class ImageEditorWindow
             (float)(_dropPosition.Y + (_dropHeight - rotatedHeight) / 2),
             (float)(_dropPosition.X + (_dropWidth + rotatedWidth) / 2),
             (float)(_dropPosition.Y + (_dropHeight + rotatedHeight) / 2));
+        imageBounds = SnapImageDrop(imageBounds, origin, allowX, allowY, (GetAsyncKeyState(VirtualKeyControl) & KeyStatePressed) != 0);
         var canvasBounds = _session?.GetImageCompositionBounds(imageBounds, _dropMovingId) ??
             new SKRect((float)Math.Min(0, Math.Floor(imageBounds.Left)), (float)Math.Min(0, Math.Floor(imageBounds.Top)),
                 (float)Math.Ceiling(imageBounds.Right), (float)Math.Ceiling(imageBounds.Bottom));
@@ -215,7 +230,7 @@ public sealed partial class ImageEditorWindow
         if (_dropMovingId is not null) UpdateImageMoveDisplay(origin);
         Canvas.SetLeft(_dropOutline, origin.X + left * _imageZoom); Canvas.SetTop(_dropOutline, origin.Y + top * _imageZoom);
         _dropOutline.Width = (right - left) * _imageZoom; _dropOutline.Height = (bottom - top) * _imageZoom;
-        EditorStatusText.Text = $"{right - left} × {bottom - top} px · 놓으면 배치, Esc로 취소";
+        EditorStatusText.Text = $"{right - left} × {bottom - top} px · 놓으면 배치, Ctrl로 스냅 해제, Esc로 취소";
     }
 
     // 기록·세션·이력 변경과 원본 보기·효과 진입 뒤에는 이전 드래그를 적용하지 않습니다.
@@ -273,7 +288,7 @@ public sealed partial class ImageEditorWindow
         catch (Exception ex) { EditorStatusText.Text = $"이미지를 배치하지 못했습니다. {ex.Message}"; }
     }
 
-    // 모든 종료 경로에서 여백·미리보기·캡처를 제거하며 문서는 건드리지 않습니다.
+    // 모든 종료 경로에서 정렬선·여백·미리보기·캡처를 제거하며 문서는 건드리지 않습니다.
     private void CancelImageDrop()
     {
         var active = _dropActive;
@@ -282,6 +297,8 @@ public sealed partial class ImageEditorWindow
         _pendingImageMove = null;
         _annotationDeferredImageMovePoint = null;
         _dropActive = _dropInside = false; _dropItem = null; _dropSession = null; _dropMovingId = null;
+        _imageSnapTargets = [];
+        HideImageSnapGuides();
         DetachImageMoveDisplay();
         _dropScrollTimer?.Stop();
         if (_dropScrollTimer is not null) _dropScrollTimer.Tick -= ImageDropScroll_Tick;

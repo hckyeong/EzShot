@@ -1,53 +1,66 @@
+using EzShot.NativeBridge;
+
 namespace EzShot.Core.VideoEditing;
 
 public sealed partial class VideoTimelineEditor
 {
-    // 선택한 개별 조각과 참조하는 배치·트랙만 독립된 복사 스냅샷으로 보관합니다.
+    // Rust가 고른 선택 조각과 연결 모델을 독립된 복사 스냅샷에 연결합니다.
     public VideoTimelineSelection? CopySelection(IReadOnlyCollection<Guid> clipIds, IReadOnlyCollection<Guid> effectIds)
     {
-        var clips = project.Clips.Where(clip => clipIds.Contains(clip.Id)).ToArray();
-        var effects = project.Effects.Where(effect => effectIds.Contains(effect.Id)).ToArray();
+        var selected = FilterSelection(clipIds, effectIds, remove: false);
+        var clips = PickSelection(project.Clips, selected.Clips);
+        var effects = PickSelection(project.Effects, selected.Effects);
         if (clips.Length == 0 && effects.Length == 0) return null;
-        var tracks = project.Tracks.Where(track => clips.Any(clip => clip.TrackId == track.Id)).ToArray();
-        var effectTracks = project.EffectTracks.Where(track => effects.Any(effect => effect.TrackId == track.Id)).ToArray();
-        var trackIds = tracks.Select(track => track.Id).Concat(effectTracks.Select(track => track.Id)).ToHashSet();
+        var tracks = PickSelection(project.Tracks, selected.Tracks);
+        var effectTracks = PickSelection(project.EffectTracks, selected.EffectTracks);
         return new(new(project.ProjectId, project.SchemaVersion, project.Settings, clips, TimeSpan.Zero,
-            project.PixelsPerSecond, tracks, project.Placements.Where(p => clips.Any(c => c.PlacementId == p.Id)).ToArray(),
+            project.PixelsPerSecond, tracks, PickSelection(project.Placements, selected.Placements),
             project.CompositionView, effects, effectTracks, project.BackgroundColor, project.RetainedCanvasBounds,
-            project.LayerOrder.Where(trackIds.Contains).ToArray()));
+            PickSelection(project.LayerOrder, selected.Layers)));
     }
 
-    // 잘라내기에서 선택 조각만 한 번에 제거하고 남은 조각의 공유 배치와 간격을 보존합니다.
+    // Rust가 남긴 조각·트랙·공유 배치를 한 번의 편집 이력으로 확정합니다.
     public bool RemoveSelection(IReadOnlyCollection<Guid> clipIds, IReadOnlyCollection<Guid> effectIds)
     {
-        var clips = project.Clips.Where(clip => !clipIds.Contains(clip.Id)).ToArray();
-        var effects = project.Effects.Where(effect => !effectIds.Contains(effect.Id)).ToArray();
+        var selected = FilterSelection(clipIds, effectIds, remove: true);
+        var clips = PickSelection(project.Clips, selected.Clips);
+        var effects = PickSelection(project.Effects, selected.Effects);
         return Commit(Copy(clips: clips, effects: effects,
-            tracks: project.Tracks.Where(track => clips.Any(clip => clip.TrackId == track.Id)).ToArray(),
-            effectTracks: project.EffectTracks.Where(track => effects.Any(effect => effect.TrackId == track.Id)).ToArray(),
-            placements: project.Placements.Where(p => clips.Any(clip => clip.PlacementId == p.Id)).ToArray()));
+            tracks: PickSelection(project.Tracks, selected.Tracks), effectTracks: PickSelection(project.EffectTracks, selected.EffectTracks),
+            placements: PickSelection(project.Placements, selected.Placements)));
     }
 
-    // 복사한 조각을 현재 출력 시각의 새 레이어에 넣고 식별자·배치·실행 취소를 독립시킵니다.
+    // 기존 빈 목록의 지연 널 판정을 유지하고 선택·연결 참조를 Rust로 전달합니다.
+    private NativeTimelineSelectionFilter FilterSelection(IReadOnlyCollection<Guid> clipIds, IReadOnlyCollection<Guid> effectIds, bool remove)
+    {
+        if (project.Clips.Count > 0 && clipIds is null) throw new ArgumentNullException("source");
+        if (project.Effects.Count > 0 && effectIds is null) throw new ArgumentNullException("source");
+        return NativeTimelineSelection.Filter(VideoNativeTimeline.SelectionItems(project.Clips), VideoNativeTimeline.EffectItems(project.Effects),
+            project.Tracks.Select(t => t.Id).ToArray(), project.EffectTracks.Select(t => t.Id).ToArray(), project.Placements.Select(p => p.Id).ToArray(),
+            project.LayerOrder.ToArray(), clipIds?.ToArray() ?? [], effectIds?.ToArray() ?? [], remove);
+    }
+    // 네이티브 인덱스 표시에 해당하는 기존 공개 모델만 전달합니다.
+    private static T[] PickSelection<T>(IReadOnlyList<T> values, byte[] selected) => values.Where((_, index) => selected[index] != 0).ToArray();
+
+    // Rust의 붙여넣기 시간·배속 결과에 새 식별자·레이어·배치 모델을 연결합니다.
     public bool PasteSelection(VideoTimelineSelection selection, TimeSpan at)
     {
         ArgumentNullException.ThrowIfNull(selection);
         if (at < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(at));
         var source = selection.Snapshot;
-        var origin = source.Clips.Select(clip => VideoTimelineLayout.GetClipStart(source, clip))
-            .Concat(source.Effects.Select(effect => effect.Start)).Min();
+        var result = NativeTimelineSelection.Paste(VideoNativeTimeline.Clips(source.Clips), VideoNativeTimeline.EffectItems(source.Effects),
+            VideoNativeTimeline.Clips(project.Clips), VideoNativeTimeline.Settings(project.Settings), source.Settings.PlaybackSpeed, at.Ticks);
         var trackIds = source.LayerOrder.ToDictionary(id => id, _ => Guid.NewGuid());
         var placementIds = source.Placements.ToDictionary(p => p.Id, _ => Guid.NewGuid());
-        var clips = source.Clips.Select(clip => clip with
+        var clips = source.Clips.Select((clip, index) => clip with
         {
             Id = Guid.NewGuid(), TrackId = trackIds[clip.TrackId], PlacementId = placementIds[clip.PlacementId],
-            Start = Position(at + (VideoTimelineLayout.GetClipStart(source, clip) - origin), quantize: false),
-            PlaybackSpeed = clip.PlaybackSpeed * source.Settings.PlaybackSpeed / project.Settings.PlaybackSpeed
+            Start = TimeSpan.FromTicks(result.Clips[index].Start), PlaybackSpeed = result.Clips[index].Speed
         }).ToArray();
-        var effects = source.Effects.Select(effect => effect with
+        var effects = source.Effects.Select((effect, index) => effect with
         {
             Id = Guid.NewGuid(), TrackId = trackIds[effect.TrackId],
-            Start = at + (effect.Start - origin), End = at + (effect.End - origin)
+            Start = TimeSpan.FromTicks(result.Effects[index].Start), End = TimeSpan.FromTicks(result.Effects[index].End)
         }).ToArray();
         return Commit(Copy(clips: project.Clips.Concat(clips).ToArray(), effects: project.Effects.Concat(effects).ToArray(),
             tracks: project.Tracks.Concat(source.Tracks.Select(track => track with { Id = trackIds[track.Id] })).ToArray(),

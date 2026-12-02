@@ -7,6 +7,7 @@ public sealed record FfmpegRecordingCompletion(
     bool Unexpected)
 {
     public bool OutputStateUncertain { get; init; }
+    public uint? NativeFailureStage { get; init; }
 }
 
 public sealed class FfmpegRecordingStartupException : InvalidOperationException
@@ -33,9 +34,16 @@ public sealed class FfmpegRecordingStartupException : InvalidOperationException
     public bool CanRetryWithAnotherEncoder { get; }
     public bool PreserveOutput { get; }
 
-    // 출력 전 인코더 초기화 실패가 명확한 경우에만 다른 인코더를 허용합니다.
+    // 네이티브 오류는 명시적 단계로, 기존 프로세스 오류는 알려진 진단으로 재시도를 판정합니다.
     internal static FfmpegRecordingStartupException FromCompletion(FfmpegRecordingCompletion completion)
     {
+        if (completion.NativeFailureStage is { } stage)
+        {
+            var nativeRetry = stage == 2 && !completion.HasOutputFrames && !completion.OutputStateUncertain;
+            return new FfmpegRecordingStartupException(completion.StandardError,
+                nativeRetry ? "EncoderInitialization" : "NativeRecording", "Startup", completion.ExitCode,
+                completion.StandardError, completion.HasOutputFrames, nativeRetry, !nativeRetry);
+        }
         var error = completion.StandardError;
         var forbidden = ContainsAny(error, "Permission denied", "Access is denied", "No space left",
             "Disk quota", "Input/output error", "Error opening input", "Could not open input",

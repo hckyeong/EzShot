@@ -146,7 +146,7 @@ public sealed partial class VideoEditorWindow
             var audioKey = VideoTimelineMediaService.GetPlaybackAudioKey(audioProject, assets);
             request.Token.ThrowIfCancellationRequested();
             project = CreateFrameRatePreviewProject(project);
-            frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, project, paths, previewWidth, previewHeight, assets);
+            frames = new VideoCompositionFrameSource(project, paths, previewWidth, previewHeight, assets);
             await _previewReleaseTask;
             request.Token.ThrowIfCancellationRequested();
             var retainedBytes = RetainedStillBytes(previewWidth, previewHeight);
@@ -247,7 +247,7 @@ public sealed partial class VideoEditorWindow
             if (_closed || request.Version != _previewVersion) return;
             var paths = new Dictionary<Guid, string> { [id] = asset.VideoPath };
             project = CreateFrameRatePreviewProject(project);
-            frames = new VideoCompositionFrameSource(AppServices.FfmpegPath!, project, paths, width, height, assets);
+            frames = new VideoCompositionFrameSource(project, paths, width, height, assets);
             await _previewReleaseTask;
             request.Token.ThrowIfCancellationRequested();
             var retainedBytes = RetainedStillBytes(width, height);

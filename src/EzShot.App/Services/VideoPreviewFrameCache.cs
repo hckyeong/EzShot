@@ -1,157 +1,122 @@
 using EzShot.Core.VideoEditing;
+using EzShot.NativeBridge;
 
 namespace EzShot.App.Services;
 
-// 완성 프레임의 소유권과 읽기 임대를 분리하는 바이트 제한 캐시입니다.
+// 캐시 정책은 Rust가 소유하고 호스트는 픽셀 객체와 화면용 인덱스를 연결합니다.
 internal sealed class VideoPreviewFrameCache : IDisposable
 {
-    private readonly object _sync = new();
-    private readonly Dictionary<VideoPreviewFrameKey, Entry> _entries = [];
-    private readonly LinkedList<Entry> _lru = [];
-    private VideoPreviewFrameIndex _index = new();
     internal const int MaximumEntries = 262_144;
     internal const int MaximumIndexPages = 16_384;
-    private readonly Dictionary<int, Stack<OwnedBuffer>> _pool = [];
+    private readonly object _sync = new();
+    private readonly NativeFrameCache _native = new();
+    private readonly Dictionary<ulong, OwnedBuffer> _buffers = [];
+    private VideoPreviewFrameIndex _index = new();
     private readonly VideoPreviewMemoryBudget _budget;
     private readonly IDisposable _registration;
+    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private NativeFrameCacheStats _stats;
     private VideoPreviewRenderPlan? _plan;
-    private VideoPreviewCacheWindow _window;
-    private bool _disposed;
-    private int _pooled;
-    private long _revision;
+    private bool _disposed, _flushing;
+    private ulong _nextBuffer;
     private long _allocatedBytes, _peakBytes;
     public long AllocatedBytes => Interlocked.Read(ref _allocatedBytes);
     public long PeakBytes => Interlocked.Read(ref _peakBytes);
-    private int _leases;
-    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public long Hits { get; private set; }
-    public long Misses { get; private set; }
-    public int Count { get { lock (_sync) return _entries.Count; } }
-    public int IndexPageCount { get { lock (_sync) return _index.PageCount; } }
-    public long IndexBytes { get { lock (_sync) return _index.PageCount * 512L; } }
-    public long Revision { get { lock (_sync) return _revision; } }
-    // 과거 항목을 회수할 수 있는 경우도 새 프레임의 메타데이터 여유로 계산합니다.
-    public bool HasMetadataCapacity { get { lock (_sync) return _index.PageCount < MaximumIndexPages &&
-        (_entries.Count < MaximumEntries || _lru.Any(e => !e.Active && e.References == 0)); } }
+    public long Hits { get { lock (_sync) return _stats.Hits; } }
+    public long Misses { get { lock (_sync) return _stats.Misses; } }
+    public int Count { get { lock (_sync) return checked((int)_stats.Count); } }
+    public int IndexPageCount { get { lock (_sync) return checked((int)_stats.Pages); } }
+    public long IndexBytes { get { lock (_sync) return _stats.Pages * 512L; } }
+    public long Revision { get { lock (_sync) return _stats.Revision; } }
+    public bool HasMetadataCapacity { get { lock (_sync) return _stats.Capacity != 0; } }
     public VideoPreviewMemoryBudget Budget => _budget;
     public Task Completion => _completion.Task;
 
-    // 여러 창이 같은 관리 메모리 상한을 공유하도록 구성합니다.
+    // 여러 창의 공유 예산에 Rust가 선택하는 회수 후보를 연결합니다.
     public VideoPreviewFrameCache(VideoPreviewMemoryBudget? budget = null)
     {
         _budget = budget ?? VideoPreviewMemoryBudget.Managed;
+        _stats = _native.Execute(0).Stats;
         _registration = _budget.RegisterReclaimer(GetReclaimCandidate, ReclaimCandidate);
     }
 
-    // 과거 버퍼는 같은 예산에 보관하고 현재 계획의 완성 인덱스만 다시 구성합니다.
+    // 불변 내용 구간을 Rust로 전달하고 기존 픽셀의 재사용 판정은 엔진에 맡깁니다.
     public void ApplyPlan(VideoPreviewRenderPlan plan)
     {
+        var input = plan.ExportCachePlan();
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            _stats = _native.ApplyPlan(input).Stats;
             _plan = plan;
-            _revision++;
-            _index = new();
-            var pages = new HashSet<long>();
-            foreach (var entry in _entries.Values.ToArray())
-            {
-                entry.Active = plan.IsValid(entry.Key);
-                if (!entry.Active) continue;
-                var page = entry.Key.FrameIndex >> 12;
-                if (pages.Count >= MaximumIndexPages && !pages.Contains(page)) { entry.Active = false; Remove(entry); continue; }
-                pages.Add(page);
-                _index.Add(entry.Key.FrameIndex);
-            }
-            foreach (var length in _pool.Keys.Where(length => length != plan.Profile.FrameBytes).ToArray())
-            {
-                foreach (var buffer in _pool[length]) { buffer.Dispose(); _pooled--; }
-                _pool.Remove(length);
-            }
+            FlushEvents();
         }
     }
 
-    // 빈 편집본에서도 되돌리기용 픽셀을 유지하되 현재 완성 표시는 비웁니다.
+    // 빈 편집본에서도 실행 취소용 픽셀은 보관하고 활성 표시만 비웁니다.
     public void Deactivate()
     {
-        lock (_sync)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            _plan = null; _index = new(); _revision++;
-            foreach (var entry in _entries.Values) entry.Active = false;
-        }
+        lock (_sync) { ObjectDisposedException.ThrowIf(_disposed, this); _plan = null; Run(1); }
     }
 
-    // 삭제한 원본을 사용하는 현재·과거 프레임을 제거하고 기존 임대의 수명은 보존합니다.
+    // 원본 삭제에 연결된 현재·과거 키의 무효화를 Rust에 전달합니다.
     public void InvalidateSource(Guid assetId)
     {
         lock (_sync)
-            foreach (var entry in _entries.Values.Where(e => e.Sources.Contains(assetId)).ToArray()) Remove(entry);
+            if (!_native.IsClosed) Run(9, key: new(new(assetId, 0, 0, 0, 0, 0), 0, string.Empty));
     }
 
-    // 빈 프로젝트나 삭제된 소스의 픽셀을 창이 열린 동안에도 정리합니다.
+    // 보관 목록과 유휴 풀의 소유권을 제거하되 진행 중 임대는 보존합니다.
     public void Clear()
     {
-        lock (_sync)
-        {
-            _plan = null;
-            _revision++;
-            foreach (var entry in _entries.Values.ToArray()) Remove(entry);
-            ClearPool();
-        }
+        lock (_sync) { _plan = null; if (!_native.IsClosed) Run(2); }
     }
 
-    // 가까운 재생 구간을 퇴거 후보보다 우선 보호합니다.
+    // 재생 위치 이동은 보호 구간만 바꾸고 기존 캐시는 유지합니다.
     public void SetWindow(VideoPreviewCacheWindow window)
     {
-        lock (_sync) _window = window;
+        lock (_sync) if (!_native.IsClosed) Run(3, window.StartFrame, window.EndFrameExclusive);
     }
 
-    // 존재 여부만 확인하며 실제 사용 순서나 적중 통계를 바꾸지 않습니다.
+    // 현재 계획에 맞는 전체 키의 존재 여부만 조회합니다.
     public bool Contains(VideoPreviewFrameKey key)
     {
-        lock (_sync) return !_disposed && _plan?.IsValid(key) == true && _entries.ContainsKey(key);
+        lock (_sync) return !_disposed && Run(4, key: Key(key)).Flags != 0;
     }
 
-    // 변경된 경우에만 완성 프레임의 연속 구간을 복사하며 픽셀·임대·적중 통계는 건드리지 않습니다.
+    // 같은 계획·수정 번호의 완성 범위를 읽고 픽셀과 적중 통계는 건드리지 않습니다.
     public VideoPreviewCacheSnapshot? GetSnapshot(long knownRevision)
     {
-        long revision;
-        VideoPreviewRenderPlan? plan;
-        KeyValuePair<long, ulong[]>[] pages;
+        long revision; VideoPreviewRenderPlan? plan; KeyValuePair<long, ulong[]>[] pages;
         lock (_sync)
         {
-            if (knownRevision == _revision) return null;
-            revision = _revision; plan = _plan; pages = _index.Capture();
+            if (knownRevision == _stats.Revision) return null;
+            revision = _stats.Revision; plan = _plan; pages = _disposed ? [] : _index.Capture();
         }
         var ranges = plan is null ? [] : VideoPreviewFrameIndex.Merge(pages)
             .Select(range => new VideoPreviewCachedRange(plan.PositionAt(range.Start), plan.PositionAt(range.EndExclusive))).ToArray();
         return new(revision, plan, Array.AsReadOnly(ranges));
     }
 
-    // 전체 키 순회 없이 다음 미완성 프레임을 검색합니다.
+    // Rust 희소 인덱스에서 다음 미완성 프레임을 검색합니다.
     public long NextMissingFrame(long start, long endExclusive)
     {
-        lock (_sync) return _index.NextMissingFrame(start, endExclusive);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        lock (_sync) return _disposed ? Math.Min(start, endExclusive) : _index.NextMissingFrame(start, endExclusive);
     }
 
-    // 조회한 저장소를 고정하여 임대 중 퇴거나 재사용을 막습니다.
+    // 조회와 사용 순서·읽기 참조 수를 하나의 Rust 명령으로 갱신합니다.
     public VideoPreviewFrameLease? TryAcquire(VideoPreviewFrameKey key, bool recordAccess = true)
     {
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_entries.TryGetValue(key, out var entry)) { if (recordAccess) Misses++; return null; }
-            if (recordAccess)
-            {
-                Hits++;
-                entry.Sequence = _budget.NextUseSequence();
-                if (entry.Node is not null) { _lru.Remove(entry.Node); entry.Node = _lru.AddLast(entry); }
-            }
-            return Acquire(entry);
+            var result = Run(5, flags: recordAccess ? 1u : 0u, key: Key(key));
+            return result.Entry == 0 ? null : MakeLease(result);
         }
     }
 
-    // 실제 용량을 먼저 예약한 뒤에만 정확한 길이의 렌더 버퍼를 만듭니다.
+    // Rust 풀을 먼저 조회하고 부족한 픽셀만 공유 예산에서 예약해 생성합니다.
     public async Task<OwnedBuffer?> RentAsync(int length, bool optional, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -159,8 +124,8 @@ internal sealed class VideoPreviewFrameCache : IDisposable
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_pool.TryGetValue(length, out var buffers) && buffers.TryPop(out var buffer))
-            { _pooled--; return buffer; }
+            var pooled = Run(15, length).Buffer;
+            if (pooled != 0) return _buffers[pooled];
         }
         IDisposable? reservation;
         if (optional)
@@ -168,211 +133,215 @@ internal sealed class VideoPreviewFrameCache : IDisposable
             if (!_budget.TryReserve(length, out reservation, Math.Min(_budget.LimitBytes, 2L * length))) return null;
         }
         else reservation = await _budget.ReserveAsync(length, token).ConfigureAwait(false);
+        ulong id;
         try
         {
             token.ThrowIfCancellationRequested();
-            lock (_sync) ObjectDisposedException.ThrowIf(_disposed, this);
-            var bytes = GC.AllocateUninitializedArray<byte>(length);
-            var allocated = Interlocked.Add(ref _allocatedBytes, length);
-            Interlocked.Exchange(ref _peakBytes, Math.Max(PeakBytes, allocated));
-            return new OwnedBuffer(bytes, reservation!, () => Interlocked.Add(ref _allocatedBytes, -length));
+            lock (_sync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                id = checked(++_nextBuffer);
+                var allocated = Interlocked.Add(ref _allocatedBytes, length);
+                Interlocked.Exchange(ref _peakBytes, Math.Max(PeakBytes, allocated));
+            }
         }
         catch { reservation!.Dispose(); throw; }
+        NativePixelBuffer? pixels = null;
+        try
+        {
+            pixels = new(length, () => ReleaseAllocation(id, length, reservation!));
+            var buffer = new OwnedBuffer(id, pixels);
+            lock (_sync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _buffers.Add(id, buffer);
+            }
+            return buffer;
+        }
+        catch
+        {
+            if (pixels is null) ReleaseAllocation(id, length, reservation!);
+            else ((IDisposable)pixels).Dispose();
+            throw;
+        }
     }
 
-    // 등록된 불변 버퍼를 반환하며 취소된 이전 계획의 결과는 캐시에 남기지 않습니다.
+    // 실제 마지막 픽셀 해제 후 예약·객체 참조와 종료 대기를 정리합니다.
+    private void ReleaseAllocation(ulong id, int length, IDisposable reservation)
+    {
+        try { reservation.Dispose(); }
+        catch (Exception error) { _completion.TrySetException(error); throw; }
+        finally
+        {
+            lock (_sync)
+            {
+                _buffers.Remove(id);
+                Interlocked.Add(ref _allocatedBytes, -length);
+                if (!_native.IsClosed) Run(19, checked((long)id));
+                CompleteIfReleased();
+            }
+        }
+    }
+
+    // 새 렌더의 전체 키를 Rust에 등록하고 중복 결과는 엔진의 풀 정책으로 반환합니다.
     public VideoPreviewFrameLease Publish(VideoPreviewFrameKey key, OwnedBuffer buffer)
     {
         lock (_sync)
         {
             if (_disposed) { buffer.Dispose(); throw new ObjectDisposedException(nameof(VideoPreviewFrameCache)); }
-            if (_entries.TryGetValue(key, out var existing)) { Recycle(buffer); return Acquire(existing); }
-            while (_entries.Count >= MaximumEntries)
-            {
-                var old = _lru.FirstOrDefault(e => !e.Active && e.References == 0);
-                if (old is null) break;
-                Remove(old);
-            }
-            var entry = new Entry(key, buffer) { Retained = _plan?.IsValid(key) == true && HasMetadataCapacity,
-                Active = _plan?.IsValid(key) == true, Sources = _plan?.GetSources(key).ToArray() ?? [] };
-            if (entry.Retained) { _entries.Add(key, entry); _index.Add(key.FrameIndex); entry.Node = _lru.AddFirst(entry); _revision++; }
-            return Acquire(entry);
+            return MakeLease(Run(6, checked((long)buffer.Id), key: Key(key)));
         }
     }
 
-    // 실패하거나 취소된 렌더 버퍼를 한정된 유휴 풀로 돌립니다.
+    // 실패·취소 결과의 보관 여부를 현재 계획과 고정 상태를 바탕으로 Rust에서 결정합니다.
     public void Return(OwnedBuffer buffer)
     {
-        lock (_sync) Recycle(buffer);
-    }
-
-    // 참조 수를 증가시켜 실제 사용 순서는 유지하면서 퇴거를 막습니다.
-    private VideoPreviewFrameLease Acquire(Entry entry)
-    {
-        entry.References++;
-        _leases++;
-        return new(entry.Buffer.Bytes, () => Release(entry), () => Duplicate(entry));
-    }
-
-    // 공유 렌더 결과를 서로 독립적으로 반환할 수 있는 임대로 나눕니다.
-    private VideoPreviewFrameLease Duplicate(Entry entry)
-    {
         lock (_sync)
         {
-            if (entry.References <= 0) throw new ObjectDisposedException(nameof(VideoPreviewFrameLease));
-            return Acquire(entry);
+            if (_native.IsClosed) { buffer.Dispose(); return; }
+            ReturnToEngine(buffer);
         }
     }
 
-    // 마지막 읽기가 끝나면 기존 사용 순서를 유지하고 무효 버퍼만 풀에 돌립니다.
-    private void Release(Entry entry)
+    // 같은 픽셀 객체에 Rust 읽기 임대의 반환과 복제 동작만 연결합니다.
+    private VideoPreviewFrameLease MakeLease(NativeFrameCacheResult result)
     {
-        lock (_sync)
-        {
-            _leases--;
-            if (--entry.References != 0) return;
-            if (!entry.Retained || _disposed) Recycle(entry.Buffer);
-            if (_disposed && _leases == 0) _completion.TrySetResult();
-            _budget.NotifyReclaimable();
-        }
+        try { return new(_buffers[result.Buffer].Bytes, () => Release(result.Entry), () => Duplicate(result.Entry)); }
+        catch { Run(8, checked((long)result.Entry)); throw; }
     }
 
-    // 조회에서는 즉시 제거하되 사용 중인 픽셀의 소유권은 유지합니다.
-    private void Remove(Entry entry, bool recycle = false)
+    // 원래 임대가 유효한 동안 독립적인 읽기 소유권을 추가합니다.
+    private VideoPreviewFrameLease Duplicate(ulong entry)
     {
-        _entries.Remove(entry.Key);
-        if (entry.Active) _index.Remove(entry.Key.FrameIndex);
-        _revision++;
-        entry.Retained = false;
-        if (entry.Node is not null) { _lru.Remove(entry.Node); entry.Node = null; }
-        if (entry.References == 0)
-        {
-            if (recycle) Recycle(entry.Buffer);
-            else entry.Buffer.Dispose();
-        }
+        lock (_sync) return MakeLease(Run(7, checked((long)entry)));
     }
 
-    // 풀도 예산에 포함하며 다른 해상도의 유휴 배열을 무한히 보관하지 않습니다.
-    private void Recycle(OwnedBuffer buffer)
+    // 마지막 읽기 반환과 재사용 순서는 Rust가 처리하고 대기자에게 여유를 알립니다.
+    private void Release(ulong entry)
     {
-        if (_disposed || _budget.OptionalAllocationsPaused || _pooled >= 2 || _plan?.Profile.FrameBytes != buffer.Bytes.Length)
-        { buffer.Dispose(); return; }
-        if (!_pool.TryGetValue(buffer.Bytes.Length, out var buffers)) _pool.Add(buffer.Bytes.Length, buffers = []);
-        buffers.Push(buffer); _pooled++;
+        lock (_sync) { Run(8, checked((long)entry)); _budget.NotifyReclaimable(); }
+    }
+
+    // 메모리 압력과 실제 고정 상태를 입력으로 전달하며 풀 정책은 호스트에서 계산하지 않습니다.
+    private void ReturnToEngine(OwnedBuffer buffer)
+    {
+        var pixels = buffer.Bytes;
+        var flags = (_budget.OptionalAllocationsPaused ? 1u : 0u) | (pixels.IsPinned ? 2u : 0u);
+        Run(16, checked((long)buffer.Id), pixels.Length, flags: flags);
         _budget.NotifyReclaimable();
     }
 
-    // 유휴 버퍼의 실제 용량을 전역 예산으로 반환합니다.
-    private void ClearPool()
-    {
-        foreach (var buffer in _pool.Values.SelectMany(v => v)) buffer.Dispose();
-        _pool.Clear(); _pooled = 0;
-    }
-
-    // 전역 예산이 비교할 가장 오래된 미사용 후보를 읽습니다.
+    // 공유 예산이 비교할 가장 오래된 후보와 보호 여부를 Rust에서 받습니다.
     private (long Sequence, bool Protected)? GetReclaimCandidate()
     {
         lock (_sync)
         {
-            if (_pooled > 0) return (0, false);
-            var entry = FindCandidate(false) ?? FindCandidate(true);
-            return entry is null ? null : (entry.Sequence, entry.Active && _window.Contains(entry.Key.FrameIndex));
+            if (_native.IsClosed) return null;
+            var result = Run(10);
+            return (result.Flags & 1) == 0 ? null : (result.Value, (result.Flags & 2) != 0);
         }
     }
 
-    // 실사용 순서를 유지한 목록에서 보호 여부에 맞는 회수 후보를 찾습니다.
-    private Entry? FindCandidate(bool protect)
-    {
-        if (!protect)
-            foreach (var entry in _lru)
-                if (entry.References == 0 && !entry.Active) return entry;
-        foreach (var entry in _lru)
-            if (entry.References == 0 && entry.Active && _window.Contains(entry.Key.FrameIndex) == protect) return entry;
-        return null;
-    }
-
-    // 조회 이후에도 같은 후보가 남아 있을 때 한 항목만 반환합니다.
+    // 조회 시점과 같은 후보인지 재확인한 뒤 한 항목을 회수합니다.
     private bool ReclaimCandidate(long sequence)
     {
-        lock (_sync)
-        {
-            if (_pooled > 0 && sequence == 0) { ClearPool(); return true; }
-            var entry = FindCandidate(false) ?? FindCandidate(true);
-            if (entry is null || entry.Sequence != sequence) return false;
-            Remove(entry);
-            return true;
-        }
+        lock (_sync) return !_native.IsClosed && Run(11, sequence).Flags != 0;
     }
 
-    // 선행 렌더에 필요한 공간만 현재 창의 보호 구간 밖에서 확보합니다.
+    // 각 실제 반환 뒤 최신 공유 예산을 전달하여 필요한 만큼만 선행 렌더 공간을 확보합니다.
     public bool TryReclaimForPrefetch(long length)
     {
         lock (_sync)
         {
-            if (_budget.OptionalAllocationsPaused) return false;
-            var required = length + Math.Max(_budget.OptionalReserveBytes, Math.Min(_budget.LimitBytes, 2 * length));
-            if (_budget.LimitBytes - _budget.UsedBytes >= required) return true;
-            ClearPool();
-            while (_budget.LimitBytes - _budget.UsedBytes < required)
+            if (_native.IsClosed) return false;
+            while (true)
             {
-                var entry = FindCandidate(false);
-                if (entry is null) return false;
-                Remove(entry);
+                var budget = _budget.Snapshot;
+                var result = Run(18, length, budget.LimitBytes, budget.UsedBytes, budget.OptionalReserveBytes,
+                    budget.OptionalAllocationsPaused ? 1u : 0u);
+                if (result.Value != 2) return result.Value == 1;
             }
-            return true;
         }
     }
 
-    // 앞으로 준비할 구간 밖을 비워 선택적 렌더의 여유를 확보합니다.
+    // 명시적 정리 요청에서만 보호 구간 밖의 읽지 않는 프레임을 회수합니다.
     public void TrimOutsideWindow()
     {
-        lock (_sync)
-        {
-            foreach (var entry in _lru.Where(e => e.References == 0 && (!e.Active || !_window.Contains(e.Key.FrameIndex))).ToArray()) Remove(entry, recycle: true);
-        }
+        lock (_sync) if (!_native.IsClosed) Run(13);
     }
 
-    // 창 종료 후 남은 임대가 반환될 때까지 사용 중 배열은 재사용하지 않습니다.
+    // 카탈로그는 닫되 남은 임대와 픽셀 고정이 모두 끝나야 종료 완료를 알립니다.
     public void Dispose()
     {
         lock (_sync)
         {
             if (_disposed) return;
-            _disposed = true;
-            _plan = null;
-            _revision++;
-            foreach (var entry in _entries.Values.ToArray()) Remove(entry);
-            ClearPool();
-            if (_leases == 0) _completion.TrySetResult();
+            _disposed = true; _plan = null; Run(14); _index.Dispose(); CompleteIfReleased();
         }
         _registration.Dispose();
     }
 
-    internal sealed class OwnedBuffer(byte[] bytes, IDisposable reservation, Action? returned = null) : IDisposable
+    // 공개 키의 값을 손실 없이 ABI 구조체로 연결합니다.
+    private static NativeFrameCacheKey Key(VideoPreviewFrameKey key) => new(
+        new(key.ProjectId, key.Profile.Width, key.Profile.Height, key.Profile.FrameRateNumerator,
+            key.Profile.FrameRateDenominator, key.Profile.Divisor), key.FrameIndex, key.SegmentToken);
+
+    // 상태 전이 뒤 실제 픽셀·인덱스 처리는 네이티브 잠금을 벗어나 실행합니다.
+    private NativeFrameCacheResult Run(uint kind, long a = 0, long b = 0, long c = 0, long d = 0,
+        uint flags = 0, NativeFrameCacheKey? key = null)
     {
-        private IDisposable? _reservation = reservation;
-        private byte[]? _bytes = bytes;
-        private Action? _returned = returned;
-        public byte[] Bytes => _bytes ?? throw new ObjectDisposedException(nameof(OwnedBuffer));
-        // 실제 배열의 예산은 풀에서 폐기할 때 한 번만 반환합니다.
-        public void Dispose()
-        {
-            Interlocked.Exchange(ref _bytes, null);
-            Interlocked.Exchange(ref _reservation, null)?.Dispose();
-            Interlocked.Exchange(ref _returned, null)?.Invoke();
-        }
+        var result = _native.Execute(kind, a, b, c, d, flags, key);
+        _stats = result.Stats; FlushEvents(); return result;
     }
 
-    private sealed class Entry(VideoPreviewFrameKey key, OwnedBuffer buffer)
+    // 재진입 알림에서도 이벤트를 한 번씩 처리하고 새 이벤트는 같은 배치에서 이어서 받습니다.
+    private void FlushEvents()
     {
-        public VideoPreviewFrameKey Key { get; } = key;
-        public OwnedBuffer Buffer { get; } = buffer;
-        public int References;
-        public long Sequence;
-        public bool Retained;
-        public bool Active;
-        public Guid[] Sources = [];
-        public LinkedListNode<Entry>? Node;
+        if (_flushing) return;
+        _flushing = true;
+        try
+        {
+            Span<NativeFrameCacheEvent> events = stackalloc NativeFrameCacheEvent[64];
+            int count;
+            while ((count = _native.Drain(events)) > 0)
+            {
+                foreach (var item in events[..count])
+                {
+                    switch (item.Kind)
+                    {
+                        case 0: if (_buffers.Remove(item.Buffer, out var released)) released.Dispose(); break;
+                        case 1: if (_buffers.TryGetValue(item.Buffer, out var returned)) ReturnToEngine(returned); break;
+                        case 2: _index.Add(item.Frame); break;
+                        case 3: _index.Remove(item.Frame); break;
+                        case 4: _index.Dispose(); _index = new(); break;
+                        default: throw new InvalidDataException("캐시 반환 이벤트가 유효하지 않습니다.");
+                    }
+                }
+            }
+            _stats = _native.Execute(0).Stats;
+        }
+        finally { _flushing = false; }
+        CompleteIfReleased();
+    }
+
+    // 마지막 임대와 실제 픽셀 반환 뒤 빈 카탈로그까지 해제합니다.
+    private void CompleteIfReleased()
+    {
+        if (!_disposed || _flushing || _stats.Leases != 0 || AllocatedBytes != 0) return;
+        _native.Dispose(); _completion.TrySetResult();
+    }
+
+    // 렌더·캐시 사이에서 넘기는 하나의 픽셀 소유권과 불변 식별자입니다.
+    internal sealed class OwnedBuffer(ulong id, NativePixelBuffer pixels) : IDisposable
+    {
+        private NativePixelBuffer? _pixels = pixels;
+        public ulong Id { get; } = id;
+        public NativePixelBuffer Bytes => _pixels ?? throw new ObjectDisposedException(nameof(OwnedBuffer));
+        // 실제 마지막 해제와 예약 반환은 Rust 픽셀 소유권에 맡깁니다.
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _pixels, null) is { } value) ((IDisposable)value).Dispose();
+        }
     }
 }
 
@@ -380,14 +349,14 @@ internal sealed class VideoPreviewFrameCache : IDisposable
 internal sealed record VideoPreviewCacheSnapshot(long Revision, VideoPreviewRenderPlan? Plan,
     IReadOnlyList<VideoPreviewCachedRange> Ranges);
 
-// 재생기는 읽기만 가능하며 마지막 임대가 끝나야 같은 배열을 다시 렌더에 사용합니다.
-internal sealed class VideoPreviewFrameLease(byte[] buffer, Action release, Func<VideoPreviewFrameLease> duplicate) : IDisposable
+// 재생기는 읽기만 가능하며 마지막 임대·고정이 끝나야 같은 픽셀을 다시 렌더에 사용합니다.
+internal sealed class VideoPreviewFrameLease(NativePixelBuffer buffer, Action release, Func<VideoPreviewFrameLease> duplicate) : IDisposable
 {
     private readonly object _sync = new();
-    private byte[]? _buffer = buffer;
+    private NativePixelBuffer? _buffer = buffer;
     private Action? _release = release;
     private Func<VideoPreviewFrameLease>? _duplicate = duplicate;
-    internal byte[] Buffer => _buffer ?? throw new ObjectDisposedException(nameof(VideoPreviewFrameLease));
+    internal NativePixelBuffer Buffer => _buffer ?? throw new ObjectDisposedException(nameof(VideoPreviewFrameLease));
     public ReadOnlyMemory<byte> Pixels => Buffer;
     // 원본 반환과 복제가 경합해도 독립 임대의 소유권을 보장합니다.
     internal VideoPreviewFrameLease Duplicate()
@@ -398,7 +367,7 @@ internal sealed class VideoPreviewFrameLease(byte[] buffer, Action release, Func
             return _duplicate();
         }
     }
-    // 배열과 콜백 참조를 모두 끊은 후 공유 저장소를 한 번만 반환합니다.
+    // 픽셀과 콜백 참조를 모두 끊은 후 공유 저장소를 한 번만 반환합니다.
     public void Dispose()
     {
         Action? release;

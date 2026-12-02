@@ -1,53 +1,20 @@
+using EzShot.NativeBridge;
+
 namespace EzShot.Core.VideoEditing;
 
 public sealed partial class VideoTimelineEditor
 {
-    // 공통 레이어는 모든 영상·효과 트랙 식별자를 정확히 한 번 포함해야 한다.
-    private static void ValidateLayers(VideoTimelineProject value)
-    {
-        var ids = value.Tracks.Select(t => t.Id).Concat(value.EffectTracks.Where(t => t is not null).Select(t => t.Id)).ToArray();
-        if (ids.Distinct().Count() != ids.Length || value.LayerOrder.Count != ids.Length ||
-            value.LayerOrder.Distinct().Count() != ids.Length || !value.LayerOrder.ToHashSet().SetEquals(ids))
-            throw new ArgumentException("공통 레이어 순서 또는 트랙 식별자가 유효하지 않습니다.");
-    }
-
-    // 같은 종류의 슬롯 순서를 동기화하고 삭제된 행을 제거하며 새 행을 삽입한다.
+    // Rust가 동기화한 영상·효과 공통 레이어 순서를 전달받습니다.
     private IReadOnlyList<Guid> SynchronizeLayers(IReadOnlyList<VideoTimelineTrack> tracks, IReadOnlyList<VideoEffectTrack> effects)
     {
-        var videoIds = tracks.Select(t => t.Id).ToArray();
-        var effectIds = effects.Select(t => t.Id).ToArray();
-        var wanted = videoIds.Concat(effectIds).ToHashSet();
-        var order = project.LayerOrder.Where(wanted.Contains).ToList();
-        SynchronizeLayerKind(order, videoIds, project.Tracks.Select(t => t.Id));
-        SynchronizeLayerKind(order, effectIds, project.EffectTracks.Select(t => t.Id));
-        return order;
+        return NativeTimelineLayers.Synchronize(project.LayerOrder.ToArray(), project.Tracks.Select(t => t.Id).ToArray(),
+            project.EffectTracks.Select(t => t.Id).ToArray(), tracks.Select(t => t.Id).ToArray(), effects.Select(t => t.Id).ToArray());
     }
 
-    // 다른 종류의 행은 고정하고 기존 종류 슬롯을 교체한 뒤 새 식별자만 끼워 넣는다.
-    private static void SynchronizeLayerKind(List<Guid> order, IReadOnlyList<Guid> ids, IEnumerable<Guid> previous)
-    {
-        var set = ids.ToHashSet();
-        var existing = order.ToHashSet();
-        var orderedExisting = new Queue<Guid>(ids.Where(existing.Contains));
-        if (!previous.Where(set.Contains).SequenceEqual(ids.Where(existing.Contains)))
-            for (var index = 0; index < order.Count; index++)
-                if (set.Contains(order[index])) order[index] = orderedExisting.Dequeue();
-        for (var index = 0; index < ids.Count; index++)
-        {
-            if (existing.Contains(ids[index])) continue;
-            var next = ids.Skip(index + 1).FirstOrDefault(existing.Contains);
-            var insertion = next == Guid.Empty ? order.Count : order.IndexOf(next);
-            order.Insert(insertion, ids[index]);
-        }
-    }
-
-    // 영상과 효과를 구분하지 않고 지정한 최종 레이어 위치로 옮긴다.
+    // Rust가 재정렬한 공통 순서에 기존 영상·효과 모델을 연결합니다.
     public bool ReorderLayer(Guid trackId, int index)
     {
-        var order = project.LayerOrder.ToList();
-        if (!order.Remove(trackId)) throw new ArgumentException("레이어 트랙을 찾을 수 없습니다.", nameof(trackId));
-        if (index < 0 || index > order.Count) throw new ArgumentOutOfRangeException(nameof(index));
-        order.Insert(index, trackId);
+        var order = NativeTimelineLayers.Reorder(project.LayerOrder.ToArray(), trackId, index);
         var videos = project.Tracks.ToDictionary(t => t.Id);
         var effects = project.EffectTracks.ToDictionary(t => t.Id);
         return Commit(Copy(tracks: order.Where(videos.ContainsKey).Select(id => videos[id]).ToArray(),
@@ -99,7 +66,7 @@ public sealed partial class VideoTimelineEditor
             effectTracks: order.Where(tracks.ContainsKey).Select(id => tracks[id]).ToArray(), layerOrder: order));
     }
 
-    // 단독 효과 행 이동 또는 새 행 분리와 시간 변경을 한 번에 반영한다.
+    // 효과 행 모델과 Rust가 계산한 이동 시간을 한 번의 이력에 반영합니다.
     public bool MoveEffectToNewLayer(Guid effectId, TimeSpan targetTime, int layerIndex, bool preserveTime = false)
     {
         var effect = project.Effects.FirstOrDefault(e => e.Id == effectId);
@@ -110,12 +77,11 @@ public sealed partial class VideoTimelineEditor
         var order = project.LayerOrder.Where(id => !solo || id != source.Id).ToList();
         if (layerIndex < 0 || layerIndex > order.Count) throw new ArgumentOutOfRangeException(nameof(layerIndex));
         order.Insert(layerIndex, target.Id);
-        var start = EffectPosition(targetTime, preserveTime);
-        var end = (decimal)start.Ticks + (effect.End - effect.Start).Ticks;
-        if (end > long.MaxValue) throw new ArgumentException("효과 끝 시간이 표현 범위를 벗어납니다.");
+        var movedTime = NativeTimelineCommands.EffectPosition(targetTime.Ticks, VideoNativeTimeline.Settings(project.Settings), preserveTime,
+            effect.Start.Ticks, effect.End.Ticks, moving: true);
         var tracks = (solo ? project.EffectTracks : project.EffectTracks.Append(target)).ToDictionary(t => t.Id);
         return Commit(Copy(effects: project.Effects.Select(e => e.Id == effectId ? e with
-            { TrackId = target.Id, Start = start, End = TimeSpan.FromTicks((long)end) } : e).ToArray(),
+            { TrackId = target.Id, Start = TimeSpan.FromTicks(movedTime.Start), End = TimeSpan.FromTicks(movedTime.End) } : e).ToArray(),
             effectTracks: order.Where(tracks.ContainsKey).Select(id => tracks[id]).ToArray(), layerOrder: order));
     }
 }

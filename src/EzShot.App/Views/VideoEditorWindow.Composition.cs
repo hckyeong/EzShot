@@ -50,7 +50,7 @@ public sealed partial class VideoEditorWindow
     {
         if (_displaySizes.TryGetValue(asset.Id, out var size)) return size;
         using var lease = _library.AcquireLease(asset.Id);
-        var probe = new FfmpegMediaMetadataProbe(EzShot.App.Services.AppServices.FfmpegPath!);
+        var probe = new FfmpegMediaMetadataProbe();
         var metadata = string.Equals(System.IO.Path.GetExtension(asset.VideoPath), ".mkv", StringComparison.OrdinalIgnoreCase)
             ? await probe.ReadRecordingAsync(asset.VideoPath, _lifetime.Token)
             : await probe.ReadAsync(asset.VideoPath, _lifetime.Token);
@@ -236,6 +236,8 @@ public sealed partial class VideoEditorWindow
     // 비율 잠금 변경을 해당 배치의 실행 취소 이력에 기록합니다.
     private async void PlacementAspect_Click(object sender, RoutedEventArgs args)
     {
+        var enabled = PlacementAspect.IsChecked == true;
+        if (_rememberPreferences) EzShot.App.Services.AppServices.ChangePreferences(p => p with { PreserveAspect = enabled });
         if (HasMultiplePlacementSelection) { _groupPreserveAspect = PlacementAspect.IsChecked == true; return; }
         if (SelectedPlacement() is { } placement)
             await RunEditAsync(() => _editor.UpdatePlacement(placement with { PreserveAspect = PlacementAspect.IsChecked == true }));
@@ -299,7 +301,7 @@ public sealed partial class VideoEditorWindow
         try { _revision++; await SaveProjectAsync(); } catch (Exception error) { ShowOperationError(error); }
     }
 
-    // 화면 이동·선택·손잡이를 구분하고 크기 조절 또는 자르기 프레임을 준비합니다.
+    // 화면 이동·선택·손잡이를 구분하고 이전 스냅을 반환한 뒤 새 조작 프레임을 준비합니다.
     private async void Composition_PointerPressed(object sender, PointerRoutedEventArgs args)
     {
         if (!_ready || _closed || _closing || _workspaceBusy || _dialogOpen) return;
@@ -348,6 +350,7 @@ public sealed partial class VideoEditorWindow
         if (SelectionBounds() is not { } selected) return;
         BeginCanvasInteraction();
         CompositionViewport.CapturePointer(args.Pointer);
+        _placementGesture?.Snapping?.Dispose();
         _placementGesture = CreatePlacementGesture(selected, point.Position, handle);
         args.Handled = true;
         var gesture = _placementGesture;
@@ -484,18 +487,14 @@ public sealed partial class VideoEditorWindow
         else DrawCompositionGuides();
     }
 
-    // 몸통은 축 고정 이동을 적용하고 손잡이는 공통 크기 계산으로 모서리·변 중앙을 구분합니다.
+    // 몸통 이동과 손잡이 크기 조절을 공통 Rust 계산 경로로 연결합니다.
     internal static VideoPlacement TransformPlacement(VideoPlacement original, int handle, double dx, double dy, bool shift, bool centered)
     {
-        if (handle < 0)
-        {
-            if (shift) { if (Math.Abs(dx) >= Math.Abs(dy)) dy = 0; else dx = 0; }
-            return original with { X = original.X + dx, Y = original.Y + dy };
-        }
+        if (handle < 0) return VideoPlacementResize.Move(original, dx, dy, shift);
         return VideoPlacementResize.Transform(original, handle, dx, dy, shift, centered);
     }
 
-    // 마우스를 놓으면 화면 이동을 저장하거나 준비 완료된 영상 배치를 한 번 확정합니다.
+    // 마우스를 놓으면 스냅 상태를 반환하고 화면 이동 또는 준비된 영상 배치를 확정합니다.
     private async void Composition_PointerReleased(object sender, PointerRoutedEventArgs args)
     {
         if (_effectGesture is not null)
@@ -531,6 +530,7 @@ public sealed partial class VideoEditorWindow
         var next = _placementPrepared ? _placementGesture?.Currents : null;
         if (next is null) { CancelPlacementInteraction(); return; }
         if (_canvasInteraction is { } finishing) finishing.Committing = true;
+        _placementGesture?.Snapping?.Dispose();
         _placementGesture = null; _placementPrepared = false;
         CompositionViewport.ReleasePointerCaptures();
         try { await CommitCanvasInteractionAsync(() => ApplyPlacementsAsync(next)); }
@@ -551,7 +551,7 @@ public sealed partial class VideoEditorWindow
         TogglePlacementSelection(id);
         return true;
     }
-    // 준비 중 프레임과 임시 표시를 해제하고 재생 화면으로 돌아갑니다.
+    // 네이티브 스냅·준비 중 프레임·임시 표시를 해제하고 재생 화면으로 돌아갑니다.
     private void CancelPlacementInteraction()
     {
         var restoreMarquee = _marqueeOriginal is not null;
@@ -563,6 +563,7 @@ public sealed partial class VideoEditorWindow
         }
         _marqueeStart = _marqueeEnd = null; _marqueeOriginal = null;
         if (_panView is not null) _editor.SetCompositionView(_panView);
+        _placementGesture?.Snapping?.Dispose();
         _placementGesture = null; _placementPrepared = false;
         _placementReleasePending = false;
         _shiftPlacementToggle = null; _shiftPlacementDragged = false;
@@ -580,6 +581,13 @@ public sealed partial class VideoEditorWindow
     // 목록에서 전달한 원본만 캔버스 드롭 대상으로 허용합니다.
     private void Composition_DragOver(object sender, DragEventArgs args)
     {
+        if (CanImport(args.DataView))
+        {
+            args.AcceptedOperation = DataPackageOperation.Copy;
+            args.DragUIOverride.Caption = _editor.Project.HasContent ? "현재 시각에 새 영상 트랙 추가" : "영상으로 편집 시작";
+            args.Handled = true;
+            return;
+        }
         if (_draggedAsset is null || !_ready || _workspaceBusy) return;
         args.AcceptedOperation = DataPackageOperation.Copy;
         args.DragUIOverride.Caption = "현재 시각에 새 영상 트랙 추가";
@@ -588,6 +596,16 @@ public sealed partial class VideoEditorWindow
     // 드롭 시 화면 좌표를 세계 좌표로 바꾸고 독립 트랙을 생성합니다.
     private async void Composition_Drop(object sender, DragEventArgs args)
     {
+        if (CanImport(args.DataView))
+        {
+            var position = ScreenToWorld(args.GetPosition(CompositionViewport));
+            var target = CaptureImportTarget(false, position.X, position.Y);
+            var deferral = args.GetDeferral();
+            args.AcceptedOperation = DataPackageOperation.Copy; args.Handled = true;
+            try { await ImportDataAsync(args.DataView, target); }
+            finally { deferral.Complete(); }
+            return;
+        }
         var id = _draggedAsset;
         if (id is null || !_ready || _workspaceBusy) return;
         var point = ScreenToWorld(args.GetPosition(CompositionViewport));
@@ -597,29 +615,32 @@ public sealed partial class VideoEditorWindow
         catch (Exception error) { ShowOperationError(error); }
     }
 
-    // 원본을 지정 트랙·시각에 추가하고 현재 재생 위치를 유지하며 타임라인 전체를 한 번 맞춥니다.
+    // 임시 편집기를 해제하며 원본 삽입·현재 시각 보존·전체 맞춤을 수행합니다.
     private async Task InsertVideoAsync(Guid assetId, TimeSpan time, int? trackIndex = null, double? x = null, double? y = null, int? layerIndex = null, Guid? targetTrackId = null)
     {
         var editing = _editor;
         var asset = FindAsset(assetId) ?? throw new FileNotFoundException("목록에서 원본을 찾을 수 없습니다.");
+        if (asset.RemovedFromLibrary) return;
         var size = await GetDisplaySizeAsync(asset);
         if (_closed || _closing || _workspaceBusy || !ReferenceEquals(editing, _editor)) return;
         CancelEffectInteraction(); CancelEffectEyedropper(); _selectedEffectId = null; _effectTool = null;
         var first = _editor.Project.Clips.Count == 0;
-        var candidate = new VideoTimelineEditor(_editor.Project);
+        var original = _editor.Project;
+        using var candidate = new VideoTimelineEditor(original);
+        if (first && !original.HasContent && !_editor.CanUndo && !_editor.CanRedo)
+            candidate.SetSettings(new(asset.Width, asset.Height, asset.FrameRateNumerator, asset.FrameRateDenominator));
         if (targetTrackId is { } candidateTrack)
             candidate.InsertIntoTrack(asset.Id, asset.Duration, time, candidateTrack, size.Width, size.Height, x, y);
         else if (layerIndex is { } candidateLayer)
             candidate.InsertAtLayer(asset.Id, asset.Duration, time, size.Width, size.Height, candidateLayer, first ? 0 : x, first ? 0 : y, asset.Name);
         else candidate.Insert(asset.Id, asset.Duration, time, size.Width, size.Height, first ? 0 : x, first ? 0 : y, trackIndex, asset.Name);
+        if (_rememberPreferences && !EzShot.App.Services.AppServices.Preferences.PreserveAspect)
+        {
+            var placement = candidate.Project.Placements.First(p => p.Id == candidate.Project.Clips[^1].PlacementId);
+            candidate.UpdatePlacement(placement with { PreserveAspect = false });
+        }
         EzShot.Infrastructure.VideoEditing.VideoTimelineMediaService.ValidateCanvasSize(candidate.Project.CanvasBounds.Width, candidate.Project.CanvasBounds.Height);
-        if (first && !_editor.Project.HasContent && !_editor.CanUndo && !_editor.CanRedo)
-            _editor = new(VideoTimelineProject.Create(new(asset.Width, asset.Height, asset.FrameRateNumerator, asset.FrameRateDenominator)));
-        var changed = targetTrackId is { } insertionTrack
-            ? _editor.InsertIntoTrack(asset.Id, asset.Duration, time, insertionTrack, size.Width, size.Height, x, y)
-            : layerIndex is { } insertionLayer
-            ? _editor.InsertAtLayer(asset.Id, asset.Duration, time, size.Width, size.Height, insertionLayer, first ? 0 : x, first ? 0 : y, asset.Name)
-            : _editor.Insert(asset.Id, asset.Duration, time, size.Width, size.Height, first ? 0 : x, first ? 0 : y, trackIndex, asset.Name);
+        var changed = _editor.CommitImport(original, candidate.Project);
         _selectedClip = _editor.Project.Clips[^1].Id;
         SyncPlacementSelection(true);
         if (first)

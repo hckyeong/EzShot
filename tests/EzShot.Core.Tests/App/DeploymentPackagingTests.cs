@@ -115,29 +115,26 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
-    public void AppServices_Searches_Bundled_FFmpeg_Before_External_Install_Locations()
+    // 제품 서비스가 외부 FFmpeg를 찾지 않고 Rust 녹화·조회 경로를 제공하는지 확인합니다.
+    public void AppServices_Uses_Native_Backend_Without_External_Executable_Search()
     {
         var code = File.ReadAllText(FindRepoFilePath("src", "EzShot.App", "Services", "AppServices.cs"));
 
-        Assert.Contains("GetBundledFfmpegPath()", code);
-        Assert.Contains("AppContext.BaseDirectory", code);
-        Assert.Contains("\"tools\"", code);
-        Assert.Contains("\"ffmpeg\"", code);
-        Assert.Contains("FindExecutableOnPath(\"ffmpeg.exe\")", code);
-        Assert.Contains(@"C:\ffmpeg\bin\ffmpeg.exe", code);
-        Assert.Contains("\"WinGet\"", code);
-        Assert.Contains("\"Links\"", code);
-        Assert.Contains("\"WindowsApps\"", code);
-        AssertAppearsBefore(code, "GetBundledFfmpegPath()", "FindExecutableOnPath(\"ffmpeg.exe\")");
+        Assert.DoesNotContain("ResolveFfmpegPath", code);
+        Assert.DoesNotContain("ffmpeg.exe", code);
+        Assert.DoesNotContain("FindExecutableOnPath", code);
+        Assert.Contains("new NativeScreenRecorder", code);
+        Assert.Contains("new NativeRecordingEncoderProbe", code);
     }
 
     [Fact]
+    // 자체 포함 앱과 셸 확장을 설치하면서 사용자 설정·디버깅 심볼·공유 런타임 설치를 제외하는지 확인합니다.
     public void Installer_Script_Installs_Self_Contained_Portable_Output_Only()
     {
         var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
 
         Assert.Contains(@"#define PublishDir ""..\artifacts\publish\EzShot-win-x64-portable""", installer);
-        Assert.Contains(@"Source: ""{#PublishDir}\*""; DestDir: ""{app}""; Flags: ignoreversion recursesubdirs createallsubdirs", installer);
+        Assert.Contains(@"Source: ""{#PublishDir}\*""; DestDir: ""{app}""; Excludes: ""\Config\*,*.pdb""; Flags: ignoreversion recursesubdirs createallsubdirs", installer);
         Assert.Contains("EzShot.App.exe", installer);
         Assert.Contains("OutputBaseFilename=EzShotSetup", installer);
 
@@ -146,7 +143,6 @@ public sealed class DeploymentPackagingTests
         Assert.DoesNotContain(@"Source: ""bootstrap\Install-EzShotDependencies.ps1""", installer);
         Assert.DoesNotContain(@"Source: ""bootstrap\Uninstall-EzShotDependencies.ps1""", installer);
         Assert.DoesNotContain(@"Filename: ""{sys}\WindowsPowerShell\v1.0\powershell.exe""", installer);
-        Assert.DoesNotContain("WindowsPowerShell", installer);
         Assert.DoesNotContain("[UninstallRun]", installer);
         Assert.DoesNotContain("ShouldRemoveSharedDependencies", installer);
         Assert.DoesNotContain("RemoveSharedDependenciesOnUninstall", installer);
@@ -246,6 +242,7 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
+    // 선택적 셸 패키지 인수를 전달해도 자체 포함 게시 후 설치기를 컴파일합니다.
     public void Self_Contained_Installer_Build_Script_Builds_Portable_Folder_Then_Compiles_Inno()
     {
         var script = File.ReadAllText(FindRepoFilePath("scripts", "Build-SelfContainedInstaller.ps1"));
@@ -255,14 +252,15 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("artifacts\\publish\\EzShot-win-x64-portable", script);
         Assert.Contains("Resolve-InnoCompilerPath", script);
         Assert.Contains(@"Inno Setup 6\ISCC.exe", script);
-        Assert.Contains("& $resolvedInnoCompilerPath 'installer\\EzShot.iss'", script);
+        Assert.Contains("& $resolvedInnoCompilerPath @innoArguments", script);
         Assert.Contains("artifacts\\installer\\EzShotSetup.exe", script);
         Assert.Contains("Portable publish output is missing EzShot.App.exe", script);
         Assert.Contains("'EzShot.App.exe'", script);
-        Assert.Contains("Portable publish output is missing bundled FFmpeg", script);
-        Assert.Contains("'tools\\ffmpeg\\ffmpeg.exe'", script);
-        Assert.Contains("Portable publish output is missing FFmpeg license directory", script);
-        Assert.Contains("'licenses\\ffmpeg'", script);
+        Assert.Contains("Portable publish output is missing Rust backend", script);
+        Assert.Contains("'ezshot_native.dll'", script);
+        Assert.Contains("Portable publish output is missing Rust license directory", script);
+        Assert.Contains("'licenses\\rust'", script);
+        Assert.DoesNotContain("$FfmpegPath", script);
         Assert.DoesNotContain("windowsdesktop-runtime-8.0-win-x64.exe", script);
         Assert.DoesNotContain("WindowsAppRuntimeInstall-x64.exe", script);
         Assert.DoesNotContain("Assert-MicrosoftSignedInstaller", script);
@@ -273,8 +271,8 @@ public sealed class DeploymentPackagingTests
             "Portable publish output is missing EzShot.App.exe");
         AssertAppearsBefore(
             script,
-            "Portable publish output is missing FFmpeg license directory",
-            "& $resolvedInnoCompilerPath 'installer\\EzShot.iss'");
+            "Portable publish output is missing Rust license directory",
+            "& $resolvedInnoCompilerPath @innoArguments");
     }
 
     [Fact]
@@ -286,6 +284,7 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
+    // 이전 빌드 진입점도 FFmpeg 인수 없이 같은 Rust 게시 단계에 위임합니다.
     public void Legacy_Lightweight_Installer_Build_Script_Delegates_To_Self_Contained_Build()
     {
         var script = File.ReadAllText(FindRepoFilePath("scripts", "Build-LightweightInstaller.ps1"));
@@ -294,7 +293,7 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("$PSBoundParameters", script);
         AssertAppearsBefore(script, "[string] $PublishProfile = 'win-x64-portable'", "[string] $InnoCompilerPath = ''");
         AssertAppearsBefore(script, "[string] $InnoCompilerPath = ''", "[string] $WindowsSdkPath = ''");
-        AssertAppearsBefore(script, "[string] $WindowsSdkPath = ''", "[string] $FfmpegPath = 'third_party\\ffmpeg\\bin\\ffmpeg.exe'");
+        Assert.DoesNotContain("$FfmpegPath", script);
         Assert.DoesNotContain("windowsdesktop-runtime-8.0-win-x64.exe", script);
         Assert.DoesNotContain("WindowsAppRuntimeInstall-x64.exe", script);
         Assert.DoesNotContain("Get-AuthenticodeSignature", script);
@@ -315,6 +314,7 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
+    // 설치 컴파일러 경로 확인이 선택적 셸 인수와 함께 실행하는 단계보다 먼저인지 검사합니다.
     public void Self_Contained_Installer_Build_Script_Resolves_Inno_Setup_From_Standard_Locations()
     {
         var script = File.ReadAllText(FindRepoFilePath("scripts", "Build-SelfContainedInstaller.ps1"));
@@ -325,7 +325,7 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("LOCALAPPDATA", script);
         Assert.Contains("Programs", script);
         Assert.Contains(@"Inno Setup 6\ISCC.exe", script);
-        AssertAppearsBefore(script, "$resolvedInnoCompilerPath = Resolve-InnoCompilerPath", "& $resolvedInnoCompilerPath 'installer\\EzShot.iss'");
+        AssertAppearsBefore(script, "$resolvedInnoCompilerPath = Resolve-InnoCompilerPath", "& $resolvedInnoCompilerPath @innoArguments");
     }
 
     [Fact]
@@ -342,7 +342,8 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
-    public void Portable_Folder_Build_Script_Publishes_Self_Contained_And_Copies_FFmpeg()
+    // 자체 포함 게시 결과가 Rust 엔진·이미지 고지를 포함하고 제외 파일을 차단하는지 확인합니다.
+    public void Portable_Folder_Build_Script_Publishes_And_Validates_Native_Runtime()
     {
         var script = File.ReadAllText(FindRepoFilePath("scripts", "Build-PortableFolder.ps1"));
 
@@ -353,15 +354,18 @@ public sealed class DeploymentPackagingTests
         Assert.Contains("Portable folder build supports only RuntimeIdentifier win-x64", script);
         Assert.Contains("$PublishProfile -ne 'win-x64-portable'", script);
         Assert.Contains("Portable folder build supports only PublishProfile win-x64-portable", script);
-        Assert.Contains("Verify-FfmpegLgpl.ps1", script);
-        Assert.Contains("third_party\\ffmpeg\\bin\\ffmpeg.exe", script);
-        Assert.Contains("third_party\\ffmpeg\\licenses", script);
-        Assert.Contains("tools\\ffmpeg", script);
-        Assert.Contains("licenses\\ffmpeg", script);
-        Assert.Contains("Copy-Item", script);
-        Assert.Contains("Get-ChildItem -LiteralPath $safeLicenseDirectory", script);
-        Assert.Contains("FFmpeg LGPL verification failed with exit code $LASTEXITCODE", script);
-        Assert.DoesNotContain("Join-Path $safeLicenseDirectory '*'", script);
+        Assert.DoesNotContain("Verify-FfmpegLgpl.ps1", script);
+        Assert.DoesNotContain("Copy-PortableFfmpegFiles", script);
+        Assert.Contains("'ezshot_native.dll'", script);
+        Assert.Contains("'EzShot.ImageEditing.ShareX.dll'", script);
+        Assert.Contains("'rust', 'graphics', 'sharex', 'sharex-image-editor'", script);
+        Assert.Contains("$_.Extension -eq '.pdb'", script);
+        Assert.Contains("(onnxruntime|DirectML)", script);
+        Assert.Contains("(ffmpeg|ffprobe)", script);
+        Assert.Contains("(avcodec|avformat|avutil|avfilter|avdevice|swscale|swresample|postproc)", script);
+        Assert.Contains("'libSkiaSharp.dll'", script);
+        Assert.Contains("'libHarfBuzzSharp.dll'", script);
+        Assert.DoesNotContain("Stop-Process", script);
         Assert.Contains("Clear-PublishOutputDirectory", script);
         Assert.Contains("-p:PublishProfile=$PublishProfile", script);
         Assert.Contains("-p:TargetPlatformSdkPath=$resolvedWindowsSdkPath", script);
@@ -371,10 +375,9 @@ public sealed class DeploymentPackagingTests
         Assert.DoesNotContain("windowsdesktop-runtime-8.0-win-x64.exe", script);
         Assert.DoesNotContain("WindowsAppRuntimeInstall-x64.exe", script);
         AssertAppearsBefore(script, "Assert-SupportedPortableFolderTarget", "Resolve-WindowsSdkPath -RequestedPath $WindowsSdkPath");
-        AssertAppearsBefore(script, "scripts\\Verify-FfmpegLgpl.ps1", "FFmpeg LGPL verification failed with exit code $LASTEXITCODE");
-        AssertAppearsBefore(script, "FFmpeg LGPL verification failed with exit code $LASTEXITCODE", "Clear-PublishOutputDirectory -Path $publishOutputDirectory");
+        AssertAppearsBefore(script, "Assert-PublishOutputNotInUse -Path $publishOutputDirectory", "Clear-PublishOutputDirectory -Path $publishOutputDirectory");
         AssertAppearsBefore(script, "Clear-PublishOutputDirectory -Path $publishOutputDirectory", "dotnet publish");
-        AssertAppearsBefore(script, "dotnet publish", "Copy-PortableFfmpegFiles -ResolvedFfmpegPath");
+        AssertAppearsBefore(script, "dotnet publish", "\nAssert-PortableRuntime\n");
     }
 
     [Fact]

@@ -4,12 +4,15 @@
     [Parameter(Mandatory = $true)][string] $DotnetPath,
     [Parameter(Mandatory = $true)][string] $SamplesDir,
     [switch] $LifetimeOnly,
+    [switch] $CropOnly,
     [switch] $ExportEnhancementsOnly,
     [switch] $RecordingOwnerOnly,
     [switch] $CanvasResolutionOnly,
     [switch] $TimelineFitOnly,
     [switch] $CpuPreviewOnly,
     [switch] $AssetInsertOnly,
+    [switch] $SettingsImportOnly,
+    [switch] $LibrarySelectionOnly,
     [switch] $TimelineSnappingOnly,
     [switch] $CpuPreviewEndOnly,
     [switch] $CpuPreviewBenchmarkOnly,
@@ -129,12 +132,15 @@ try {
     # 앱 호스트를 직접 실행하여 WinUI PRI 기준 경로를 유지하고 사용자 포커스를 변경하지 않습니다.
     $arguments = @('"' + $reportPath + '"', '"' + (Join-Path $outputPath 'workspace') + '"', '"' + (Resolve-Path -LiteralPath $SamplesDir).Path + '"')
     if ($LifetimeOnly) { $arguments += '--lifetime-only' }
+    if ($CropOnly) { $arguments += '--crop-only' }
     if ($ExportEnhancementsOnly) { $arguments += '--export-enhancements-only' }
     if ($RecordingOwnerOnly) { $arguments += '--recording-owner-only' }
     if ($CanvasResolutionOnly) { $arguments += '--canvas-resolution-only' }
     if ($TimelineFitOnly) { $arguments += '--timeline-fit-only' }
     if ($CpuPreviewOnly) { $arguments += '--cpu-preview-only' }
     if ($AssetInsertOnly) { $arguments += '--asset-insert-only' }
+    if ($SettingsImportOnly) { $arguments += '--settings-import-only' }
+    if ($LibrarySelectionOnly) { $arguments += '--library-selection-only' }
     if ($TimelineSnappingOnly) { $arguments += '--timeline-snapping-only' }
     if ($CpuPreviewEndOnly) { $arguments += '--cpu-preview-end-only' }
     if ($CpuPreviewBenchmarkOnly) { $arguments += '--cpu-preview-benchmark-only' }
@@ -156,6 +162,20 @@ try {
     $report = Get-Content -LiteralPath $reportPath -Raw -Encoding utf8 | ConvertFrom-Json
     if (!$report.completed -or !$report.passed -or @($report.results).Count -eq 0 -or @($report.results | Where-Object { !$_.pass }).Count -gt 0) {
         throw '검사 결과에 실패 또는 미완료 단계가 있습니다.'
+    }
+    # 첫 프로세스를 종료한 뒤 같은 설정만 새 프로세스에서 읽어 복원한다.
+    if ($SettingsImportOnly) {
+        $restoreReport = Join-Path $outputPath 'settings-restore-results.json'
+        $restoreArguments = @('"' + $restoreReport + '"', '"' + (Join-Path $outputPath 'workspace') + '"', '"' + (Resolve-Path -LiteralPath $SamplesDir).Path + '"', '--settings-restore-only')
+        $restore = Start-Process -FilePath $executable -ArgumentList ($restoreArguments -join ' ') -WorkingDirectory $runnerPath -WindowStyle Hidden -PassThru
+        try {
+            if (!$restore.WaitForExit(60000)) { Stop-Process -Id $restore.Id -Force; throw '새 프로세스 설정 복원 검사 시간 초과' }
+            $restore.Refresh()
+            if ($restore.ExitCode -ne 0) { throw '새 프로세스 설정 복원 검사 실패' }
+            $restored = Get-Content -LiteralPath $restoreReport -Raw -Encoding utf8 | ConvertFrom-Json
+            if (!$restored.completed -or !$restored.passed) { throw '새 프로세스 설정 복원 결과가 유효하지 않습니다.' }
+        }
+        finally { $restore.Dispose() }
     }
     Assert-ProductHashes $runnerPath $hashes
     Assert-ProductHashes $productPath $hashes

@@ -1,3 +1,4 @@
+using EzShot.Infrastructure.Tests.Reference;
 using System.Diagnostics;
 using System.Text.Json;
 using EzShot.Core.VideoEditing;
@@ -72,7 +73,7 @@ public sealed class VideoClipSpeedMediaTests
             var project = Project(asset, speed);
             var assets = new Dictionary<Guid, VideoAsset> { [asset.Id] = asset };
             var mixed = Path.Combine(folder, "mix.w64");
-            await Run(ffmpeg, VideoTimelineMediaService.BuildCompositionAudioBatch(project, assets, project.Clips, null, mixed));
+            await Run(ffmpeg, LegacyCompositionAudio.BuildBatch(project, assets, project.Clips, null, mixed));
             var rawAudio = Path.Combine(folder, "audio.raw");
             await Run(ffmpeg, ["-y", "-i", mixed, "-f", "s16le", "-c:a", "pcm_s16le", rawAudio]);
             var bytes = await File.ReadAllBytesAsync(rawAudio);
@@ -85,9 +86,9 @@ public sealed class VideoClipSpeedMediaTests
                 if (quietSamples > 4800) Assert.All(bytes.Take((quietSamples - 4800) * 4), value => Assert.Equal(0, value));
                 Assert.Contains(bytes.Skip(Math.Max(0, quietSamples) * 4), value => value != 0);
             }
-            var interval = Assert.Single(VideoTimelineMediaService.CalculateCompositionIntervals(project, 30, 1));
+            var interval = Assert.Single(LegacyCompositionVideo.CalculateCompositionIntervals(project, 30, 1));
             var rendered = Path.Combine(folder, "video.nut");
-            await Run(ffmpeg, VideoTimelineMediaService.BuildCompositionVideoBatch(project, assets, interval, project.Clips,
+            await Run(ffmpeg, LegacyCompositionVideo.BuildCompositionVideoBatch(project, assets, interval, project.Clips,
                 null, 64, 64, 30, 1, 1, rendered));
             var rawVideo = Path.Combine(folder, "video.raw");
             await Run(ffmpeg, ["-y", "-i", rendered, "-f", "rawvideo", "-pix_fmt", "rgb24", rawVideo]);
@@ -130,9 +131,9 @@ public sealed class VideoClipSpeedMediaTests
             var expected = 2 / (speed * 2);
             var frequency = MeasureToneFrequency(samples, expected + .12, 4 / (speed * 2) - .08);
             Assert.InRange(frequency, 440 * .99, 440 * 1.01);
-            var interval = Assert.Single(VideoTimelineMediaService.CalculateCompositionIntervals(project, 30, 1));
+            var interval = Assert.Single(LegacyCompositionVideo.CalculateCompositionIntervals(project, 30, 1));
             var rendered = Path.Combine(folder, "event.nut");
-            await Run(ffmpeg, VideoTimelineMediaService.BuildCompositionVideoBatch(project, assets, interval, project.Clips,
+            await Run(ffmpeg, LegacyCompositionVideo.BuildCompositionVideoBatch(project, assets, interval, project.Clips,
                 null, 64, 64, 30, 1, 1, rendered));
             var rawVideo = Path.Combine(folder, "event.raw");
             await Run(ffmpeg, ["-y", "-i", rendered, "-f", "rawvideo", "-pix_fmt", "gray", rawVideo]);

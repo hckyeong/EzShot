@@ -1,4 +1,3 @@
-using System.Reflection;
 using EzShot.App.Views;
 using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
@@ -10,7 +9,7 @@ using Windows.System;
 
 internal sealed partial class VideoSmokeApplication
 {
-    // 별도 보관소에서 실제 Delete 처리와 영상·오디오 정리 및 사용 중 원본 보호를 검사합니다.
+    // 실제 창 입력 없이 원본 소유별 파일 보존·삭제와 공통 연결 클립 제거를 검사합니다.
     private static async Task VideoLibraryDeleteAsync(VideoAsset[] sources)
     {
         var originalWorkspace = Program.Workspace;
@@ -18,100 +17,124 @@ internal sealed partial class VideoSmokeApplication
         VideoEditorWindow? window = null;
         try
         {
-            Program.Stage = "목록 Delete 영구 정리";
+            Program.Stage = "목록 삭제 소유 구분과 확인";
             var seed = new VideoLibraryStore(Path.Combine(Program.Workspace, "MediaLibrary"));
             var managed = await seed.ImportRecordingAsync(sources[0] with { Id = Guid.NewGuid() });
             var preparing = await seed.ImportRecordingAsync(sources[0] with { Id = Guid.NewGuid() });
-            var protectedAsset = await seed.ImportRecordingAsync(sources[2] with { Id = Guid.NewGuid() });
+            var editing = await seed.ImportRecordingAsync(sources[2] with { Id = Guid.NewGuid() });
             var external = await seed.AddExternalAsync(sources[1] with { Id = Guid.NewGuid() });
             window = await OpenAsync();
             var list = Get<ListView>(window, "VideoList");
             var library = Get<VideoLibraryStore>(window, "_library");
-
-            // 물리 포커스를 옮기지 않고 목록의 실제 선택 항목과 단축키 처리기를 연결합니다.
-            void Select(Guid id) => list.SelectedItem = list.Items.Cast<object>()
-                .Single(item => ((VideoAsset)item.GetType().GetProperty("Asset")!.GetValue(item)!).Id == id);
-
-            // 반복 입력과 입력칸·목록 자식 요소의 포커스 분기를 검사합니다.
+            // 원본 식별자로 실제 목록 항목 하나만 선택합니다.
+            void Select(Guid id)
+            {
+                list.SelectedItems.Clear();
+                list.SelectedItems.Add(list.Items.Cast<object>().Single(item => ((VideoAsset)item.GetType().GetProperty("Asset")!.GetValue(item)!).Id == id));
+            }
+            // 확인 결과만 주입하고 제품의 파일·미리보기·편집 정리 경로는 그대로 실행합니다.
+            Task Remove(bool approve) => InvokeTask(window, "DeleteSelectedAssetsWithConfirmationAsync", new Func<string, Task<bool>>(message =>
+            {
+                Check(message.Contains("영구 삭제") && message.Contains("실행 취소"), "원본과 편집 이력 삭제 안내가 빠졌습니다.");
+                return Task.FromResult(approve);
+            }));
+            // 물리 포커스 없이 단축키의 대상·조합키·키 반복 차단을 확인합니다.
             bool Delete(DependencyObject? focused = null, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None, bool repeat = false) =>
                 (bool)Invoke(window, "TryExecuteVideoShortcut", VirtualKey.Delete, modifiers, focused ?? list, repeat)!;
 
             Select(managed.Id);
-            Check(!Delete(new TextBox()) && !Delete(new NumberBox()) && !Delete(new ComboBox()) &&
-                !Delete(modifiers: VirtualKeyModifiers.Control), "입력칸 또는 조합키의 Delete를 가로챘습니다.");
-            Check(!Delete(Get<Button>(window, "PlayButton")), "목록 밖 Delete가 원본 삭제로 연결됐습니다.");
-            Check(Delete(repeat: true) && library.Assets.Count == 4, "반복 Delete가 원본을 삭제했습니다.");
-            Check(Delete(Get<Button>(window, "PlayButton"), repeat: true), "목록 삭제 후 포커스가 바뀐 반복 Delete가 타임라인으로 전달됐습니다.");
-            Record("목록 Delete 포커스·조합키·반복 입력 보호", new { assets = library.Assets.Count });
+            Check(!Delete(new TextBox()) && !Delete(new NumberBox()) && !Delete(new ComboBox()) && !Delete(modifiers: VirtualKeyModifiers.Control), "입력칸 Delete를 가로챘습니다.");
+            Check(!Delete(Get<Button>(window, "PlayButton")) && Delete(repeat: true), "목록 포커스·반복 입력 보호가 다릅니다.");
+            await Remove(false);
+            Check(File.Exists(managed.VideoPath) && list.Items.Count == 4 && !Get<bool>(window, "_workspaceBusy"), "취소했는데 원본이나 목록이 변경됐습니다.");
+            Record("Delete 대상·반복 입력 보호와 캡처 삭제 취소", new { count = list.Items.Count });
 
             await InvokeTask(window, "ShowSourceAsync", managed.Id);
             await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
             var gate = Get<SemaphoreSlim>(window, "_thumbnailGate");
             await gate.WaitAsync();
+            Task deletion;
             try
             {
-                var focused = list.ContainerFromItem(list.SelectedItem) as DependencyObject ?? list;
-                Check(Delete(focused), "목록 항목 내부의 Delete를 처리하지 않았습니다.");
-                Check(Get<bool>(window, "_workspaceBusy") && File.Exists(managed.VideoPath), "썸네일 사용 종료 전에 원본을 삭제했습니다.");
+                deletion = Remove(true);
+                await UntilAsync(() => Get<Guid?>(window, "_deletingAssetId") == managed.Id, window);
+                Check(!deletion.IsCompleted && File.Exists(managed.VideoPath), "썸네일 사용권 반환 전에 원본을 삭제했습니다.");
                 Check(Delete(repeat: true), "삭제 중 반복 Delete를 소비하지 않았습니다.");
-                await InvokeTask(window, "ShowSourceAsync", managed.Id);
-                Check(Get<Guid?>(window, "_sourceAsset") is null, "삭제 중 원본 미리보기를 다시 열었습니다.");
             }
             finally { gate.Release(); }
-            await UntilAsync(() => !Get<bool>(window, "_workspaceBusy"), window);
-            Check(!File.Exists(managed.VideoPath) && !File.Exists(managed.AudioPath) && !Directory.Exists(Path.GetDirectoryName(managed.VideoPath)),
-                "영상·연결 오디오 또는 보관 폴더가 남았습니다.");
-            Check(library.Assets.All(asset => asset.Id != managed.Id) && list.Items.Count == 3 && !Get<bool>(window, "_dialogOpen"),
-                "삭제가 목록에 반영되지 않거나 확인창을 열었습니다.");
-            Check(Delete(repeat: true) && library.Assets.Count == 3, "키를 누르고 있는 동안 다음 항목까지 삭제했습니다.");
-            Record("열린 원본·썸네일 해제 후 영상과 연결 오디오 영구 삭제", new { assets = library.Assets.Count });
+            await deletion;
+            Check(!File.Exists(managed.VideoPath) && !File.Exists(managed.AudioPath) && library.DeletedSourceIds.Contains(managed.Id), "캡처 영상·오디오가 남았습니다.");
+            Check(list.Items.Count == 3, "삭제된 캡처가 목록에 남았습니다.");
+            Record("열린 미리보기·썸네일 반환 후 영상과 오디오 삭제", new { count = list.Items.Count });
 
             Select(preparing.Id);
             var preparation = InvokeTask(window, "ShowSourceAsync", preparing.Id);
-            Check(Delete(), "원본 준비 중 Delete를 처리하지 않았습니다.");
+            await Remove(true);
             await preparation;
-            await UntilAsync(() => !Get<bool>(window, "_workspaceBusy"), window);
-            Check(!File.Exists(preparing.VideoPath) && !File.Exists(preparing.AudioPath), "준비 중인 원본의 사용권이 해제되지 않았습니다.");
-            Record("준비 중 미리보기 취소와 원본 정리", new { assets = library.Assets.Count });
+            Check(!File.Exists(preparing.VideoPath) && !File.Exists(preparing.AudioPath), "준비 중인 미리보기 원본이 삭제되지 않았습니다.");
+            Record("미리보기 준비 중 삭제와 자원 반환", new { count = list.Items.Count });
 
+            await RequestAsync(window, "insert", external.Id, TimeSpan.Zero, 1);
             Select(external.Id);
+            var beforeExternal = Editor(window).Project;
+            var externalArchivePath = Path.Combine(Program.Workspace, "Projects", "external-removed.json");
+            await new VideoProjectStore(externalArchivePath).SaveAsync(beforeExternal);
+            var clipboard = new TestTimelineClipboard
+            {
+                Selection = Editor(window).CopySelection(beforeExternal.Clips.Select(clip => clip.Id).ToArray(), [])
+            };
+            SetClipSpeedCheckField(window, "_timelineClipboard", clipboard);
             var externalBytes = await File.ReadAllBytesAsync(external.VideoPath);
-            Check(Delete(), "외부 영상의 목록 제거를 처리하지 않았습니다.");
+            Check(Delete(), "외부 영상 Delete를 처리하지 않았습니다.");
             await UntilAsync(() => !Get<bool>(window, "_workspaceBusy"), window);
             var remainingBytes = await File.ReadAllBytesAsync(external.VideoPath);
-            Check(library.Assets.All(asset => asset.Id != external.Id) && externalBytes.SequenceEqual(remainingBytes),
-                "외부 영상의 파일을 삭제하거나 목록에서 제거하지 않았습니다.");
-            Record("외부 영상 목록 제거와 원본 파일 보존", new { assets = library.Assets.Count });
+            Check(externalBytes.SequenceEqual(remainingBytes) && library.Assets.Single(asset => asset.Id == external.Id).RemovedFromLibrary,
+                "외부 파일이 변경되거나 목록 제외가 저장되지 않았습니다.");
+            Check(Editor(window).Project.Clips.Count == 0 && !Editor(window).UsedAssetIds.Contains(external.Id), "외부 목록 삭제 후 클립이나 실행 취소 참조가 남았습니다.");
+            var externalArchive = await new VideoProjectStore(externalArchivePath).LoadAsync();
+            Check(externalArchive is not null && externalArchive.Clips.Count == 0, "외부 영상의 보관 프로젝트 클립이 남았습니다.");
+            await InvokeTask(window, "ExecuteTimelineClipboardAsync", "paste");
+            Check(Editor(window).Project.Clips.Count == 0 && Get<TextBlock>(window, "StatusText").Text.Contains("목록에서 제거"),
+                "목록에서 제거한 외부 영상을 이전 복사본으로 붙여넣었습니다.");
+            Record("외부 파일 보존·연결 클립과 이력 제거·이전 복사본 붙여넣기 차단", new { clips = Editor(window).Project.Clips.Count });
 
-            await InvokeTask(window, "PrepareToShowAsync", protectedAsset.Id, true);
-            await UntilAsync(() => Get<bool>(window, "_previewReady"), window);
-            Select(protectedAsset.Id);
+            var kept = await library.AddExternalAsync(external with { Id = Guid.NewGuid() });
+            Invoke(window, "ReloadAssetList");
+            await RequestAsync(window, "insert", kept.Id, TimeSpan.Zero, 1);
+            Check(kept.VideoPath == external.VideoPath && !library.RemovedTimelineSourceIds.Contains(kept.Id), "같은 외부 파일을 새 항목으로 다시 사용하지 못했습니다.");
+            Record("보존된 외부 파일을 다시 가져와 새 클립으로 편집", new { clips = Editor(window).Project.Clips.Count });
+
+            await RequestAsync(window, "insert", editing.Id, TimeSpan.Zero, 2);
+            Select(editing.Id);
             var project = Editor(window).Project;
-            Check(Delete(), "사용 중인 소스의 키 입력이 전달되지 않았습니다.");
-            await UntilAsync(() => !Get<bool>(window, "_workspaceBusy"), window);
-            Check(File.Exists(protectedAsset.VideoPath) && Editor(window).Project.Clips.SequenceEqual(project.Clips),
-                "목록 Delete가 타임라인 또는 사용 중인 원본을 삭제했습니다.");
-            await InvokeTask(window, "CommitChangeAsync", Editor(window).Remove(project.Clips.Single().Id));
-            Check(Delete(), "실행 취소 참조 소스의 키 입력이 전달되지 않았습니다.");
-            await UntilAsync(() => !Get<bool>(window, "_workspaceBusy"), window);
-            Check(File.Exists(protectedAsset.VideoPath) && library.Assets.Count == 1, "실행 취소에 필요한 원본이 삭제됐습니다.");
-            Record("타임라인 클립과 실행 취소 원본 보호", new { clips = Editor(window).Project.Clips.Count });
+            var archivePath = Path.Combine(Program.Workspace, "Projects", project.ProjectId.ToString("N") + ".json");
+            await new VideoProjectStore(archivePath).SaveAsync(project);
+            using (var held = new FileStream(editing.VideoPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                await Remove(true);
+            Check(File.Exists(editing.VideoPath) && ReferenceEquals(project, Editor(window).Project) && !library.DeletedSourceIds.Contains(editing.Id),
+                "파일 삭제 실패가 클립이나 삭제 기록을 변경했습니다.");
+            Record("파일 잠금 실패 시 원본·타임라인·이력 유지", new { clips = project.Clips.Count });
+            await Remove(true);
+            Check(!File.Exists(editing.VideoPath) && !Editor(window).UsedAssetIds.Contains(editing.Id), "확인한 원본이나 실행 취소 참조가 남았습니다.");
+            Check(Editor(window).Project.Clips.Count == 1 && Editor(window).Project.Clips[0].AssetId == kept.Id, "다른 영상의 클립이 삭제됐습니다.");
+            var archived = await new VideoProjectStore(archivePath).LoadAsync();
+            Check(archived is not null && archived.Clips.All(clip => clip.AssetId != editing.Id), "보관 프로젝트에 삭제한 원본의 클립이 남았습니다.");
+            Record("캡처 삭제 후 현재·실행 취소·보관 프로젝트의 연결 클립 정리", new { clips = Editor(window).Project.Clips.Count });
 
-            await new VideoProjectStore(Path.Combine(Program.Workspace, "Projects", $"{project.ProjectId:N}.json")).SaveAsync(project);
-            typeof(VideoEditorWindow).GetField("_editor", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(window, new VideoTimelineEditor(VideoTimelineProject.Create()));
-            await InvokeTask(window, "CommitChangeAsync", true);
-            Check(Delete(), "보관 프로젝트 참조 소스의 키 입력이 전달되지 않았습니다.");
-            await UntilAsync(() => !Get<bool>(window, "_workspaceBusy"), window);
-            Check(library.Assets.Count == 1 && File.Exists(protectedAsset.VideoPath) && !Get<bool>(window, "_dialogOpen"),
-                "보관 프로젝트의 원본을 지우거나 확인창을 열었습니다.");
-            list.SelectedIndex = -1;
-            Check(Delete() && library.Assets.Count == 1, "미선택 Delete가 다른 원본을 삭제했습니다.");
-            var reopened = new VideoLibraryStore(Path.Combine(Program.Workspace, "MediaLibrary"));
-            await reopened.LoadAsync();
-            Check(reopened.Assets.Single().Id == protectedAsset.Id, "재열기 후 삭제된 목록 항목이 다시 나타났습니다.");
+            await CloseAsync(window); window = null;
+            // 목록 제외·원본 삭제 후 저장 전에 중단되어도 두 종류의 제거 기록을 함께 적용합니다.
+            var staleEditor = new VideoTimelineEditor(project);
+            staleEditor.Insert(external.Id, external.Duration, TimeSpan.Zero, external.Width, external.Height);
+            project = staleEditor.Project;
+            await new VideoProjectStore(Path.Combine(Program.Workspace, "current-project.json")).SaveAsync(project);
+            await new VideoProjectStore(archivePath).SaveAsync(project);
+            window = await OpenAsync();
+            Check(Editor(window).Project.Clips.Count == 1 && Editor(window).Project.Clips[0].AssetId == kept.Id && Get<ListView>(window, "VideoList").Items.Count == 1,
+                "다시 열었을 때 삭제한 목록이나 연결 클립이 되살아났습니다.");
+            archived = await new VideoProjectStore(archivePath).LoadAsync();
+            Check(archived is not null && archived.Clips.Count == 1 && archived.Clips[0].AssetId == kept.Id, "재시작 시 외부·캡처 보관 프로젝트 정리를 재개하지 않았습니다.");
             CheckFocus();
-            Record("보관 프로젝트·미선택 보호 및 삭제 목록 재로드", new { assets = reopened.Assets.Count });
+            Record("삭제 기록으로 재열기·중단 복구 시 클립 재등장 방지", new { clips = Editor(window).Project.Clips.Count });
         }
         finally
         {
