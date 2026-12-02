@@ -5,7 +5,7 @@
 use crate::{
     platform::{Frame, Target, encode_frame, read_frame, same_target},
     protocol::{Cancellation, HostResult},
-    scroll_motion::{self, Difference},
+    scroll_motion::{self, Anchor, Difference},
 };
 use std::{
     thread,
@@ -30,9 +30,12 @@ impl Drop for Cursor {
     }
 }
 
-// 확인된 Windows 창과 본문 이동 근거만 저장해 긴 캡처를 합성합니다.
-pub fn take(target: Target, cancel: &Cancellation) -> HostResult<(Vec<u8>, Option<String>)> {
-    let start = Instant::now();
+// 화면 수집 중단과 요청 취소를 분리하고 확보한 구간을 긴 PNG로 반환합니다.
+pub fn take(
+    target: Target,
+    cancel: &Cancellation,
+    stop: &Cancellation,
+) -> HostResult<(Vec<u8>, Option<String>)> {
     let mut saved = POINT::default();
     unsafe { GetCursorPos(&mut saved) }.map_err(crate::paths::windows_error)?;
     let _cursor = Cursor(saved);
@@ -58,7 +61,7 @@ pub fn take(target: Target, cancel: &Cancellation) -> HostResult<(Vec<u8>, Optio
     {
         return Err("SC-FOCUS · 스크롤 캡처 대상 창이 응답하지 않았습니다.".into());
     }
-    check_target(target, cancel)?;
+    check_target(target, cancel, stop)?;
     unsafe { SetCursorPos(target.point.x, target.point.y) }.map_err(crate::paths::windows_error)?;
     let content = crate::scroll_target::Content::resolve(target, cancel)?;
     let width = content.rect.width as usize;
@@ -66,83 +69,171 @@ pub fn take(target: Target, cancel: &Cancellation) -> HostResult<(Vec<u8>, Optio
     if width * height > MAX_FRAME_PIXELS || width < 2 || height < 4 {
         return Err("스크롤 캡처 영역 크기가 허용 범위를 벗어났습니다.".into());
     }
-    let mut previous = read_frame(content.rect, cancel)?;
+    let first = read_frame(content.rect, cancel)?;
+    let mut notches = 2;
+    let (result, mut reason) = collect_frames(first, cancel, |previous, body| {
+        content.revalidate(target, cancel)?;
+        send_wheel(target, cancel, stop, notches)?;
+        let started = Instant::now();
+        let step = sample_movement(
+            previous,
+            body,
+            cancel,
+            || started.elapsed(),
+            |delay| {
+                settle(target, cancel, stop, delay)?;
+                content.revalidate(target, cancel)?;
+                read_frame(content.rect, cancel)
+            },
+        )?;
+        if let Some(step) = &step {
+            if let Some(body_height) = scroll_motion::moving_height(&step.anchors, step.shift) {
+                notches = next_notches(notches, step.shift, body_height.min(height));
+            }
+        }
+        content.revalidate(target, cancel)?;
+        Ok(step)
+    })?;
+    let final_started = Instant::now();
+    let bytes = encode_frame(&result, cancel)?;
+    if final_started.elapsed() > Duration::from_secs(30) {
+        reason.get_or_insert_with(|| {
+            "PNG 생성에 시간이 걸렸지만 확보한 화면은 저장되었습니다.".into()
+        });
+    }
+    Ok((bytes, reason))
+}
+
+struct ScrollStep {
+    frame: Frame,
+    shift: usize,
+    anchors: Vec<Anchor>,
+}
+
+// 확인된 프레임만 원자적으로 합성하며 중단·이음 실패 시 마지막 완성 구간을 보존합니다.
+fn collect_frames(
+    mut previous: Frame,
+    cancel: &Cancellation,
+    mut next: impl FnMut(&Frame, &[Anchor]) -> HostResult<Option<ScrollStep>>,
+) -> HostResult<(Frame, Option<String>)> {
+    let start = Instant::now();
     let mut result = Frame {
-        width,
-        height,
+        width: previous.width,
+        height: previous.height,
         bgra: previous.bgra.clone(),
     };
     let mut accepted = 1;
     let mut body = Vec::new();
     let mut reason = None;
     while accepted < MAX_FRAMES {
-        let step = (|| -> HostResult<Option<Frame>> {
+        cancel.check()?;
+        let step = (|| -> HostResult<Option<ScrollStep>> {
             if start.elapsed() >= Duration::from_secs(180) {
                 return Err("SC-LIMIT · 스크롤 캡처 시간 제한을 초과했습니다.".into());
             }
-            content.revalidate(target, cancel)?;
-            send_wheel(target, cancel)?;
-            settle(target, cancel, Duration::from_millis(300))?;
-            let mut current = read_frame(content.rect, cancel)?;
-            let mut deadline = scroll_motion::deadline();
-            let mut difference =
-                scroll_motion::compare(&previous, &current, &body, cancel, deadline)?;
-            if !matches!(difference, Difference::Moved { .. }) {
-                let stationary = matches!(difference, Difference::Stationary);
-                settle(target, cancel, Duration::from_millis(150))?;
-                current = read_frame(content.rect, cancel)?;
-                deadline = scroll_motion::deadline();
-                difference = scroll_motion::compare(&previous, &current, &body, cancel, deadline)?;
-                if stationary && matches!(difference, Difference::Stationary) {
-                    if accepted != 1 {
-                        return Ok(None);
-                    }
+            let Some(step) = next(&previous, &body)? else {
+                if accepted == 1 {
                     return Err("SC-NOMOVE · 스크롤 이동 미확인 · 첫 화면만 촬영되었습니다.".into());
                 }
-            }
-            let Difference::Moved { shift, anchors } = difference else {
-                return Err(
-                    "SC-OVERLAP · 본문 이동을 검증하지 못해 확보한 화면까지만 촬영합니다.".into(),
-                );
+                return Ok(None);
             };
-            content.revalidate(target, cancel)?;
-            append(&mut result, &previous, &current, shift, cancel, deadline)?;
-            body = anchors;
-            Ok(Some(current))
+            append(
+                &mut result,
+                &previous,
+                &step.frame,
+                step.shift,
+                cancel,
+                scroll_motion::deadline(),
+            )?;
+            Ok(Some(step))
         })();
         match step {
-            Ok(Some(current)) => {
-                previous = current;
+            Ok(Some(step)) => {
+                previous = step.frame;
+                body = step.anchors;
                 accepted += 1;
             }
             Ok(None) => break,
             Err(error) => {
                 cancel.check()?;
-                if error.starts_with("SC-CANCEL") {
-                    return Err(error);
-                }
-                reason = Some(error);
+                reason = Some(if error.starts_with("SC-STOP") {
+                    "SC-STOP · 스크롤 캡처를 중단하고 확보한 화면까지 저장했습니다.".into()
+                } else {
+                    error
+                });
                 break;
             }
         }
     }
+    cancel.check()?;
     if accepted == MAX_FRAMES {
         reason = Some("SC-LIMIT · 최대 스크롤 캡처 프레임 수에 도달했습니다.".into());
     }
-    drop(previous);
-    let final_started = Instant::now();
-    let bytes = encode_frame(&result, cancel)?;
-    if final_started.elapsed() > Duration::from_secs(30) {
-        return Err("SC-STITCH-TIMEOUT · PNG 생성 시간 제한을 초과했습니다.".into());
-    }
-    Ok((bytes, reason))
+    Ok((result, reason))
 }
 
-// 전경·대상 프로세스·경계를 검사하고 Esc와 작업 취소를 같은 전이에서 확인합니다.
-fn check_target(target: Target, cancel: &Cancellation) -> HostResult<()> {
+// 짧게 표본을 읽고 동일한 본문 이동이 두 번 확인되면 고정 대기를 끝까지 하지 않습니다.
+fn sample_movement(
+    previous: &Frame,
+    body: &[Anchor],
+    cancel: &Cancellation,
+    mut elapsed: impl FnMut() -> Duration,
+    mut sample: impl FnMut(Duration) -> HostResult<Frame>,
+) -> HostResult<Option<ScrollStep>> {
+    let mut delay = Duration::from_millis(100);
+    let mut last_shift = None;
+    let mut stationary = false;
+    loop {
+        let frame = sample(delay)?;
+        let difference =
+            scroll_motion::compare(previous, &frame, body, cancel, scroll_motion::deadline())?;
+        match difference {
+            Difference::Moved { shift, anchors } => {
+                if last_shift == Some(shift) {
+                    return Ok(Some(ScrollStep {
+                        frame,
+                        shift,
+                        anchors,
+                    }));
+                }
+                last_shift = Some(shift);
+                stationary = false;
+            }
+            Difference::Stationary => {
+                if stationary && elapsed() >= Duration::from_millis(450) {
+                    return Ok(None);
+                }
+                last_shift = None;
+                stationary = true;
+            }
+            Difference::Uncertain => {
+                last_shift = None;
+                stationary = false;
+            }
+        }
+        if elapsed() >= Duration::from_secs(1) {
+            return Err(
+                "SC-OVERLAP · 본문 이동을 검증하지 못해 확보한 화면까지만 촬영합니다.".into(),
+            );
+        }
+        delay = Duration::from_millis(50);
+    }
+}
+
+// 실제로 움직인 본문 높이의 절반을 목표로 하되 한 번에 두 배까지만 늘려 겹침을 남깁니다.
+fn next_notches(current: u32, shift: usize, body_height: usize) -> u32 {
+    if shift == 0 {
+        return current;
+    }
+    ((u64::from(current) * body_height as u64 / 2 / shift as u64) as u32)
+        .clamp(1, (current * 2).min(8))
+}
+
+// 요청 취소는 폐기하고 Esc·중단 요청은 확보한 화면을 보존하며 전경·창 경계도 확인합니다.
+fn check_target(target: Target, cancel: &Cancellation, stop: &Cancellation) -> HostResult<()> {
     cancel.check()?;
-    if unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 {
-        return Err("SC-CANCEL · 스크롤 캡처가 취소되었습니다.".into());
+    if stop.is_cancelled() || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 {
+        return Err("SC-STOP · 스크롤 캡처를 중단했습니다.".into());
     }
     if unsafe { GetForegroundWindow() } != target.root {
         return Err("SC-FOCUS · 스크롤 캡처 대상이 전경에서 벗어났습니다.".into());
@@ -153,9 +244,14 @@ fn check_target(target: Target, cancel: &Cancellation) -> HostResult<()> {
     Ok(())
 }
 
-// 모디파이어가 눌리지 않고 선택한 창 아래에서만 기존 두 칸 휠을 보냅니다.
-fn send_wheel(target: Target, cancel: &Cancellation) -> HostResult<()> {
-    check_target(target, cancel)?;
+// 선택한 창에만 측정된 이동량에 맞춘 휠 입력을 보내고 중단 상태를 확인합니다.
+fn send_wheel(
+    target: Target,
+    cancel: &Cancellation,
+    stop: &Cancellation,
+    notches: u32,
+) -> HostResult<()> {
+    check_target(target, cancel, stop)?;
     if [VK_SHIFT, VK_CONTROL, VK_MENU]
         .into_iter()
         .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } < 0)
@@ -163,7 +259,7 @@ fn send_wheel(target: Target, cancel: &Cancellation) -> HostResult<()> {
         return Err("SC-INPUT · Ctrl, Shift 또는 Alt 키를 놓아주세요.".into());
     }
     unsafe { SetCursorPos(target.point.x, target.point.y) }.map_err(crate::paths::windows_error)?;
-    check_target(target, cancel)?;
+    check_target(target, cancel, stop)?;
     if crate::platform::root_window(unsafe { WindowFromPoint(target.point) }) != target.root {
         return Err("SC-TARGET · 스크롤 입력 지점이 대상 창과 달라졌습니다.".into());
     }
@@ -171,7 +267,7 @@ fn send_wheel(target: Target, cancel: &Cancellation) -> HostResult<()> {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                mouseData: (-240i32) as u32,
+                mouseData: (-(notches as i32) * WHEEL_DELTA as i32) as u32,
                 dwFlags: MOUSEEVENTF_WHEEL,
                 ..Default::default()
             },
@@ -183,14 +279,19 @@ fn send_wheel(target: Target, cancel: &Cancellation) -> HostResult<()> {
     Ok(())
 }
 
-// 고정 렌더 대기 중에도 전경과 취소를 검사합니다.
-fn settle(target: Target, cancel: &Cancellation, length: Duration) -> HostResult<()> {
+// 짧은 표본 대기 중에도 25ms 간격으로 전경·중단·취소를 확인합니다.
+fn settle(
+    target: Target,
+    cancel: &Cancellation,
+    stop: &Cancellation,
+    length: Duration,
+) -> HostResult<()> {
     let end = Instant::now() + length;
     while let Some(remaining) = end.checked_duration_since(Instant::now()) {
-        check_target(target, cancel)?;
+        check_target(target, cancel, stop)?;
         thread::sleep(remaining.min(Duration::from_millis(25)));
     }
-    check_target(target, cancel)
+    check_target(target, cancel, stop)
 }
 
 // 확정된 원본 본문 이동과 누적 화면을 대조한 뒤 기존 ShareX 행 범위만 추가합니다.
@@ -256,3 +357,6 @@ fn retained_footer(result: &Frame, current: &Frame, cancel: &Cancellation) -> Ho
     }
     Ok(footer.min(maximum))
 }
+
+#[cfg(test)]
+mod tests;

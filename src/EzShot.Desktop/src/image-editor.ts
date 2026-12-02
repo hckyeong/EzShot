@@ -201,7 +201,7 @@ class ImageEditor {
     await this.open(this.context.initial, false);
   }
 
-  // 선택한 캡처나 파일은 현재 편집을 보존한 다음 기존 창 안에서 다시 엽니다.
+  // 현재 편집을 보존해 캡처·파일을 열고 부분 캡처의 중단 이유도 상태줄에 표시합니다.
   private async open(initial: unknown, external: boolean): Promise<void> {
     const payload = initial && typeof initial === "object" ? initial as Record<string, unknown> : {};
     if (external && payload.path && this.state.id &&
@@ -215,6 +215,7 @@ class ImageEditor {
       this.captureSelection = this.state.id ? new Set([this.state.id]) : new Set();
       this.fit();
       this.requestFrame(true);
+      this.notify(typeof payload.captureNote === "string" ? payload.captureNote : "");
     });
     void this.refreshHistory();
   }

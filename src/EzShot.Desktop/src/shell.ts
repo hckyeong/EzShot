@@ -124,7 +124,7 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
     return { mode, ...selection, frozen: freeze };
   }
 
-  // 화면을 가리지 않게 숨긴 뒤 촬영하고 기록과 편집창에 같은 캡처 식별자를 전달합니다.
+  // 화면을 숨겨 촬영하고 중간에 마무리한 스크롤 결과도 기록과 편집창에 전달합니다.
   async function takeCapture(mode: Mode): Promise<void> {
     if (busy || recording || recordingBusy) return;
     busy = true;
@@ -136,7 +136,7 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
       if (!target) { status("캡처가 취소되었습니다."); return; }
       capturingScroll = mode === "scroll";
       if (capturingScroll) await invoke("recording_escape", { enabled: true }).catch(() => undefined);
-      status(mode === "scroll" ? "스크롤 캡처 중입니다. Esc로 취소할 수 있습니다." : "화면을 캡처하는 중입니다.");
+      status(mode === "scroll" ? "스크롤 캡처 중입니다. Esc를 누르면 현재까지 캡처한 화면을 보여줍니다." : "화면을 캡처하는 중입니다.");
       captured = await backend.call<CaptureResult>("capture.take", target);
       if (mode === "unit" && captured.rect) lastArea = captured.rect;
       status(captured.note ?? (captured.clipboardCopied
@@ -154,7 +154,7 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
       updateControls();
     }
     if (captured) {
-      try { await backend.openEditor("image", { id: captured.id }); }
+      try { await backend.openEditor("image", { id: captured.id, captureNote: captured.note }); }
       catch (error) { status(errorText(error)); }
     }
   }

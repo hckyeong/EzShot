@@ -382,8 +382,16 @@ impl Platform {
         )
     }
 
-    // 한 번에 하나의 캡처를 확정하고 원본 PNG를 공유 기록에 보존합니다.
+    // 스크롤 수집 중단을 요청 취소와 분리하고 완성된 PNG를 기록·편집창에 보존합니다.
     fn take(&self, args: &Value, cancel: &Cancellation) -> HostResult<Value> {
+        let mode = args["mode"]
+            .as_str()
+            .ok_or("요청에 필요한 캡처 방식이 없습니다.")?;
+        let stop = if mode == "scroll" {
+            Cancellation::new()
+        } else {
+            cancel.clone()
+        };
         {
             let mut pending = self
                 .active
@@ -392,12 +400,9 @@ impl Platform {
             if pending.is_some() {
                 return Err("다른 캡처가 진행 중입니다.".into());
             }
-            *pending = Some(cancel.clone());
+            *pending = Some(stop.clone());
         }
         let _active = Active(&self.active);
-        let mode = args["mode"]
-            .as_str()
-            .ok_or("요청에 필요한 캡처 방식이 없습니다.")?;
         let title = match mode {
             "area" => "직접 지정",
             "fixed" => "영역 캡처",
@@ -409,7 +414,7 @@ impl Platform {
         };
         let (rect, target) = self.bounds(args)?;
         let (bytes, mut note) = if let Some(target) = target.filter(|_| mode == "scroll") {
-            let result = crate::scroll::take(target, cancel);
+            let result = crate::scroll::take(target, cancel, &stop);
             *self
                 .diagnostic
                 .lock()

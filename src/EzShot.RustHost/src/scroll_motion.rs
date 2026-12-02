@@ -4,6 +4,8 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
+mod rows;
+
 const BANDS: usize = 8;
 const COLUMNS: usize = 12;
 const WIDTH: usize = 16;
@@ -22,7 +24,7 @@ pub enum Difference {
     Uncertain,
 }
 
-// 독립 원시 구간의 이동을 구하고 이전에 움직인 본문만 정지 근거로 이어받습니다.
+// 가로 구간별 연속 행의 합의로 본문 이동을 구하고 원본 블록과 이전 본문의 정지를 검증합니다.
 pub fn compare(
     previous: &Frame,
     current: &Frame,
@@ -30,9 +32,28 @@ pub fn compare(
     cancel: &Cancellation,
     deadline: Instant,
 ) -> HostResult<Difference> {
-    if current.width < WIDTH || current.height < HEIGHT * 2 {
+    check(cancel, deadline)?;
+    if current.width != previous.width
+        || current.height != previous.height
+        || current.width < WIDTH
+        || current.height < HEIGHT * 2
+        || current
+            .width
+            .checked_mul(current.height)
+            .and_then(|pixels| pixels.checked_mul(4))
+            != Some(current.bgra.len())
+        || previous.bgra.len() != current.bgra.len()
+    {
         return Ok(Difference::Uncertain);
     }
+    if previous.bgra == current.bgra {
+        return Ok(Difference::Stationary);
+    }
+    let preferred = match rows::displacement(previous, current, cancel, deadline)? {
+        rows::Evidence::Moved(shift) => Some(shift),
+        rows::Evidence::Ambiguous => return Ok(Difference::Uncertain),
+        rows::Evidence::Unavailable => None,
+    };
     let mut matches = Vec::with_capacity(BANDS * COLUMNS);
     let mut tracked = 0;
     let mut tracked_zero = 0;
@@ -43,7 +64,9 @@ pub fn compare(
     for anchor in select_anchors(previous, body, previous.height, cancel, deadline)? {
         check(cancel, deadline)?;
         tracked += usize::from(anchor.tracked);
-        let Some(shift) = find_displacement(previous, current, anchor, cancel, deadline)? else {
+        let Some(shift) =
+            find_displacement(previous, current, anchor, preferred, cancel, deadline)?
+        else {
             continue;
         };
         let band = (BANDS - 1).min((anchor.y - shift) * BANDS / (previous.height - shift));
@@ -108,6 +131,16 @@ pub fn compare(
         }
     }
     Ok(Difference::Uncertain)
+}
+
+// 이동을 지지한 본문 구간과 이동분으로 고정 UI를 제외한 높이를 보수적으로 추정합니다.
+pub fn moving_height(anchors: &[Anchor], shift: usize) -> Option<usize> {
+    let top = anchors.iter().map(|anchor| anchor.y).min()?;
+    let bottom = anchors.iter().map(|anchor| anchor.y).max()?;
+    bottom
+        .checked_sub(top)?
+        .checked_add(HEIGHT)?
+        .checked_add(shift)
 }
 
 // 본문 이동을 지지한 겹침 블록이 누적된 이미지의 같은 좌표에서도 맞는지 확인합니다.
@@ -233,14 +266,42 @@ fn vertical_information(frame: &Frame, x: usize, y: usize) -> usize {
     information
 }
 
-// 하나의 원본 블록에서 성긴 표본과 전체 표본이 모두 유일한 이동을 지지하는지 봅니다.
+// 연속 행에서 확인한 후보를 블록으로 검증하며 후보가 없으면 블록 자체의 유일한 이동을 찾습니다.
 fn find_displacement(
     previous: &Frame,
     current: &Frame,
     anchor: Anchor,
+    preferred: Option<usize>,
     cancel: &Cancellation,
     deadline: Instant,
 ) -> HostResult<Option<usize>> {
+    if let Some(shift) = preferred {
+        for value in [shift, 0] {
+            if value <= anchor.y
+                && patch(
+                    previous,
+                    current,
+                    anchor.x,
+                    anchor.y,
+                    anchor.y - value,
+                    true,
+                )
+                .is_some()
+                && patch(
+                    previous,
+                    current,
+                    anchor.x,
+                    anchor.y,
+                    anchor.y - value,
+                    false,
+                )
+                .is_some()
+            {
+                return Ok(Some(value));
+            }
+        }
+        return Ok(None);
+    }
     let mut best = f64::INFINITY;
     let mut runner = f64::INFINITY;
     let mut displacement = None;
