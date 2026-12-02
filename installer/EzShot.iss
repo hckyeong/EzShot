@@ -28,7 +28,7 @@ SetupIconFile=..\src\EzShot.App\Assets\AppIcon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 WizardStyle=modern
 CloseApplications=force
-CloseApplicationsFilter={#MyAppExeName}
+CloseApplicationsFilter={#MyAppExeName},EzShot.DesktopHost.exe
 RestartApplications=no
 
 [Languages]
@@ -82,9 +82,46 @@ Type: filesandordirs; Name: "{app}\tools\ffmpeg"
 Type: filesandordirs; Name: "{app}\licenses\ffmpeg"
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} 실행"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} 실행"; Flags: nowait runasoriginaluser skipifsilent
 
 [Code]
+// 현재 Windows 세션의 앱만 추가 종료 대상으로 찾습니다.
+function GetCurrentProcessId(): Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+// 다른 로그인 세션의 포터블 앱은 추가 종료 대상에서 제외합니다.
+function ProcessIdToSessionId(ProcessId: Cardinal; var SessionId: Cardinal): Boolean;
+  external 'ProcessIdToSessionId@kernel32.dll stdcall';
+
+// 설치 위치가 다른 실행본도 실제 파일 경로로 등록하고 종료 동의·처리는 Restart Manager에 맡깁니다.
+procedure RegisterExtraCloseApplicationsResources;
+var Locator, Services, Processes, Process: Variant;
+    Index: Integer; SessionId: Cardinal; AppPath, HostPath: String;
+begin
+  if not ProcessIdToSessionId(GetCurrentProcessId(), SessionId) then
+    RaiseException('실행 중인 EzShot의 Windows 세션을 확인하지 못했습니다.');
+  Locator := CreateOleObject('WbemScripting.SWbemLocator');
+  Services := Locator.ConnectServer('', 'root\CIMV2');
+  Processes := Services.ExecQuery('SELECT ExecutablePath, SessionId FROM Win32_Process WHERE Name=''EzShot.App.exe''');
+  for Index := 0 to Processes.Count - 1 do
+  begin
+    Process := Processes.ItemIndex(Index);
+    if Process.Properties_.Item('SessionId').Value = SessionId then
+    begin
+      if VarIsNull(Process.Properties_.Item('ExecutablePath').Value) then
+        RaiseException('실행 중인 EzShot의 경로를 확인하지 못했습니다. 앱을 종료한 뒤 다시 설치해 주세요.');
+      AppPath := Process.Properties_.Item('ExecutablePath').Value;
+      if (CompareText(ExtractFileName(AppPath), '{#MyAppExeName}') = 0) and FileExists(AppPath) then
+      begin
+        if not RegisterExtraCloseApplicationsResource(True, AppPath) then
+          RaiseException('실행 중인 EzShot을 설치 종료 대상에 등록하지 못했습니다.');
+        HostPath := AddBackslash(ExtractFileDir(AppPath)) + 'host\EzShot.DesktopHost.exe';
+        if FileExists(HostPath) and not RegisterExtraCloseApplicationsResource(True, HostPath) then
+          RaiseException('실행 중인 EzShot 백엔드를 설치 종료 대상에 등록하지 못했습니다.');
+      end;
+    end;
+  end;
+end;
+
 // 보호된 폴더 안에 고유 임시 파일을 원자적으로 예약합니다.
 function GetTempFileNameW(PathName, PrefixString: String; Unique: Cardinal; FileName: String): Cardinal;
   external 'GetTempFileNameW@kernel32.dll stdcall';

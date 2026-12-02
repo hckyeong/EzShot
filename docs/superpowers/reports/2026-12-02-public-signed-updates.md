@@ -14,7 +14,7 @@
 - HTTPS 인증서 검증을 유지하며 자산의 이동 대상은 `release-assets.githubusercontent.com`, `objects.githubusercontent.com`으로 한정한다. 다른 호스트·프로토콜·포트·인증 정보가 포함된 URL은 거절한다.
 - 내장 Minisign 공개키로 `ezshot-update.json` 원문 서명을 먼저 검증한다. 제품·저장소·플랫폼·릴리스 태그·크기·SHA-256·버전도 검사한다.
 - 현재보다 높은 정식 버전만 설치한다. 파일을 내려받아 해시를 검증한 뒤, 쓰기·삭제 금지 잠금을 잡고 다시 검사한 다음 기존 Inno 설치창을 연다.
-- 자동 설치나 앱 강제 종료를 추가하지 않았다. 설치창의 기존 미저장 작업 안내와 사용자 선택을 유지한다.
+- 설치창의 미저장 작업 안내와 종료 동의를 유지한다. v0.2.3부터 앱과 백엔드를 Restart Manager 종료 대상으로 등록하고, 대화형 설치가 성공하면 새 설치 경로의 앱을 원사용자 권한으로 자동 실행한다.
 - 앱에는 공개키만 포함한다. 개인키는 `artifacts/private/update-signing/ezshot-update.key`에 있으며 해당 폴더는 현재 사용자·SYSTEM·관리자만 접근하도록 제한했다. 개인키는 Git과 소스 묶음에서 제외한다.
 
 ## 공개 저장소 설정
@@ -52,3 +52,13 @@
 - [GitHub 릴리스 불변 설정](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
 - [GitHub 릴리스 자산 API](https://docs.github.com/en/rest/releases/assets)
 - [Minisign 검증 라이브러리](https://docs.rs/minisign-verify/latest/minisign_verify/)
+
+## v0.2.3 설치 종료·재실행 보완
+
+- 기존 설치기는 설치 대상 경로의 `EzShot.App.exe`만 종료 검사했다. 백엔드와 다른 경로에서 실행한 EzShot은 명시적 검사 대상에 없었고, 설치 후 실행도 완료 화면의 체크박스 선택에 의존했다.
+- 앱·백엔드를 모두 검사하며, 현재 Windows 세션에서 실행 중인 EzShot의 실제 경로도 Restart Manager에 추가 등록한다. 프로세스 이름만으로 강제 종료하지 않는다.
+- 설치 전에 취소하거나 종료를 거부하면 기존 앱을 유지한다. 동의 후 앱 종료 → 파일 교체 → 새 앱 자동 실행 순서다. 별도 무인 설치에서는 자동 실행하지 않는다.
+- 업데이트 파일의 서명·해시 검사와 쓰기·삭제 금지 잠금은 유지한다. 앱이 설치파일을 열자마자 자체 종료하는 방식은 사용하지 않는다.
+- 설치 완료 실행 체크박스를 없애고 원사용자 권한으로 실행한다. Restart Manager 자체 재실행은 비활성화하여 이전 경로 실행본이 다시 켜지는 일을 방지한다.
+- Inno Setup 컴파일과 설치 관련 회귀 검사 6건이 통과했다. 전체 패키징 검사 중 기존 포터블 스크립트의 줄바꿈 문자열 비교 1건은 실패했으며, 이번 수정 파일과 무관한 항목이라 변경하지 않았다.
+- 현재 사용자 앱을 종료하거나 실제 설치본을 교체하는 검사는 수행하지 않았다.

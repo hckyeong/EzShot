@@ -145,7 +145,7 @@ pub async fn update_check(window: WebviewWindow, app: AppHandle) -> Result<Statu
     .map_err(|_| "업데이트 확인 작업이 종료되었습니다.".to_string())?
 }
 
-// 사용자가 설치를 선택한 경우에만 검증된 설치파일을 받고 정상 설치창을 엽니다.
+// 검증된 설치창에 앱 종료·재실행을 맡기고 설치 전에 취소하면 현재 앱을 유지합니다.
 #[tauri::command]
 pub async fn update_install(window: WebviewWindow, app: AppHandle) -> Result<Status> {
     authorize(&window)?;
@@ -181,7 +181,7 @@ pub async fn update_install(window: WebviewWindow, app: AppHandle) -> Result<Sta
                 let _ = publish(
                     &app,
                     "installing",
-                    "열린 설치창에서 업데이트를 진행해 주세요.".into(),
+                    "설치창에서 진행하면 기존 EzShot을 종료하고 설치 후 새 버전을 자동 실행합니다.".into(),
                     None,
                 );
             },
@@ -190,7 +190,7 @@ pub async fn update_install(window: WebviewWindow, app: AppHandle) -> Result<Sta
             Ok(()) => publish(
                 &app,
                 "available",
-                "설치창을 닫았습니다. 설치를 마쳤다면 새 EzShot을 실행해 주세요.".into(),
+                "설치창을 닫았습니다. 업데이트를 다시 진행할 수 있습니다.".into(),
                 None,
             ),
             Err(error) => {

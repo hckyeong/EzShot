@@ -173,6 +173,7 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
+    // 설치 완료 실행은 원사용자 권한으로 자동 수행하고 한국어 안내를 유지합니다.
     public void Installer_Script_Uses_Readable_Korean_UI_Strings()
     {
         var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
@@ -181,7 +182,7 @@ public sealed class DeploymentPackagingTests
             @"Name: ""desktopicon""; Description: ""바탕화면 바로가기 만들기""; GroupDescription: ""추가 아이콘:""; Flags: unchecked",
             installer);
         Assert.Contains(
-            @"Filename: ""{app}\{#MyAppExeName}""; Description: ""{#MyAppName} 실행""; Flags: nowait postinstall skipifsilent",
+            @"Filename: ""{app}\{#MyAppExeName}""; Description: ""{#MyAppName} 실행""; Flags: nowait runasoriginaluser skipifsilent",
             installer);
     }
 
@@ -200,13 +201,13 @@ public sealed class DeploymentPackagingTests
     }
 
     [Fact]
-    // 설치 시작의 수동 종료 차단 없이 동의 후 자동 종료하며 거부와 제거 보호를 유지하는지 확인합니다.
+    // 다른 설치 경로와 백엔드까지 종료 대상으로 등록하고 동의·취소와 자동 실행을 확인합니다.
     public void Installer_Script_Confirms_CloseApplications_Without_Blocking_Setup_At_Startup()
     {
         var installer = File.ReadAllText(FindRepoFilePath("installer", "EzShot.iss"));
 
         Assert.Contains("CloseApplications=force", installer);
-        Assert.Contains("CloseApplicationsFilter={#MyAppExeName}", installer);
+        Assert.Contains("CloseApplicationsFilter={#MyAppExeName},EzShot.DesktopHost.exe", installer);
         Assert.DoesNotContain("AppMutex=", installer);
         Assert.Contains("ApplicationsFound=EzShot이 실행 중입니다. 종료하시겠습니까?", installer);
         Assert.Contains("CloseApplications=예, EzShot을 종료하고 설치합니다", installer);
@@ -222,6 +223,12 @@ public sealed class DeploymentPackagingTests
         Assert.Contains(@"CheckForMutexes('Local\EzShot.SingleInstance')", installer);
         Assert.Contains("SetupMessage(msgUninstallAppRunningError)", installer);
         Assert.Contains("RestartApplications=no", installer);
+        Assert.Contains("procedure RegisterExtraCloseApplicationsResources;", installer);
+        Assert.Contains("Process.Properties_.Item('SessionId').Value = SessionId", installer);
+        Assert.Contains("RegisterExtraCloseApplicationsResource(True, AppPath)", installer);
+        Assert.Contains("RegisterExtraCloseApplicationsResource(True, HostPath)", installer);
+        Assert.Contains("Flags: nowait runasoriginaluser skipifsilent", installer);
+        Assert.DoesNotContain("Flags: nowait postinstall", installer);
         Assert.DoesNotContain("StopEzShotProcessForSetup", installer);
         Assert.DoesNotContain("RunTaskKill", installer);
         Assert.DoesNotContain("taskkill.exe", installer);
