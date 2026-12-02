@@ -1,0 +1,13 @@
+# 현재 배포하는 제품의 언어 구성이 드러나도록 보관 중인 .NET 구현은 통계에서만 제외합니다.
+src/EzShot.App/** linguist-detectable=false
+src/EzShot.Core/** linguist-detectable=false
+src/EzShot.Infrastructure/** linguist-detectable=false
+src/EzShot.ImageEditing.ShareX/** linguist-detectable=false
+src/EzShot.NativeBridge/** linguist-detectable=false
+src/EzShot.DesktopHost/** linguist-detectable=false
+
+# 이전 구현과의 비교에 사용하는 C# 검사는 보존하되 제품 언어 통계에 포함하지 않습니다.
+tests/**/*.cs linguist-detectable=false
+
+# 원본을 보관하는 외부 오픈소스는 제품 자체의 언어 통계와 구분합니다.
+third_party/** linguist-vendored=true
