@@ -26,6 +26,7 @@ public sealed partial class ImageEditorWindow
     // 공통 숫자 입력의 드래그와 실제 효과 목록·기본 선택 도구를 초기화합니다.
     private void InitializeEditorUi()
     {
+        RestoreImagePreferences();
         NumberBoxDragBehavior.Attach(ThicknessNumberBox);
         NumberBoxDragBehavior.Attach(TextSizeNumberBox);
         AttachAnnotationOptionInput(ThicknessNumberBox);
@@ -318,7 +319,7 @@ public sealed partial class ImageEditorWindow
             if (double.IsFinite(args.NewValue))
             {
                 BeginAnnotationOptionInput(input);
-                SetEditorOption(key, args.NewValue);
+                SetUserEditorOption(key, args.NewValue);
             }
         };
         SetEditorOption(key, input.Value);
@@ -337,7 +338,7 @@ public sealed partial class ImageEditorWindow
             Text = _uiPropertyValues.TryGetValue(key, out var saved) && saved is string text ? text : initialValue
         };
         AutomationProperties.SetName(input, label);
-        input.TextChanged += (_, _) => SetEditorOption(key, input.Text);
+        input.TextChanged += (_, _) => SetUserEditorOption(key, input.Text);
         SetEditorOption(key, input.Text);
         AddUiPropertyControl(label, input);
     }
@@ -356,7 +357,7 @@ public sealed partial class ImageEditorWindow
             if (input.SelectedItem is string selected)
             {
                 BeginAnnotationOptionInput(input);
-                SetEditorOption(key, selected);
+                SetUserEditorOption(key, selected);
             }
         };
         RegisterEditorSelectionComboBox(input);
@@ -383,7 +384,7 @@ public sealed partial class ImageEditorWindow
             BeginAnnotationOptionInput(button);
             var changed = args.NewColor;
             var html = $"#{changed.A:X2}{changed.R:X2}{changed.G:X2}{changed.B:X2}";
-            SetEditorOption(key, html);
+            SetUserEditorOption(key, html);
             button.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(changed);
         };
         SetEditorOption(key, value);
@@ -649,9 +650,10 @@ public sealed partial class ImageEditorWindow
         UpdateEditorUiImageState();
     }
 
-    // 입력·팝업을 우선하고 영역 삭제·복사·붙여넣기와 기존 Esc 종료 및 편집 명령을 처리합니다.
+    // 외부 열기 알림 중 편집 단축키를 막고 입력·팝업·영역 편집과 기존 Esc 종료를 처리합니다.
     private async void EditorUiRoot_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (_historyNativeDragActive || _externalFileOpening) return;
         if (HandleEyedropperKey(e)) return;
         EditorModifierKeyChanged(sender, e);
         if (e.Handled && e.Key is VirtualKey.Shift or VirtualKey.Menu or VirtualKey.LeftShift or VirtualKey.RightShift or VirtualKey.LeftMenu or VirtualKey.RightMenu) return;
@@ -715,7 +717,20 @@ public sealed partial class ImageEditorWindow
             return;
         }
 
-        if (e.Key == VirtualKey.Delete && IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView))
+        if (IsControlPressed() && e.Key == VirtualKey.C && IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView))
+        {
+            e.Handled = true;
+            await CopySelectedCapturesToAsync(CaptureTransferData.CopyAsync);
+        }
+        else if (IsControlPressed() && e.Key == VirtualKey.A && IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView))
+        {
+            e.Handled = true;
+            _isHistorySelectionInternal = true;
+            try { RecentCaptureListView.SelectAll(); }
+            finally { _isHistorySelectionInternal = false; }
+            UpdateHistorySelectionActions();
+        }
+        else if (e.Key == VirtualKey.Delete && IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView))
         {
             e.Handled = true;
             await DeleteSelectedHistoryItemsAsync();
@@ -738,7 +753,7 @@ public sealed partial class ImageEditorWindow
             if (e.Key == VirtualKey.Z) _session?.Undo(); else _session?.Redo();
         }
         else if (IsControlPressed() && e.Key == VirtualKey.D) { e.Handled = true; CancelPointerInteraction(); _session?.DuplicateSelected(); }
-        else if (IsControlPressed() && e.Key == VirtualKey.V) { e.Handled = true; await PasteImageFromAsync(AppServices.Clipboard.ReadImageAsync); }
+        else if (IsControlPressed() && e.Key == VirtualKey.V) { e.Handled = true; await PasteImagesFromAsync(AppServices.Clipboard.ReadImagesAsync); }
         else if (e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down && !_pointerActive && !_dropActive && !IsEventSourceWithinElement(e.OriginalSource, RecentCaptureListView) && _session?.Core.SelectedAnnotation is not null)
         {
             var step = (GetAsyncKeyState(0x10) & KeyStatePressed) != 0 ? 10 : 1;

@@ -16,12 +16,14 @@ public sealed partial class VideoEditorWindow
     private double _preferredTimelineHeight = 252;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _windowFitTimer;
 
-    // 미리보기 아래 손잡이를 끌면 두 패널 사이에서만 높이를 재분배합니다.
+    // 두 패널의 높이를 재분배하고 다음 편집창에 사용할 높이를 병합 저장한다.
     private void PanelDivider_DragDelta(object sender, DragDeltaEventArgs e)
     {
         if (_closed || EditorRoot.XamlRoot is null || !double.IsFinite(e.VerticalChange)) return;
         _preferredTimelineHeight = Math.Clamp(TimelineRow.Height.Value - e.VerticalChange, TimelineRow.MinHeight, TimelineRow.MaxHeight);
         UpdateVideoLayout();
+        var height = _preferredTimelineHeight;
+        if (_rememberPreferences) EzShot.App.Services.AppServices.ChangePreferences(p => p with { TimelineHeight = height });
     }
 
     // 최초 배치에서 DPI와 작업 영역을 반영하고 이후 화면 변경 알림을 연결합니다.
@@ -120,8 +122,9 @@ public sealed partial class VideoEditorWindow
                 presenter.PreferredMinimumHeight = minimumHeight;
                 if ((initialize || changedScreen) && presenter.State == OverlappedPresenterState.Restored)
                 {
-                    var desiredWidth = initialize ? Math.Max(AppWindow.Size.Width, (int)Math.Ceiling(1120 * scale) + frameWidth) : AppWindow.Size.Width;
-                    var desiredHeight = initialize ? Math.Max(AppWindow.Size.Height, (int)Math.Ceiling(780 * scale) + frameHeight) : AppWindow.Size.Height;
+                    var useDefault = initialize && _windowState?.Restored != true;
+                    var desiredWidth = useDefault ? Math.Max(AppWindow.Size.Width, (int)Math.Ceiling(1120 * scale) + frameWidth) : AppWindow.Size.Width;
+                    var desiredHeight = useDefault ? Math.Max(AppWindow.Size.Height, (int)Math.Ceiling(780 * scale) + frameHeight) : AppWindow.Size.Height;
                     var width = Math.Clamp(desiredWidth, minimumWidth, maximumWidth);
                     var height = Math.Clamp(desiredHeight, minimumHeight, maximumHeight);
                     var x = Math.Clamp(AppWindow.Position.X, work.X + 16, work.X + Math.Max(16, work.Width - width - 16));

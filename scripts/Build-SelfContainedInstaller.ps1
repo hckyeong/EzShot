@@ -2,10 +2,11 @@
     [string] $Configuration = 'Release',
     [string] $RuntimeIdentifier = 'win-x64',
     [string] $PublishProfile = 'win-x64-portable',
-    [string] $FfmpegPath = 'third_party\ffmpeg\bin\ffmpeg.exe',
-    [string] $LicenseDirectory = 'third_party\ffmpeg\licenses',
     [string] $InnoCompilerPath = '',
-    [string] $WindowsSdkPath = ''
+    [string] $WindowsSdkPath = '',
+    [switch] $IncludeShellExtension,
+    [string] $ShellCertificateThumbprint = '',
+    [string] $ShellVersion = '0.1.0.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,9 +59,7 @@ $portableBuildArguments = @(
     '-File', 'scripts\Build-PortableFolder.ps1',
     '-Configuration', $Configuration,
     '-RuntimeIdentifier', $RuntimeIdentifier,
-    '-PublishProfile', $PublishProfile,
-    '-FfmpegPath', $FfmpegPath,
-    '-LicenseDirectory', $LicenseDirectory
+    '-PublishProfile', $PublishProfile
 )
 
 if (-not [string]::IsNullOrWhiteSpace($WindowsSdkPath)) {
@@ -77,15 +76,22 @@ if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'EzShot.App.
     throw "Portable publish output is missing EzShot.App.exe: $publishOutputDirectory"
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'tools\ffmpeg\ffmpeg.exe') -PathType Leaf)) {
-    throw "Portable publish output is missing bundled FFmpeg: $publishOutputDirectory"
+if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'ezshot_native.dll') -PathType Leaf)) {
+    throw "Portable publish output is missing Rust backend: $publishOutputDirectory"
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'licenses\ffmpeg') -PathType Container)) {
-    throw "Portable publish output is missing FFmpeg license directory: $publishOutputDirectory"
+if (-not (Test-Path -LiteralPath (Join-Path $publishOutputDirectory 'licenses\rust') -PathType Container)) {
+    throw "Portable publish output is missing Rust license directory: $publishOutputDirectory"
 }
 
-& $resolvedInnoCompilerPath 'installer\EzShot.iss'
+# 선택한 경우에만 신뢰 서명 셸 패키지를 별도로 빌드합니다.
+$innoArguments = @('installer\EzShot.iss')
+if ($IncludeShellExtension) {
+    & powershell -NoProfile -File scripts\Build-ShellExtension.ps1 -CertificateThumbprint $ShellCertificateThumbprint -Version $ShellVersion
+    if ($LASTEXITCODE) { throw '서명된 탐색기 패키지를 준비하지 못했습니다.' }
+    $innoArguments += '/DIncludeShellExtension'
+}
+& $resolvedInnoCompilerPath @innoArguments
 
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compiler failed with exit code $LASTEXITCODE"

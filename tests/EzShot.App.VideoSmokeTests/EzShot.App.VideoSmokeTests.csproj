@@ -14,7 +14,13 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260529003" />
+    <!-- 화면에 필요한 동일 버전 구성요소만 참조하여 AI·ML 실행 파일의 자동 포함을 방지합니다. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Base" Version="1.8.251216001" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.8.260527000" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="1.8.260525001" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.8.260528001" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="1.8.25122902" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.20250829.1" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
     <Reference Include="EzShot.App"><HintPath>$(ProductDir)/EzShot.App.dll</HintPath></Reference>
     <Reference Include="EzShot.Core"><HintPath>$(ProductDir)/EzShot.Core.dll</HintPath></Reference>

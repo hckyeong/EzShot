@@ -1,27 +1,11 @@
 using EzShot.Core.Capture;
+using EzShot.NativeBridge;
 
 namespace EzShot.Core.Recording;
 
 public static class RealtimeRecordingBitratePolicy
 {
-    private const int MinimumBitrate = 4_000_000;
-    private const int MaximumBitrate = 50_000_000;
-
-    public static int RecommendVideoBitrateBitsPerSecond(ScreenRect sourceRect, int frameRate)
-    {
-        if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(sourceRect), "녹화 영역 크기는 0보다 커야 합니다.");
-        }
-
-        if (frameRate <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(frameRate), "FPS는 0보다 커야 합니다.");
-        }
-
-        var pixelsPerSecond = (double)sourceRect.Width * sourceRect.Height * frameRate;
-        var recommended = (int)Math.Round(pixelsPerSecond * 0.14d, MidpointRounding.AwayFromZero);
-
-        return Math.Clamp(recommended, MinimumBitrate, MaximumBitrate);
-    }
+    // 화면 크기와 FPS를 Rust의 기존 녹화 비트레이트 규칙에 전달합니다.
+    public static int RecommendVideoBitrateBitsPerSecond(ScreenRect sourceRect, int frameRate) =>
+        (int)NativeRecordingPolicy.Scalar(4, sourceRect.Width, sourceRect.Height, frameRate);
 }

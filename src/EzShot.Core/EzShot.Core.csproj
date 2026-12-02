@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\EzShot.NativeBridge\EzShot.NativeBridge.csproj" />
     <InternalsVisibleTo Include="EzShot.Core.Tests" />
     <InternalsVisibleTo Include="EzShot.ScrollTarget.Tests" />
   </ItemGroup>

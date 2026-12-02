@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\EzShot.Infrastructure\EzShot.Infrastructure.csproj" />
+    <Compile Include="..\EzShot.Core.Tests\Reference\Recording\*.cs" Link="Reference\Recording\%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

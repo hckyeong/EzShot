@@ -14,6 +14,18 @@ using Windows.Foundation;
 
 internal sealed partial class VideoSmokeApplication
 {
+    // 실제 제품 창에서 영상 하나를 배치해 자르기 토글·표시·저장·픽셀을 집중 검사합니다.
+    private static async Task CropOnlyAsync(EzShot.Core.VideoLibrary.VideoAsset[] assets)
+    {
+        var window = await OpenAsync();
+        try
+        {
+            await RequestAsync(window, "insert", assets[0].Id, TimeSpan.Zero, 1);
+            await VideoCropChecksAsync(window);
+        }
+        finally { window.Close(); }
+    }
+
     // 숨김 편집창에서 자르기 모드·고정 프레임·저장·복원 및 일반 크기 조절 복귀를 확인합니다.
     private static async Task VideoCropChecksAsync(VideoEditorWindow window)
     {

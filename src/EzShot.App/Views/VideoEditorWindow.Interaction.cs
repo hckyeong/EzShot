@@ -108,7 +108,7 @@ public sealed partial class VideoEditorWindow
                 leases.Add(_library.AcquireLease(asset.Id));
                 await GetDisplaySizeAsync(asset); token.ThrowIfCancellationRequested();
             }
-            _interactionSources ??= new(AppServices.FfmpegPath!, _previewMemoryController);
+            _interactionSources ??= new(_previewMemoryController);
             session.Sources = await _interactionSources.AcquireAsync(session.Basis, assets,
                 new Dictionary<Guid, (double Width, double Height)>(_displaySizes), session.ScaleX, session.ScaleY, token);
             await ReserveInteractionAsync(session, project);

@@ -1,3 +1,5 @@
+using EzShot.NativeBridge;
+
 namespace EzShot.Core.VideoEditing;
 
 public sealed partial class VideoTimelineEditor
@@ -6,7 +8,7 @@ public sealed partial class VideoTimelineEditor
     public bool SetClipsPlaybackSpeed(IEnumerable<Guid> clipIds, double speed)
     {
         if (!double.IsFinite(speed) || speed <= 0) throw new ArgumentException("배속은 유한한 양수여야 합니다.", nameof(speed));
-        return SetSelectionSpeeds(clipIds, _ => speed);
+        return SetSelectionSpeeds(clipIds, speed, EzShot.NativeBridge.NativeTimelineSpeedKind.SelectionSpeed);
     }
 
     // 선택 영상 각각의 출력 길이에 전체 배속을 반영하여 배속을 역산한다.
@@ -14,131 +16,68 @@ public sealed partial class VideoTimelineEditor
     {
         if (!double.IsFinite(seconds) || seconds <= 0 || seconds > TimeSpan.MaxValue.TotalSeconds)
             throw new ArgumentException("목표 길이는 표현 가능한 양수여야 합니다.", nameof(seconds));
-        return SetSelectionSpeeds(clipIds, clip => (clip.SourceOut - clip.SourceIn).TotalSeconds / seconds / project.Settings.PlaybackSpeed);
+        return SetSelectionSpeeds(clipIds, seconds, EzShot.NativeBridge.NativeTimelineSpeedKind.SelectionDuration);
     }
 
-    // 원래 시작 순서로 길이 차이를 누적한 뒤 전체 결과를 한 번만 저장한다.
-    private bool SetSelectionSpeeds(IEnumerable<Guid> clipIds, Func<VideoTimelineClip, double> getSpeed)
+    // 선택·시간 정보를 전달하고 Rust가 계산한 배속과 후속 이동을 한 번에 저장합니다.
+    private bool SetSelectionSpeeds(IEnumerable<Guid> clipIds, double value, EzShot.NativeBridge.NativeTimelineSpeedKind kind)
     {
         var ids = ValidateSelectionIds(clipIds, project.Clips.Select(c => c.Id));
-        var replacements = new Dictionary<Guid, VideoTimelineClip>();
-        foreach (var track in project.Clips.GroupBy(c => c.TrackId))
-        {
-            decimal shift = 0;
-            foreach (var clip in track.OrderBy(c => c.Start).ThenBy(c => c.Id))
-            {
-                var changed = ids.Contains(clip.Id) ? clip with { PlaybackSpeed = getSpeed(clip) } : clip;
-                _ = VideoTimelineLayout.GetEffectiveSpeed(project, changed);
-                replacements.Add(clip.Id, changed with { Start = SelectionTime(clip.Start.Ticks + shift) });
-                shift += (decimal)VideoTimelineLayout.GetClipBaseDuration(changed).Ticks - VideoTimelineLayout.GetClipBaseDuration(clip).Ticks;
-            }
-        }
-        return Commit(Copy(clips: project.Clips.Select(c => replacements[c.Id]).ToArray()));
+        var result = EzShot.NativeBridge.NativeTimelineEdit.Speeds(VideoNativeTimeline.EditItems(project.Clips), ids.ToArray(),
+            VideoNativeTimeline.Settings(project.Settings), value, kind);
+        return Commit(Copy(clips: VideoNativeTimeline.Apply(project.Clips, result)));
     }
 
-    // 선택한 영상과 효과의 내부 구간만 분할하고 새 오른쪽 식별자는 결과 프로젝트에 제공한다.
+    // 영상·효과의 컷 판정과 후속 보정을 Rust에서 계산하고 한 번에 저장합니다.
     public bool SplitSelection(IEnumerable<Guid> clipIds, IEnumerable<Guid> effectIds, TimeSpan time)
     {
         var ids = ValidateSelectionIds(clipIds, project.Clips.Select(c => c.Id));
         var effectIdsSet = ValidateSelectionIds(effectIds, project.Effects.Select(e => e.Id));
         if (time < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(time));
-        var target = ids.Count == 0 ? TimeSpan.Zero : Position(time, quantize: false);
-        var replacements = new Dictionary<Guid, VideoTimelineClip[]>();
-        foreach (var track in project.Clips.GroupBy(c => c.TrackId))
-        {
-            decimal shift = 0;
-            foreach (var clip in track.OrderBy(c => c.Start).ThenBy(c => c.Id))
-            {
-                var moved = clip with { Start = SelectionTime(clip.Start.Ticks + shift) };
-                var baseOffset = (decimal)target.Ticks - clip.Start.Ticks;
-                var length = (clip.SourceOut - clip.SourceIn).Ticks;
-                if (!ids.Contains(clip.Id) || baseOffset <= 0 || baseOffset >= VideoTimelineLayout.GetClipBaseDuration(clip).Ticks)
-                { replacements.Add(clip.Id, [moved]); continue; }
-                long offset;
-                try { offset = checked((long)decimal.Round(baseOffset * (decimal)clip.PlaybackSpeed)); }
-                catch (OverflowException ex) { throw new ArgumentException("분할 시간이 표현 범위를 벗어납니다.", ex); }
-                var speed = VideoTimelineLayout.GetEffectiveSpeed(project, clip);
-                if (offset <= 0 || offset >= length || !HasFrame(offset, project.Settings, speed) || !HasFrame(length - offset, project.Settings, speed))
-                { replacements.Add(clip.Id, [moved]); continue; }
-                var left = moved with { SourceOut = clip.SourceIn + TimeSpan.FromTicks(offset) };
-                var leftDuration = VideoTimelineLayout.GetClipBaseDuration(left);
-                var right = moved with { Id = Guid.NewGuid(), SourceIn = left.SourceOut,
-                    Start = SelectionTime((decimal)moved.Start.Ticks + leftDuration.Ticks) };
-                replacements.Add(clip.Id, [left, right]);
-                shift += (decimal)leftDuration.Ticks + VideoTimelineLayout.GetClipBaseDuration(right).Ticks - VideoTimelineLayout.GetClipBaseDuration(clip).Ticks;
-            }
-        }
-        var effects = new List<VideoEffect>();
-        foreach (var effect in project.Effects)
-        {
-            if (!effectIdsSet.Contains(effect.Id) || time <= effect.Start || time >= effect.End ||
-                !HasFrame((time - effect.Start).Ticks, project.Settings, 1) || !HasFrame((effect.End - time).Ticks, project.Settings, 1))
-            { effects.Add(effect); continue; }
-            effects.Add(effect with { End = time });
-            effects.Add(effect with { Id = Guid.NewGuid(), Start = time });
-        }
-        return Commit(Copy(clips: project.Clips.SelectMany(c => replacements[c.Id]).ToArray(), effects: effects));
+        var target = ids.Length == 0 ? TimeSpan.Zero : Position(time, quantize: false);
+        var values = EzShot.NativeBridge.NativeTimelineEdit.Split(VideoNativeTimeline.EditItems(project.Clips), ids.ToArray(),
+            VideoNativeTimeline.Settings(project.Settings), target.Ticks, single: false);
+        var split = NativeTimelineSelection.SplitEffects(VideoNativeTimeline.EffectItems(project.Effects), effectIdsSet,
+            VideoNativeTimeline.Settings(project.Settings), time.Ticks);
+        return Commit(Copy(clips: VideoNativeTimeline.ApplySplit(project.Clips, values), effects: VideoNativeTimeline.ApplyEffectSplit(project.Effects, split, time)));
     }
 
-    // 선택 전체를 같은 출력 시간만큼 이동하고 같은 종류의 기존 트랙 사이에서 상대 이동한다.
+    // Rust가 계산한 복수 이동과 배치 분리·빈 트랙 정리를 기존 모델에 연결합니다.
     public bool MoveSelection(IEnumerable<Guid> clipIds, IEnumerable<Guid> effectIds, TimeSpan outputDelta, int compatibleTrackOffset = 0)
     {
         var ids = ValidateSelectionIds(clipIds, project.Clips.Select(c => c.Id));
         var effectSet = ValidateSelectionIds(effectIds, project.Effects.Select(e => e.Id));
-        if (ids.Count == 0 && effectSet.Count == 0 || outputDelta == TimeSpan.Zero && compatibleTrackOffset == 0) return false;
-        if (compatibleTrackOffset != 0 && ids.Count > 0 && effectSet.Count > 0)
-            throw new ArgumentException("영상과 효과를 함께 선택한 경우 수평으로만 이동할 수 있습니다.");
-        decimal delta;
-        try { delta = decimal.Round((decimal)outputDelta.Ticks * (decimal)project.Settings.PlaybackSpeed); }
-        catch (OverflowException ex) { throw new ArgumentException("이동 시간이 표현 범위를 벗어납니다.", ex); }
+        var result = NativeTimelineSelection.Move(VideoNativeTimeline.SelectionItems(project.Clips), VideoNativeTimeline.EffectItems(project.Effects),
+            project.Tracks.Select(t => t.Id).ToArray(), project.EffectTracks.Select(t => t.Id).ToArray(), ids, effectSet,
+            project.Settings.PlaybackSpeed, outputDelta.Ticks, compatibleTrackOffset);
+        if (result is null) return false;
         var placements = project.Placements.ToList();
-        var sourceTracks = project.Clips.Where(c => ids.Contains(c.Id)).Select(c => c.TrackId).ToHashSet();
-        var sourceEffectTracks = project.Effects.Where(e => effectSet.Contains(e.Id)).Select(e => e.TrackId).ToHashSet();
-        var clips = project.Clips.Select(c =>
+        var placementModels = project.Placements.ToDictionary(p => p.Id);
+        var clips = project.Clips.Select((c, index) =>
         {
-            if (!ids.Contains(c.Id)) return c;
-            var track = SelectionTrack(project.Tracks.Select(t => t.Id).ToArray(), c.TrackId, compatibleTrackOffset);
+            var moved = result.Clips[index];
             var placementId = c.PlacementId;
-            if (track != c.TrackId && project.Clips.Any(other => other.Id != c.Id && other.PlacementId == c.PlacementId))
+            if (moved.DuplicatePlacement != 0)
             {
-                var placement = project.Placements.First(p => p.Id == c.PlacementId) with { Id = Guid.NewGuid() };
+                var placement = placementModels[c.PlacementId] with { Id = Guid.NewGuid() };
                 placements.Add(placement);
                 placementId = placement.Id;
             }
-            return c with { Start = SelectionTime(c.Start.Ticks + delta), TrackId = track, PlacementId = placementId };
+            return c with { Start = TimeSpan.FromTicks(moved.Start), TrackId = moved.Track, PlacementId = placementId };
         }).ToArray();
-        var effects = project.Effects.Select(e => !effectSet.Contains(e.Id) ? e : e with
+        var effects = project.Effects.Select((e, index) => e with
         {
-            Start = SelectionTime((decimal)e.Start.Ticks + outputDelta.Ticks),
-            End = SelectionTime((decimal)e.End.Ticks + outputDelta.Ticks),
-            TrackId = SelectionTrack(project.EffectTracks.Select(t => t.Id).ToArray(), e.TrackId, compatibleTrackOffset)
+            Start = TimeSpan.FromTicks(result.Effects[index].Start), End = TimeSpan.FromTicks(result.Effects[index].End), TrackId = result.Effects[index].Track
         }).ToArray();
         return Commit(Copy(clips: clips, effects: effects, placements: placements,
-            tracks: project.Tracks.Where(t => !sourceTracks.Contains(t.Id) || clips.Any(c => c.TrackId == t.Id)).ToArray(),
-            effectTracks: project.EffectTracks.Where(t => !sourceEffectTracks.Contains(t.Id) || effects.Any(e => e.TrackId == t.Id)).ToArray()));
+            tracks: project.Tracks.Where((t, index) => result.Tracks[index] != 0).ToArray(),
+            effectTracks: project.EffectTracks.Where((t, index) => result.EffectTracks[index] != 0).ToArray()));
     }
 
-    // 선택 식별자를 중복 없이 정리하고 사라진 참조는 편집 전에 거부한다.
-    private static HashSet<Guid> ValidateSelectionIds(IEnumerable<Guid> ids, IEnumerable<Guid> available)
+    // 공개 널 계약을 유지하고 선택 참조의 검사·중복 제거는 Rust에 맡깁니다.
+    private static Guid[] ValidateSelectionIds(IEnumerable<Guid> ids, IEnumerable<Guid> available)
     {
         ArgumentNullException.ThrowIfNull(ids);
-        var selected = ids.ToHashSet();
-        if (!selected.IsSubsetOf(available.ToHashSet())) throw new ArgumentException("선택한 항목을 찾을 수 없습니다.", nameof(ids));
-        return selected;
-    }
-
-    // 음수와 오버플로를 검사한 기본 시간을 생성한다.
-    private static TimeSpan SelectionTime(decimal ticks)
-    {
-        if (ticks < 0 || ticks > long.MaxValue) throw new ArgumentException("편집 시간이 표현 범위를 벗어납니다.");
-        return TimeSpan.FromTicks((long)ticks);
-    }
-
-    // 기존 호환 트랙의 상대 인덱스를 검사하여 대상 트랙을 반환한다.
-    private static Guid SelectionTrack(Guid[] tracks, Guid current, int offset)
-    {
-        var index = (long)Array.IndexOf(tracks, current) + offset;
-        if (index < 0 || index >= tracks.Length) throw new ArgumentException("이동할 호환 트랙이 없습니다.");
-        return tracks[(int)index];
+        return NativeTimelineSelection.Validate(ids.ToArray(), available.ToArray());
     }
 }

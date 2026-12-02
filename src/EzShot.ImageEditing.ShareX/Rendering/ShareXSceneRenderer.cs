@@ -1,6 +1,7 @@
 // ShareX.ImageEditor, Copyright (c) 2007-2026 ShareX Team.
 // GPL-2.0-or-later; 원본 라이선스는 third_party/sharex-image-editor/LICENSE을 참조하세요.
 // 고정 원본 651b1d8de4bc1f874790870560314670cd038684의 표시 규칙을 Skia로 이식했습니다.
+using EzShot.ImageEditing.ShareX.Annotations;
 using ShareX.ImageEditor.Core.Annotations;
 using SkiaSharp;
 
@@ -35,7 +36,7 @@ public static partial class ShareXSceneRenderer
         }
     }
 
-    /// <summary>회전과 그림자를 격리하고 각 원본 주석의 실제 콘텐츠를 그립니다.</summary>
+    /// <summary>회전과 그림자를 격리하고 편집 주석 및 확정된 픽셀의 실제 콘텐츠를 그립니다.</summary>
     private static void DrawAnnotation(SKCanvas canvas, SKBitmap source, Annotation annotation)
     {
         int restore = canvas.Save();
@@ -73,6 +74,10 @@ public static partial class ShareXSceneRenderer
                 case TextAnnotation text: DrawTextAnnotation(canvas, text); break;
                 case SpeechBalloonAnnotation balloon: DrawBalloon(canvas, balloon); break;
                 case BaseEffectAnnotation effect: DrawEffect(canvas, source, effect); break;
+                case RasterizedDrawingAnnotation raster:
+                    using (var rasterImage = SKImage.FromBitmap(raster.Bitmap))
+                        canvas.DrawImage(rasterImage, bounds, new SKSamplingOptions(SKFilterMode.Nearest));
+                    break;
                 case ImageAnnotation image:
                     if (image.ImageBitmap == null) throw new InvalidOperationException("이미지 주석의 비트맵이 준비되지 않았습니다.");
                     using (var bitmapImage = SKImage.FromBitmap(image.ImageBitmap))

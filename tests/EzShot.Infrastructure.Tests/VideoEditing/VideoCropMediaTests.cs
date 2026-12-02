@@ -1,3 +1,4 @@
+using EzShot.Infrastructure.Tests.Reference;
 using System.Diagnostics;
 using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
@@ -26,11 +27,11 @@ public sealed class VideoCropMediaTests
             editor.Insert(asset.Id, asset.Duration, TimeSpan.Zero, 64, 32, 0, 0);
             var placement = editor.Project.Placements[0];
             editor.UpdatePlacement(VideoPlacementCrop.FromBounds(placement, placement with { X = 33, Y = 9, Width = 30, Height = 14 }));
-            var interval = Assert.Single(VideoTimelineMediaService.CalculateCompositionIntervals(editor.Project, 30, 1));
+            var interval = Assert.Single(LegacyCompositionVideo.CalculateCompositionIntervals(editor.Project, 30, 1));
             var width = (int)Math.Round(30 * scale, MidpointRounding.AwayFromZero);
             var height = (int)Math.Round(14 * scale, MidpointRounding.AwayFromZero);
             var output = Path.Combine(directory, "crop.nut");
-            await RunAsync(ffmpeg, VideoTimelineMediaService.BuildCompositionVideoBatch(editor.Project,
+            await RunAsync(ffmpeg, LegacyCompositionVideo.BuildCompositionVideoBatch(editor.Project,
                 new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, interval, editor.Project.Clips, null, width, height, 30, 1, scale, output));
             var actual = await RunAsync(ffmpeg, ["-i", output, "-frames:v", "1", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"]);
             var expected = await RunAsync(ffmpeg, ["-i", video, "-vf", $"format=yuv444p,crop=30:14:33:9:exact=1,scale={width}:{height},setsar=1,format=yuv444p",

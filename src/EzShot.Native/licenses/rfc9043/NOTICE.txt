@@ -1,0 +1,36 @@
+RFC 9043 — FFV1 Video Coding Format Versions 0, 1, and 3
+https://www.rfc-editor.org/rfc/rfc9043.html
+
+EzShot의 Rust FFV1 디코더는 RFC 9043의 확률 전이 표와 부호화 규칙을 사용합니다.
+FFmpeg 실행 파일·라이브러리를 이 디코더에서 호출하거나 연결하지 않습니다.
+FFmpeg의 기존 구현은 호환성 조사와 독립 출력 비교에 사용했습니다.
+이 고지는 표준 문서에서 유래한 코드 구성 요소의 저작권·이용 조건을 보존합니다.
+EzShot 자체 수정 코드의 배포 조건은 저장소 LICENSE.txt를 따릅니다.
+
+Copyright (c) 2021 IETF Trust and the persons identified as authors of the code.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+* Neither the name of Internet Society, IETF or IETF Trust, nor the names of
+  specific contributors, may be used to endorse or promote products derived
+  from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/

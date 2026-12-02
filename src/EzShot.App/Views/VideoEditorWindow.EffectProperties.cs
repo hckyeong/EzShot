@@ -181,6 +181,8 @@ public sealed partial class VideoEditorWindow
         else
         {
             _effectStyle = change(_effectStyle);
+            var style = _effectStyle with { Text = "" };
+            if (_rememberPreferences) EzShot.App.Services.AppServices.ChangePreferences(p => p with { VideoStyle = style });
             RefreshEffectProperties();
         }
     }

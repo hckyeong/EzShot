@@ -78,14 +78,14 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // 기존 결과창의 화면·기록·출력 계약을 새 세션 연결에서도 유지하는지 확인합니다.
+    // 캡처가 없는 화면에서도 클립보드 붙여넣기를 안내하고 로딩 후에는 안내를 숨깁니다.
     public void ImageEditorWindow_ShowsEmptyCanvasPlaceholderWhenNoCaptureIsSelected()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml"));
         var code = ReadEditorCode();
 
         Assert.Contains("x:Name=\"EmptyCanvasPlaceholder\"", xaml);
-        Assert.Contains("Text=\"캡처 기록이 없습니다.\"", xaml);
+        Assert.Contains("Text=\"Ctrl+V로 이미지를 붙여넣거나 캡처를 선택하세요.\"", xaml);
         Assert.Contains("EmptyCanvasPlaceholder.Visibility = Visibility.Visible;", code);
         Assert.Contains("EmptyCanvasPlaceholder.Visibility = Visibility.Collapsed;", code);
     }
@@ -135,7 +135,7 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // 기존 결과창의 화면·기록·출력 계약을 새 세션 연결에서도 유지하는지 확인합니다.
+    // 새 캔버스 생성과 달리 기존 편집 확정은 같은 기록을 갱신하는지 확인합니다.
     public void ImageEditorWindow_RemovesApplyAsNewHistoryFlow()
     {
         var xaml = File.ReadAllText(FindAppFilePath("Views", "ImageEditorWindow.xaml"));
@@ -145,7 +145,7 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.DoesNotContain("새 기록으로 적용", xaml);
         Assert.DoesNotContain("ApplyEditButton_Click", code);
         Assert.DoesNotContain("ApplyCurrentEditAsHistoryAsync", code);
-        Assert.DoesNotContain("AppServices.History.Add", code);
+        Assert.DoesNotContain("AppServices.History.Add", ExtractMethod(code, "private async Task<bool> CommitCurrentHistoryEditAsync()"));
         Assert.DoesNotContain("clipboardCopied: false", code);
     }
 
@@ -343,18 +343,18 @@ public sealed class ImageEditorWindowLayoutTests
         AssertAppearsBefore(pointer, "_session?.PointerReleased(_lastPointerPoint);", "_pointerActive = false;");
         Assert.Contains("throw new InvalidOperationException", output);
         Assert.DoesNotContain("PngBytes =", code);
-        Assert.DoesNotContain("AppServices.History.Add", code);
+        Assert.DoesNotContain("AppServices.History.Add", output);
         // 도형·지우개·이력의 구현 문자열 검사는 ShareX 세션 상태 검사와 렌더링 픽셀 검사로 대체했습니다.
     }
 
     [Fact]
-    // 기록 전환 중 늦게 완료된 로드와 세션 변경 이벤트가 현재 화면을 덮어쓰지 못합니다.
+    // 빈 작업 구분을 복원하는 중에도 오래된 로드·이벤트가 현재 화면을 덮어쓰지 못합니다.
     public void SourceLoadsAndQueuedRendersCheckCurrentSession()
     {
         var code = ReadEditorCode();
         var load = ExtractMethod(code, "private async Task LoadSourceImageAsync");
-        AssertAppearsBefore(load, "loadVersion != _imageLoadVersion", "new ShareXEditorSession(item.PngBytes, item.EditedPngBytes)");
-        AssertAppearsBefore(load, "_sourceItem?.Id != item.Id", "new ShareXEditorSession(item.PngBytes, item.EditedPngBytes)");
+        AssertAppearsBefore(load, "loadVersion != _imageLoadVersion", "new ShareXEditorSession(item.PngBytes, item.EditedPngBytes, item.OriginalIsEmptyCanvas)");
+        AssertAppearsBefore(load, "_sourceItem?.Id != item.Id", "new ShareXEditorSession(item.PngBytes, item.EditedPngBytes, item.OriginalIsEmptyCanvas)");
         Assert.Contains("_isClosed", load);
         var change = ExtractMethod(code, "private void SessionChanged()");
         AssertAppearsBefore(change, "!ReferenceEquals(session, _session)", "RenderSession();");
@@ -416,7 +416,7 @@ public sealed class ImageEditorWindowLayoutTests
     }
 
     [Fact]
-    // 입력기의 문자 편집을 보호하면서 선택 복사·전체 복사·이미지 붙여넣기를 각각 연결합니다.
+    // 입력기의 문자 편집을 보호하면서 선택 복사·전체 복사·이미지 묶음 붙여넣기를 연결합니다.
     public void KeyboardProtectsPropertyInputAndKeepsOutputAndEditingShortcuts()
     {
         var code = ReadEditorCode();
@@ -428,7 +428,7 @@ public sealed class ImageEditorWindowLayoutTests
         Assert.Contains("GetAsyncKeyState(0x10)", ExtractMethod(keyboard, "else if (IsControlPressed() && e.Key == VirtualKey.C)"));
         Assert.Contains("_session.NudgeSelected(delta);", keyboard);
         Assert.DoesNotContain("_session?.CopySelected();", keyboard);
-        Assert.Contains("await PasteImageFromAsync(AppServices.Clipboard.ReadImageAsync);", keyboard);
+        Assert.Contains("await PasteImagesFromAsync(AppServices.Clipboard.ReadImagesAsync);", keyboard);
         Assert.Contains("_session?.Undo();", keyboard);
         Assert.Contains("_session?.Redo();", keyboard);
         Assert.Contains("_session?.DeleteSelected();", keyboard);

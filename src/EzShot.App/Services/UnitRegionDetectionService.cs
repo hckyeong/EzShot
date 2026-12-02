@@ -16,7 +16,18 @@ public sealed class UnitRegionDetectionService
     private const int SmCxVirtualScreen = 78;
     private const int SmCyVirtualScreen = 79;
 
-    private readonly uint _currentProcessId = checked((uint)Environment.ProcessId);
+    private readonly uint _currentProcessId;
+    private readonly bool _searchBehindOwner;
+
+    // WinUI에서는 현재 프로세스의 선택 창을 영역 후보에서 제외합니다.
+    public UnitRegionDetectionService() : this(checked((uint)Environment.ProcessId), false) { }
+
+    // Tauri의 별도 호스트에서는 선택 오버레이를 소유한 프로세스를 제외합니다.
+    internal UnitRegionDetectionService(uint ownerProcessId) : this(ownerProcessId, true) { }
+
+    // 기존 WinUI 탐색은 유지하고 별도 호스트의 오버레이 제외만 켭니다.
+    private UnitRegionDetectionService(uint ownerProcessId, bool searchBehindOwner) =>
+        (_currentProcessId, _searchBehindOwner) = (ownerProcessId, searchBehindOwner);
 
     // 현재 커서 아래의 후보만 반환하는 기존 호출 계약을 유지합니다.
     public UnitRegionCandidate? DetectAtCursor()
@@ -59,10 +70,83 @@ public sealed class UnitRegionDetectionService
             rootHwnd = hwnd;
         }
 
+        if (_searchBehindOwner && TryGetWindowProcessId(rootHwnd, out var foregroundOwner) && foregroundOwner == _currentProcessId)
+        {
+            rootHwnd = FindWindowBehindOwner(rootHwnd, point, virtualScreenBounds);
+            if (rootHwnd == nint.Zero) return null;
+            hwnd = FindChildAtPoint(rootHwnd, point);
+        }
+
         return SelectFromWindowHierarchy(hwnd, rootHwnd,
             window => GetParentWithinRoot(window, rootHwnd),
             (window, source) => TryCreateSelectionResult(window, rootHwnd, source, point, virtualScreenBounds));
     }
+
+    // 선택 오버레이를 건드리지 않고 Windows Z순서에서 그 아래의 실제 창을 찾습니다.
+    private nint FindWindowBehindOwner(nint overlay, PointInt32 point, ScreenRect screen)
+    {
+        const uint nextWindow = 2;
+        var visited = new HashSet<nint> { overlay };
+        for (var window = GetWindow(overlay, nextWindow); window != nint.Zero && visited.Count < 2048 && visited.Add(window); window = GetWindow(window, nextWindow))
+        {
+            if (!TryGetWindowProcessId(window, out var processId) || processId == _currentProcessId ||
+                IsIconic(window) || IsUnselectableOverlay(window) ||
+                !TryGetCandidateBounds(window, screen, out var bounds) || !Contains(bounds, point)) continue;
+            return window;
+        }
+        return nint.Zero;
+    }
+
+    // 실제 루트 아래의 보이는 자식으로 내려가 원래 단위영역 계층 판단을 재사용합니다.
+    private static nint FindChildAtPoint(nint root, PointInt32 point)
+    {
+        const uint skipInvisibleDisabledTransparent = 7;
+        var visited = new HashSet<nint> { root };
+        var current = root;
+        while (visited.Count < 64)
+        {
+            var client = point;
+            if (!ScreenToClient(current, ref client)) return current;
+            var child = ChildWindowFromPointEx(current, client, skipInvisibleDisabledTransparent);
+            if (child == nint.Zero || !visited.Add(child)) return current;
+            current = child;
+        }
+        return current;
+    }
+
+    // 보이지 않는 DWM 창과 입력을 통과시키는 장식 오버레이는 후보에서 제외합니다.
+    private static bool IsUnselectableOverlay(nint window)
+    {
+        const int extendedStyleIndex = -20;
+        const int transparent = 0x20;
+        const int cloakedAttribute = 14;
+        return (GetWindowLong(window, extendedStyleIndex) & transparent) != 0 ||
+            (GetWindowCloaked(window, cloakedAttribute, out var cloaked, sizeof(uint)) == 0 && cloaked != 0);
+    }
+
+    // 최소화된 창은 화면에서 가리킨 대상이 될 수 없습니다.
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint window);
+
+    // 창의 입력 통과 속성을 읽습니다.
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(nint window, int index);
+
+    // 가상 데스크톱이나 숨겨진 셸 창의 DWM 상태를 읽습니다.
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int GetWindowCloaked(nint window, int attribute, out uint value, int size);
+
+    // Z순서에서 지정한 창 바로 뒤에 있는 형제 창을 읽습니다.
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
+
+    // 창별 클라이언트 좌표를 실제 루트 계층의 탐색에 사용합니다.
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ScreenToClient(nint window, ref PointInt32 point);
+
+    // 현재 창의 자식 가운데 지정한 지점에 있는 표시 가능한 항목을 읽습니다.
+    [DllImport("user32.dll")]
+    private static extern nint ChildWindowFromPointEx(nint window, PointInt32 point, uint flags);
 
     // 직접 창부터 가장 가까운 유효한 큰 부모를 선택하며 끊어진 계층은 기존 루트 대체로 처리합니다.
     internal static UnitRegionSelectionResult? SelectFromWindowHierarchy(nint window, nint root,

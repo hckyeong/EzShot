@@ -111,6 +111,7 @@ public sealed partial class RecordingSaveDialog : Window
         var initialWindowSize = WindowSizingPolicy.GetRecordingSaveWindowSize(AppWindow, _lastClosedPosition);
         AppWindow.Resize(initialWindowSize);
         RestoreLastClosedPosition(initialWindowSize);
+        if (AppServices.SettingsLoaded) _ = new WindowStateController(this, "RecordingSave");
 
         _duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
         _sourceRect = sourceRect;
@@ -128,6 +129,7 @@ public sealed partial class RecordingSaveDialog : Window
         Closed += RecordingSaveDialog_Closed;
         PopulateOutputFrameRates();
         InitializeBitrate();
+        RestoreRecordingExportPreferences();
         InitializeTrimControls();
         _isPlaybackSpeedUiInitialized = true;
         UpdatePreviewPlaybackVisuals();
@@ -1301,6 +1303,7 @@ public sealed partial class RecordingSaveDialog : Window
         });
     }
 
+    // 사용자가 확정한 저장 옵션만 다음 녹화의 기본값에 반영한다.
     private void SaveOption_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isLoadingOptions)
@@ -1308,9 +1311,11 @@ public sealed partial class RecordingSaveDialog : Window
             return;
         }
 
+        RememberRecordingExportPreferences();
         UpdateEstimate();
     }
 
+    // 비트레이트 변경은 저장 쓰기를 병합하고 용량 예상에 즉시 반영한다.
     private void BitrateSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         if (_isLoadingOptions)
@@ -1318,7 +1323,39 @@ public sealed partial class RecordingSaveDialog : Window
             return;
         }
 
+        RememberRecordingExportPreferences();
         UpdateEstimate();
+    }
+
+    // 이전 내보내기 값은 현재 녹화가 지원하는 FPS와 옵션 범위 안에서만 복원한다.
+    private void RestoreRecordingExportPreferences()
+    {
+        if (!AppServices.SettingsLoaded) return;
+        var p = AppServices.Preferences;
+        _isLoadingOptions = true;
+        try
+        {
+            FormatComboBox.SelectedIndex = p.RecordingExportFormat;
+            ResolutionScaleComboBox.SelectedIndex = p.RecordingExportScale;
+            GifPaletteColorCountComboBox.SelectedIndex = p.RecordingExportPalette;
+            var fps = OutputFrameRateComboBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Content?.ToString() == p.RecordingExportFps.ToString());
+            if (fps is not null) OutputFrameRateComboBox.SelectedItem = fps;
+            if (p.RecordingExportMbps > 0) BitrateSlider.Value = p.RecordingExportMbps;
+        }
+        finally { _isLoadingOptions = false; }
+    }
+
+    // 구간·배속 등 이번 녹화 편집 내용은 제외하고 출력 환경만 보관한다.
+    private void RememberRecordingExportPreferences()
+    {
+        if (!_isPlaybackSpeedUiInitialized || _isLoadingOptions) return;
+        var format = FormatComboBox.SelectedIndex;
+        var scale = ResolutionScaleComboBox.SelectedIndex;
+        var palette = GifPaletteColorCountComboBox.SelectedIndex;
+        var fps = SelectedOutputFrameRate;
+        var bitrate = BitrateSlider.Value;
+        AppServices.ChangePreferences(p => p with { RecordingExportFormat = format, RecordingExportScale = scale,
+            RecordingExportPalette = palette, RecordingExportFps = fps, RecordingExportMbps = bitrate });
     }
 
     // 선택 구간과 확정 배속으로 출력 길이 및 용량을 계산한다.

@@ -77,6 +77,7 @@ public sealed partial class ImageEditorWindow : Window
         InitializeEditorUi();
         ApplyIntegratedTitleBar();
         AppWindow.Resize(WindowSizingPolicy.GetImageEditorWindowSize(AppWindow));
+        if (AppServices.SettingsLoaded) _ = new WindowStateController(this, "ImageEditor");
         RecentCaptureListView.ItemsSource = _recentCaptures;
         _historyChanges.CollectionChanged += HistoryItems_CollectionChanged;
         Closed += ImageEditorWindow_Closed;
@@ -212,17 +213,24 @@ public sealed partial class ImageEditorWindow : Window
         RefreshHistoryItems();
     }
 
+    // 기록 갱신 중 선택 이벤트를 억제하고 살아 있는 다중 선택을 식별자로 복원합니다.
     private void RefreshHistoryItems()
     {
-        var previousSelectedId = (RecentCaptureListView.SelectedItem as RecentCaptureEntry)?.Item.Id;
-        _recentCaptures.Clear();
-        foreach (var item in AppServices.History.Items)
+        var selectedIds = GetSelectedHistoryItems().Select(item => item.Id).ToHashSet();
+        var anchorId = _captureSelectionAnchor >= 0 && _captureSelectionAnchor < _recentCaptures.Count
+            ? _recentCaptures[_captureSelectionAnchor].Item.Id : (Guid?)null;
+        _isHistorySelectionInternal = true;
+        try
         {
-            _recentCaptures.Add(new RecentCaptureEntry(item));
+            _recentCaptures.Clear();
+            foreach (var item in AppServices.History.Items)
+                _recentCaptures.Add(new RecentCaptureEntry(item));
+            foreach (var entry in _recentCaptures.Where(entry => selectedIds.Contains(entry.Item.Id)))
+                RecentCaptureListView.SelectedItems.Add(entry);
+            _captureSelectionAnchor = _recentCaptures.ToList().FindIndex(entry => entry.Item.Id == anchorId);
         }
-
+        finally { _isHistorySelectionInternal = false; }
         UpdateOutputActionButtons();
-        DeleteAllHistoryButton.IsEnabled = _recentCaptures.Count > 0;
 
         if (_recentCaptures.Count == 0)
         {
@@ -235,27 +243,28 @@ public sealed partial class ImageEditorWindow : Window
             return;
         }
 
-        var target = _sourceItem is null
-            ? null
-            : _recentCaptures.FirstOrDefault(entry => entry.Item.Id == _sourceItem.Id);
-        target ??= previousSelectedId is null
-            ? null
-            : _recentCaptures.FirstOrDefault(entry => entry.Item.Id == previousSelectedId.Value);
-        SetHistorySelection(target);
+        if (RecentCaptureListView.SelectedItems.Count == 0 && _sourceItem is not null)
+            SetHistorySelection(_recentCaptures.FirstOrDefault(entry => entry.Item.Id == _sourceItem.Id));
     }
 
-    // 목록 전환은 현재 편집을 자동 확정하고 실패할 때만 기존 선택으로 되돌립니다.
+    // 조합키 선택은 편집 대상을 유지하고 일반 단일 선택만 현재 편집을 확정해 전환합니다.
     private async void RecentCaptureListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        UpdateHistorySelectionActions();
         if (_isHistorySelectionInternal || _isSwitchingHistoryItem)
         {
             return;
         }
 
+        if (RecentCaptureListView.SelectedItems.Count != 1 || _historyNativeDragActive || _isOutputActionInProgress) return;
+        if (IsControlPressed() || (GetAsyncKeyState(0x10) & KeyStatePressed) != 0) return;
+
         if (RecentCaptureListView.SelectedItem is not RecentCaptureEntry entry)
         {
             return;
         }
+
+        _captureSelectionAnchor = _recentCaptures.IndexOf(entry);
 
         if (!await TrySwitchSourceItemAsync(entry.Item, restoreHistorySelection: false))
         {
@@ -346,7 +355,7 @@ public sealed partial class ImageEditorWindow : Window
     // 중복 출력을 차단하고 출력 작업을 시작합니다.
     private bool TryBeginOutputAction()
     {
-        if (_isOutputActionInProgress || _isEffectApplying || (_hasSourceItem && _session is null))
+        if (_isOutputActionInProgress || _isDeletingHistoryItems || _historyNativeDragActive || _isEffectApplying || (_hasSourceItem && _session is null))
         {
             return false;
         }
@@ -362,9 +371,12 @@ public sealed partial class ImageEditorWindow : Window
         UpdateOutputActionButtons();
     }
 
-    // 세션 준비 여부와 출력 진행 상태에 맞춰 저장·복사 버튼을 갱신합니다.
+    // 세션 준비와 작업 진행 상태에 맞춰 새 캔버스·저장·복사 버튼을 갱신합니다.
     private void UpdateOutputActionButtons()
     {
+        UpdateHistorySelectionActions();
+        if (BlankCanvasButton is not null)
+            BlankCanvasButton.IsEnabled = !_isClosed && !_isOutputActionInProgress && !_isEffectApplying && !_isSwitchingHistoryItem && !_historyNativeDragActive;
         if (CopyEditButton is not null)
         {
             CopyEditButton.IsEnabled = _session is not null && !_isOutputActionInProgress && !_isEffectApplying;
@@ -387,21 +399,27 @@ public sealed partial class ImageEditorWindow : Window
         SetHistorySelection(entry);
     }
 
+    // 명시적인 기록 전환은 단일 선택과 Shift 범위의 기준점을 함께 복원합니다.
     private void SetHistorySelection(RecentCaptureEntry? entry)
     {
         _isHistorySelectionInternal = true;
         try
         {
-            RecentCaptureListView.SelectedItem = entry;
+            RecentCaptureListView.SelectedItems.Clear();
+            if (entry is not null) RecentCaptureListView.SelectedItems.Add(entry);
+            _captureSelectionAnchor = entry is null ? -1 : _recentCaptures.IndexOf(entry);
         }
         finally
         {
             _isHistorySelectionInternal = false;
         }
+        UpdateHistorySelectionActions();
     }
 
+    // 선택 묶음만 삭제하며 파일 전달 중인 목록 변경은 차단합니다.
     private async Task DeleteSelectedHistoryItemsAsync()
     {
+        if (_isOutputActionInProgress || _historyNativeDragActive || _isSwitchingHistoryItem) return;
         var selectedItems = RecentCaptureListView.SelectedItems
             .OfType<RecentCaptureEntry>()
             .Select(entry => entry.Item)
@@ -410,6 +428,7 @@ public sealed partial class ImageEditorWindow : Window
         await DeleteHistoryItemsAsync(selectedItems);
     }
 
+    // 선택 항목을 화면의 목록 순서로 반환합니다.
     private ScreenshotHistoryItem[] GetSelectedHistoryItems()
     {
         var selectedEntries = RecentCaptureListView.SelectedItems
@@ -427,23 +446,26 @@ public sealed partial class ImageEditorWindow : Window
             .ToArray();
     }
 
+    // 삭제 확인이 중복으로 열리지 않게 잠근 뒤 요청한 기록만 한 번 제거합니다.
     private async Task DeleteHistoryItemsAsync(ScreenshotHistoryItem[] items)
     {
-        if (items.Length == 0)
+        if (items.Length == 0 || _isDeletingHistoryItems || _isOutputActionInProgress || _historyNativeDragActive) return;
+        _isDeletingHistoryItems = true;
+        UpdateHistorySelectionActions();
+        try
         {
-            return;
+            if (!await ConfirmRemovingCurrentSourceIfNeededAsync(items) || _isClosed) return;
+            AppServices.History.RemoveMany(items);
+            SelectAvailableHistoryAfterRemoval(items);
+            EditorStatusText.Text = items.Length == 1
+                ? "선택한 캡처를 삭제했습니다."
+                : $"{items.Length}개 캡처를 삭제했습니다.";
         }
-
-        if (!await ConfirmRemovingCurrentSourceIfNeededAsync(items))
+        finally
         {
-            return;
+            _isDeletingHistoryItems = false;
+            if (!_isClosed) UpdateHistorySelectionActions();
         }
-
-        AppServices.History.RemoveMany(items);
-        SelectAvailableHistoryAfterRemoval(items);
-        EditorStatusText.Text = items.Length == 1
-            ? "선택한 캡처를 삭제했습니다."
-            : $"{items.Length}개 캡처를 삭제했습니다.";
     }
 
     // 삭제 대상에 현재 편집 기록이 포함된 경우에만 삭제 확인을 요청합니다.
@@ -656,10 +678,11 @@ public sealed partial class ImageEditorWindow : Window
         DrawSelectionHandles();
     }
 
-    // 창 종료 시 세션 자원과 기록 이벤트를 해제합니다.
+    // 창 종료 시 외부 열기를 취소하고 세션 자원과 기록 이벤트를 해제합니다.
     private void ImageEditorWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _externalImageLifetime.Cancel();
         if (_imageWindowFitTimer is not null)
         {
             _imageWindowFitTimer.Stop();

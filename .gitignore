@@ -18,3 +18,15 @@ third_party/ffmpeg/bin/*
 installer/prerequisites/*
 !installer/prerequisites/.gitkeep
 !installer/prerequisites/README.md
+
+# 배포 서명용 개인키와 로컬 비밀 설정은 추적하지 않습니다.
+*.key
+*.pfx
+*.p12
+.env
+.env.*
+
+# 로컬 검증 도구가 만든 Python 캐시는 소스에 포함하지 않습니다.
+__pycache__/
+*.py[cod]
+/scripts/update-signer/target/

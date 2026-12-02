@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using EzShot.App.Services;
 using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
@@ -38,24 +38,39 @@ public sealed partial class VideoEditorWindow : Window
     private bool _hiddenForRecording;
     private long _revision;
     private long _savedRevision = -1;
+    private readonly WindowStateController? _windowState;
+    private readonly bool _rememberPreferences;
 
     // 영상 작업에만 사용하는 보관소와 UI를 구성하며 생성 시 창을 활성화하지 않습니다.
+    // 편집창은 외부 실행 파일 경로 없이 Rust 영상 서비스를 연결합니다.
     public VideoEditorWindow(string? workspaceRoot = null)
     {
         InitializeComponent();
         _workspaceRoot = workspaceRoot ?? AppServices.VideoWorkspaceDirectory;
         _library = workspaceRoot is null ? AppServices.VideoLibrary : new VideoLibraryStore(Path.Combine(workspaceRoot, "MediaLibrary"));
         _projectStore = new VideoProjectStore(Path.Combine(_workspaceRoot, "current-project.json"));
-        _media = new VideoTimelineMediaService(AppServices.FfmpegPath
-            ?? throw new InvalidOperationException("FFmpeg 실행 파일을 찾을 수 없습니다."), Path.Combine(_workspaceRoot, "Cache"),
-            EzShot.ImageEditing.ShareX.Rendering.ShareXSceneRenderer.WriteVideoEffectPng);
+        _media = new VideoTimelineMediaService(Path.Combine(_workspaceRoot, "Cache"),
+            EzShot.ImageEditing.ShareX.Rendering.ShareXSceneRenderer.WriteVideoEffectPng,
+            EzShot.ImageEditing.ShareX.Rendering.ShareXSceneRenderer.RenderVideoEffectPixels,
+            VideoPreviewMemoryBudget.Managed.ReserveAsync);
         AppWindow.Resize(WindowSizingPolicy.GetImageEditorWindowSize(AppWindow));
+        _rememberPreferences = workspaceRoot is null && AppServices.SettingsLoaded;
+        if (_rememberPreferences)
+        {
+            _windowState = new WindowStateController(this, "VideoEditor");
+            _preferredTimelineHeight = AppServices.Preferences.TimelineHeight;
+            _groupPreserveAspect = AppServices.Preferences.PreserveAspect;
+            _effectStyle = AppServices.Preferences.VideoStyle;
+            Timeline.SnapEnabled = AppServices.Preferences.Snap;
+            SnapButton.IsChecked = Timeline.SnapEnabled;
+        }
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.IsAlwaysOnTop = false;
         VideoList.ItemsSource = _items;
         Timeline.AssetName = id => FindAsset(id)?.Name ?? "원본 없음";
         Timeline.AssetDuration = id => FindAsset(id)?.Duration;
         Timeline.AssetHasAudio = id => FindAsset(id)?.AudioKind is VideoAudioKind.Embedded or VideoAudioKind.Sidecar;
         Timeline.Requested += Timeline_Requested;
+        Timeline.ExternalDropRequested = ImportTimelineDataAsync;
         Timeline.SeekInteractionChanged += Timeline_SeekInteractionChanged;
         Timeline.TrimPreviewRequested += Timeline_TrimPreviewRequested;
         Timeline.ZoomChanged += Timeline_ZoomChanged;
@@ -100,15 +115,22 @@ public sealed partial class VideoEditorWindow : Window
     // 초기 목록과 마지막 프로젝트를 불러오며 실패한 파일을 빈 프로젝트로 덮지 않습니다.
     public Task InitializeAsync() => _initialization ??= LoadWorkspaceAsync();
 
-    // 저장된 프로젝트를 처음 불러올 때만 타임라인을 맞추고 저장·편집 입력을 허용합니다.
+    // 삭제 기록을 반영해 작업을 복원하고 초기 임시 편집기의 네이티브 이력을 해제합니다.
     private async Task LoadWorkspaceAsync()
     {
         try
         {
             await _library.LoadAsync(_lifetime.Token);
             var project = await _projectStore.LoadAsync(_lifetime.Token);
+            var removedIds = _library.RemovedTimelineSourceIds;
+            if (project is not null && removedIds.Count > 0)
+            {
+                var cleaned = VideoTimelineEditor.WithoutAssets(project, removedIds);
+                if (!ReferenceEquals(project, cleaned)) await _projectStore.SaveAsync(cleaned, _lifetime.Token);
+                project = cleaned;
+            }
             _lifetime.Token.ThrowIfCancellationRequested();
-            _editor = new VideoTimelineEditor(project ?? VideoTimelineProject.Create());
+            ReplaceEditor(new VideoTimelineEditor(project ?? VideoTimelineProject.Create()));
             _ready = true;
             _savedRevision = _revision;
             ReloadAssetList();
@@ -119,6 +141,8 @@ public sealed partial class VideoEditorWindow : Window
                 Timeline.FitToContent();
                 await RebuildProgramAsync();
             }
+            var cleanupErrors = await PruneRemovedSourcesFromArchivesAsync(removedIds);
+            if (cleanupErrors.Count > 0) StatusText.Text = string.Join("\n", cleanupErrors);
         }
         catch (OperationCanceledException) when (_closed || _lifetime.IsCancellationRequested) { }
         catch (Exception ex)
@@ -241,7 +265,12 @@ public sealed partial class VideoEditorWindow : Window
         RefreshEffects();
     }
     // 경계 스냅의 활성 상태를 변경합니다.
-    private void Snap_Click(object sender, RoutedEventArgs e) => Timeline.SnapEnabled = SnapButton.IsChecked == true;
+    private void Snap_Click(object sender, RoutedEventArgs e)
+    {
+        Timeline.SnapEnabled = SnapButton.IsChecked == true;
+        var enabled = Timeline.SnapEnabled;
+        if (_rememberPreferences) AppServices.ChangePreferences(p => p with { Snap = enabled });
+    }
     // 현재 재생 시각 내부에 걸친 선택 영상·효과 조각을 한 번에 분할합니다.
     private async void Split_Click(object sender, RoutedEventArgs e) => await RunEditAsync(SplitSelectedTimelineItems);
     // 현재 입력 영역의 선택 조각을 한 번에 제거하고 원본은 보관합니다.
@@ -309,10 +338,15 @@ public sealed partial class VideoEditorWindow : Window
     private async Task RequestCloseAsync()
     {
         if (_closed) return;
-        if (_closing || _dialogOpen || _workspaceBusy) return;
+        if (_closing || _dialogOpen || (_workspaceBusy && _importFinished is null)) return;
         _closing = true;
         try
         {
+            if (_importFinished is { } importing)
+            {
+                _importCancellation?.Cancel();
+                await importing.Task;
+            }
             Timeline.CancelInteraction();
             _player.Pause();
             if (_exportCancellation is not null)
@@ -349,6 +383,7 @@ public sealed partial class VideoEditorWindow : Window
         _previewTimer.Stop();
         _previewTimer.Tick -= PreviewTimer_Tick;
         Timeline.Requested -= Timeline_Requested;
+        Timeline.ExternalDropRequested = null;
         Timeline.SeekInteractionChanged -= Timeline_SeekInteractionChanged;
         Timeline.TrimPreviewRequested -= Timeline_TrimPreviewRequested;
         CancelTrimPreview();
@@ -366,7 +401,7 @@ public sealed partial class VideoEditorWindow : Window
         if (ReferenceEquals(_current, this)) _current = null;
     }
 
-    // 재생·렌더·사용권이 모두 반환된 뒤 공유 창 등록과 관리 힙을 정리합니다.
+    // 재생·렌더 종료 뒤 네이티브 픽셀과 편집 이력 및 공유 창 등록을 정리합니다.
     private async Task CompletePreviewCleanupAsync()
     {
         try
@@ -385,9 +420,17 @@ public sealed partial class VideoEditorWindow : Window
         }
         finally
         {
+            _editor.Dispose();
             _previewMemoryWindow.Dispose();
-            await VideoPreviewMemoryRelease.RequestAsync(_previewFrameCache.PeakBytes).ConfigureAwait(false);
         }
+    }
+
+    // 새 편집기로 소유권을 넘긴 뒤 이전 네이티브 이력을 즉시 해제합니다.
+    private void ReplaceEditor(VideoTimelineEditor replacement)
+    {
+        var previous = _editor;
+        _editor = replacement;
+        previous.Dispose();
     }
 
     // 창 닫기 요청은 자동 저장 절차를 통과하게 합니다.

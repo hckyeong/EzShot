@@ -41,7 +41,7 @@ public sealed partial class VideoEditorWindow
         if (sender is MenuFlyoutItem { Tag: string action }) await ExecuteTimelineClipboardAsync(action);
     }
 
-    // 클립보드 성공 뒤에만 잘라내며 붙여넣기는 원본 존재를 확인해 한 편집으로 확정합니다.
+    // 복사 성공 뒤 잘라내며 붙여넣기 검증에 사용한 임시 네이티브 이력은 해제합니다.
     private async Task ExecuteTimelineClipboardAsync(string action)
     {
         if (!CanUseTimelineClipboard()) return;
@@ -69,10 +69,11 @@ public sealed partial class VideoEditorWindow
                 var selection = await _timelineClipboard.GetSelectionAsync();
                 if (_closed || _closing) return;
                 if (selection is null) { StatusText.Text = "이 편집창에서 복사한 영상·효과 조각이 없습니다."; return; }
-                if (selection.AssetIds.Any(id => FindAsset(id) is not { } asset || !VideoLibraryStore.IsAvailable(asset)))
-                { StatusText.Text = "복사한 영상의 원본을 찾을 수 없어 붙여넣지 않았습니다."; return; }
+                if (selection.AssetIds.Any(id => FindAsset(id) is not { } asset ||
+                    (asset.Ownership == EzShot.Core.VideoLibrary.VideoAssetOwnership.External && asset.RemovedFromLibrary) || !VideoLibraryStore.IsAvailable(asset)))
+                { StatusText.Text = "복사한 영상이 목록에서 제거되었거나 원본을 찾을 수 없어 붙여넣지 않았습니다."; return; }
                 var before = _editor.Project;
-                var candidate = new VideoTimelineEditor(before);
+                using var candidate = new VideoTimelineEditor(before);
                 candidate.PasteSelection(selection, before.Playhead);
                 EzShot.Infrastructure.VideoEditing.VideoTimelineMediaService.ValidateCanvasSize(candidate.Project.CanvasBounds.Width, candidate.Project.CanvasBounds.Height);
                 var changed = _editor.PasteSelection(selection, before.Playhead);

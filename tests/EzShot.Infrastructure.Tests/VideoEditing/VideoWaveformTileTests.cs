@@ -37,7 +37,7 @@ public sealed class VideoWaveformTileTests : IDisposable
         Assert.Single(calls);
         Assert.Equal((14_460d, 14_520d), calls[0]);
         Assert.All(slices.SelectMany(slice => slice.Bins), bin => Assert.Equal(.25f, bin.Maximum));
-        Assert.Single(Directory.GetFiles(Cache(), "*.tile-*.wave-v4"));
+        Assert.Single(Directory.GetFiles(Cache(), "*.tile-*.wave-v5"));
         Assert.InRange(Directory.GetFiles(Cache()).Sum(path => new FileInfo(path).Length), 1, 3_000_000);
     }
 
@@ -49,7 +49,7 @@ public sealed class VideoWaveformTileTests : IDisposable
     public void SeekUsesOffsetBeforeInput(double offset, double start, double expected)
     {
         var asset = Asset(300) with { AudioKind = VideoAudioKind.Sidecar, AudioPath = Path.Combine(_folder, "audio.wav"), AudioOffset = TimeSpan.FromSeconds(offset) };
-        var args = VideoTimelineMediaService.BuildDetailedWaveformArguments(asset, start, start + 60).ToList();
+        var args = EzShot.Infrastructure.Tests.Reference.LegacyWaveformArguments.BuildDetailedWaveformArguments(asset, start, start + 60).ToList();
         Assert.True(args.IndexOf("-ss") < args.IndexOf("-i"));
         Assert.Equal(expected, double.Parse(args[args.IndexOf("-ss") + 1], System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal("60", args[args.IndexOf("-t") + 1]);
@@ -75,30 +75,112 @@ public sealed class VideoWaveformTileTests : IDisposable
         Assert.Empty(Directory.GetFiles(Cache()));
     }
 
-    // 예산 회수는 최근 사용한 타일을 유지하면서 가장 오래된 타일부터 제거합니다.
+    // 예산 회수는 사용 중인 타일과 미완성 파일을 유지하며 오래된 타일부터 제거합니다.
     [Fact]
     public void CacheEvictsLeastRecentlyUsedTilesWithinBudget()
     {
         var cache = Cache();
         Directory.CreateDirectory(cache);
-        var paths = Enumerable.Range(0, 3).Select(index => Path.Combine(cache, new string((char)('a' + index), 64) + ".tile-0.wave-v4")).ToArray();
+        var paths = Enumerable.Range(0, 4).Select(index => Path.Combine(cache, new string((char)('a' + index), 64) + ".tile-0.wave-v5")).ToArray();
         for (var i = 0; i < paths.Length; i++)
         {
             File.WriteAllBytes(paths[i], new byte[128]);
             File.SetLastWriteTimeUtc(paths[i], DateTime.UtcNow.AddMinutes(i - 10));
         }
-        Service().TrimWaveCache(64, paths[2], 256);
-        Assert.False(File.Exists(paths[0]));
+        var pending = paths[0] + ".pending";
+        File.WriteAllBytes(pending, new byte[384]);
+        using var opened = new FileStream(paths[0], FileMode.Open, FileAccess.Read, FileShare.Read);
+        Service().TrimWaveCache(64, paths[3], 384);
+        Assert.True(File.Exists(paths[0]));
+        Assert.True(File.Exists(pending));
         Assert.False(File.Exists(paths[1]));
-        Assert.True(File.Exists(paths[2]));
-        Assert.True(Directory.GetFiles(cache).Sum(path => new FileInfo(path).Length) + 64 <= 256);
+        Assert.False(File.Exists(paths[2]));
+        Assert.True(File.Exists(paths[3]));
+        Assert.True(Directory.GetFiles(cache, "*.wave-v5").Sum(path => new FileInfo(path).Length) + 64 <= 384);
     }
 
-    // 실제 FFmpeg 탐색에서도 60초 경계 양쪽 임펄스가 지연 보정과 함께 살아 있습니다.
+    // 기존 v5 파일을 재사용하고 같은 바이트로 다시 만들며 손상된 헤더를 거절합니다.
+    [Fact]
+    public async Task ReadsExistingV5TileAndRejectsCorruptHeader()
+    {
+        var asset = Asset(.004);
+        Directory.CreateDirectory(Cache());
+        var target = Path.Combine(Cache(), VideoTimelineMediaService.BuildPreviewKey(asset) + ".tile-0.wave-v5");
+        (float Minimum, float Maximum, double SquareSum, long Count)[] records =
+        [
+            (0, 1, 1, 1), (0, 0, 0, 3), (-.5f, 0, .25, 1), (0, 0, 0, 3),
+            (0, 1, 1, 4), (-.5f, 0, .25, 4), (-.5f, 1, 1.25, 8)
+        ];
+        using (var writer = new BinaryWriter(File.Create(target)))
+        {
+            writer.Write(0x57415635);
+            writer.Write(4L);
+            foreach (var record in records)
+            {
+                writer.Write(record.Minimum);
+                writer.Write(record.Maximum);
+                writer.Write(record.SquareSum);
+                writer.Write(record.Count);
+            }
+        }
+
+        var service = new VideoTimelineMediaService(Ffmpeg(), Cache())
+        {
+            WaveformDecoder = (_, _, _, _, _, _) => throw new InvalidOperationException("기존 v5 타일이 재사용되지 않았습니다.")
+        };
+        var request = new VideoWaveformRequest(asset.Id, 0, .004, 1, true);
+        var slice = await service.GetWaveformSliceAsync(asset, request);
+        Assert.Equal(new VideoWaveformBin(-.5f, 1, (float)Math.Sqrt(1.25 / 8)), Assert.Single(slice.Bins));
+
+        var expectedFile = await File.ReadAllBytesAsync(target);
+        File.Delete(target);
+        var writerService = new VideoTimelineMediaService(Ffmpeg(), Cache())
+        {
+            WaveformDecoder = (_, _, _, _, emit, _) =>
+            {
+                for (var i = 0; i < 4; i++)
+                {
+                    var record = records[i];
+                    emit(i, new(record.Minimum, record.Maximum, record.SquareSum, record.Count));
+                }
+                return Task.CompletedTask;
+            }
+        };
+        Assert.Equal(slice.Bins, (await writerService.GetWaveformSliceAsync(asset, request)).Bins);
+        Assert.Equal(expectedFile, await File.ReadAllBytesAsync(target));
+
+        using (var writer = new BinaryWriter(File.OpenWrite(target)))
+        {
+            writer.Write(0x57415635);
+            writer.Write(long.MaxValue);
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.GetWaveformSliceAsync(asset, request));
+        Assert.Equal(target, Assert.Single(Directory.GetFiles(Cache())));
+    }
+
+    // 디코딩 중 원본 지문이 바뀌면 완성 이름과 임시 파일이 모두 남지 않습니다.
+    [Fact]
+    public async Task ChangedSourceDoesNotPublishTile()
+    {
+        var asset = Asset(.004);
+        var service = new VideoTimelineMediaService(Ffmpeg(), Cache())
+        {
+            WaveformDecoder = async (_, _, _, _, emit, token) =>
+            {
+                emit(0, new VideoTimelineMediaService.WaveAccumulator().Add(.5f));
+                await File.AppendAllTextAsync(asset.VideoPath, "원본 변경", token);
+            }
+        };
+        var request = new VideoWaveformRequest(asset.Id, 0, .004, 1, true);
+        await Assert.ThrowsAsync<IOException>(() => service.GetWaveformSliceAsync(asset, request));
+        Assert.Empty(Directory.GetFiles(Cache()));
+    }
+
+    // Rust 원본 탐색에서도 60초 경계 양쪽 임펄스가 지연 보정과 함께 살아 있습니다.
     [Theory]
     [InlineData(.005)]
     [InlineData(-.005)]
-    public async Task ActualFfmpegPreservesBothSidesOfTileBoundary(double offset)
+    public async Task ActualNativePreservesBothSidesOfTileBoundary(double offset)
     {
         var audio = Path.Combine(_folder, "impulses.wav");
         WriteWave(audio, 61, frame => frame == 2_879_040 || frame == 2_880_960 ? .8f : 0);
@@ -109,7 +191,7 @@ public sealed class VideoWaveformTileTests : IDisposable
         var active = slice.Bins.Select((value, index) => (value, index)).Where(pair => pair.value.Maximum > .7).ToArray();
         Assert.Contains(active, pair => Math.Abs(59.96 + (pair.index + .5) * .002 - (59.98 + offset)) <= .004);
         Assert.Contains(active, pair => Math.Abs(59.96 + (pair.index + .5) * .002 - (60.02 + offset)) <= .004);
-        Assert.Equal(2, Directory.GetFiles(Cache(), "*.tile-*.wave-v4").Length);
+        Assert.Equal(2, Directory.GetFiles(Cache(), "*.tile-*.wave-v5").Length);
         Assert.InRange(Directory.GetFiles(Cache()).Sum(path => new FileInfo(path).Length), 1, 6_000_000);
         var repeated = await service.GetWaveformSliceAsync(asset, request);
         Assert.Equal(slice.Bins, repeated.Bins);
@@ -119,7 +201,7 @@ public sealed class VideoWaveformTileTests : IDisposable
     [Theory]
     [InlineData(.02, .02, .07)]
     [InlineData(-.02, 0, .03)]
-    public async Task ActualFfmpegAlignsOffsetsAndTrailingSilence(double offset, double activeStart, double activeEnd)
+    public async Task ActualNativeAlignsOffsetsAndTrailingSilence(double offset, double activeStart, double activeEnd)
     {
         var audio = Path.Combine(_folder, "short.wav");
         WriteWave(audio, .05, _ => .5f);

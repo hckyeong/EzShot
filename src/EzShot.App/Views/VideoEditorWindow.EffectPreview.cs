@@ -72,7 +72,7 @@ public sealed partial class VideoEditorWindow
         try
         {
             foreach (var id in assets.Keys) leases.Add(_library.AcquireLease(id));
-            source = new VideoCompositionFrameSource(AppServices.FfmpegPath!, CreateFrameRatePreviewProject(project), paths, width, height, assets, singleFrame: true);
+            source = new VideoCompositionFrameSource(CreateFrameRatePreviewProject(project), paths, width, height, assets, singleFrame: true);
             return await source.RenderFrameAsync(project.Playhead, token);
         }
         finally

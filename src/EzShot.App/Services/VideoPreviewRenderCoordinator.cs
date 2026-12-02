@@ -1,5 +1,7 @@
 using System.Threading.Channels;
 using EzShot.Core.VideoEditing;
+using EzShot.NativeBridge;
+using ScheduleCommand = EzShot.NativeBridge.NativePreviewScheduleCommand;
 
 namespace EzShot.App.Services;
 
@@ -11,48 +13,43 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
     private readonly VideoPreviewFrameCache _cache;
     private readonly Func<TimeSpan, Memory<byte>, CancellationToken, Task> _render;
     private readonly VideoPreviewCachePolicy _policy;
-    private readonly Dictionary<VideoPreviewFrameKey, Pending> _pending = [];
-    private readonly HashSet<long> _nearReclaims = [];
-    private readonly PriorityQueue<(Pending Job, int Version), (int Rank, long Distance, long Sequence)> _queue = new();
+    private readonly Dictionary<ulong, Pending> _jobs = [];
+    private readonly NativeRenderQueue _queue = new(VideoPreviewCachePolicy.DefaultMaximumPendingRequests);
+    private readonly NativePreviewSchedule _schedule;
+    private NativePreviewScheduleSnapshot _state;
     private readonly Channel<byte> _signal = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
     { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropWrite, AllowSynchronousContinuations = false });
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Task _worker;
     private Pending? _active;
-    private long _focus, _sequence, _cursor;
-    private bool _budgetBlocked, _focusInitialized;
     private int _optionalPauseObserved;
-    private long _blockedAvailable, _blockedLimit;
-    private bool _disposed, _prefetchDisabled;
-    private VideoPreviewCacheWindow _window;
+    private bool _disposed;
     private long _rendered;
-    private int _interactionPauses;
-    private bool _initialInteractionPause;
     public Task Completion => _worker;
     public long RenderedFrames => Interlocked.Read(ref _rendered);
     public VideoPreviewRenderPlan Plan => _plan;
 
-    // 불변 렌더 계획을 적용하고 UI와 독립적인 작업자를 시작합니다.
+    // 불변 계획과 Rust 예약 상태를 연결하고 UI와 독립적인 작업자를 시작합니다.
     public VideoPreviewRenderCoordinator(VideoPreviewRenderPlan plan, VideoPreviewFrameCache cache,
         Func<TimeSpan, Memory<byte>, CancellationToken, Task> render, bool startPaused = false)
     {
         _plan = plan; _cache = cache; _render = render;
-        _initialInteractionPause = startPaused;
-        _interactionPauses = startPaused ? 1 : 0;
         _policy = new VideoPreviewCachePolicy(cache.Budget.LimitBytes);
+        _schedule = new(plan.TotalFrames, plan.Profile.FrameBytes, _policy.MaximumPendingRequests, startPaused);
+        _state = _schedule.Execute(ScheduleCommand.Read).State;
         _cache.ApplyPlan(plan);
         _cache.Budget.AvailabilityChanged += OnAvailabilityChanged;
         _worker = Task.Run(WorkAsync);
     }
 
-    // 중첩 조작이 모두 끝날 때까지 선택 렌더를 멈추고 진행 중 선택 작업을 취소합니다.
+    // Rust에 조작 보류를 등록하고 선택 작업의 실제 취소는 잠금 밖에서 전달합니다.
     public IDisposable AcquireInteractionPause()
     {
         CancellationTokenSource? cancellation;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _interactionPauses++;
+            RunSchedule(ScheduleCommand.Pause);
             RemoveOptionalReservationsLocked();
             cancellation = _active is { Optional: true } active ? active.Cancellation : null;
         }
@@ -67,14 +64,12 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
             return (_active is { Optional: true } active ? active.Finished.Task : Task.CompletedTask).WaitAsync(token);
     }
 
-    // 생성 시 보류를 일반 조작 임대로 넘긴 뒤 한 번만 해제합니다.
+    // 생성 시 보류의 중복 해제 판단을 Rust에 맡기고 실제 해제 때만 작업자를 깨웁니다.
     public void ReleaseInitialInteractionPause()
     {
         lock (_sync)
         {
-            if (!_initialInteractionPause) return;
-            _initialInteractionPause = false;
-            ReleaseInteractionPauseLocked();
+            if (_schedule.IsClosed || !RunSchedule(ScheduleCommand.ReleaseInitialPause).Decision) return;
         }
         _signal.Writer.TryWrite(0);
     }
@@ -86,10 +81,10 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         _signal.Writer.TryWrite(0);
     }
 
-    // 메모리 압박 중지와 독립된 조작 보류 수를 감소시킵니다.
+    // 종료 후 늦게 반환된 임대도 허용하며 보류 수와 재개 판단은 Rust에서 처리합니다.
     private void ReleaseInteractionPauseLocked()
     {
-        if (_interactionPauses > 0 && --_interactionPauses == 0) _budgetBlocked = false;
+        if (!_schedule.IsClosed) RunSchedule(ScheduleCommand.ReleasePause);
     }
 
     private sealed class InteractionPause(VideoPreviewRenderCoordinator owner) : IDisposable
@@ -107,7 +102,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
     public Task<VideoPreviewFrameLease> GetCurrentFrameAsync(TimeSpan position, CancellationToken token) =>
         GetRequestedFrameAsync(position, token, currentFrame: true);
 
-    // 요청 종류별 대기자를 같은 프레임 작업에 합치고 선택 렌더만 선점합니다.
+    // 대기자의 완료·취소를 연결하고 포커스·예약 재개 정책은 Rust 상태로 전달합니다.
     private async Task<VideoPreviewFrameLease> GetRequestedFrameAsync(TimeSpan position, CancellationToken token, bool currentFrame)
     {
         token.ThrowIfCancellationRequested();
@@ -121,19 +116,20 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             cached = _cache.TryAcquire(key);
-            if (!_focusInitialized) SetFocusLocked(frame);
+            if (!_state.FocusInitialized) SetFocusLocked(frame);
             ProtectPlaybackFrameLocked(frame);
             if (cached is null)
             {
-                if (!_pending.TryGetValue(key, out job))
+                var existing = _queue.FindPending(frame);
+                if (existing == 0)
                 {
                     MakeRoomLocked();
-                    if (_pending.Count >= _policy.MaximumPendingRequests)
+                    if (_jobs.Count >= _policy.MaximumPendingRequests)
                         throw new InvalidOperationException("동시에 대기하는 미리보기 요청이 너무 많습니다.");
-                    job = new Pending(key);
-                    _pending.Add(key, job);
+                    job = AddPendingLocked(key);
                 }
-                _budgetBlocked = false;
+                else job = _jobs[existing];
+                RunSchedule(ScheduleCommand.RequiredRequest);
                 job.Optional = false;
                 waiter = new Waiter(currentFrame);
                 job.Waiters.Add(waiter);
@@ -155,7 +151,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         return await waiter!.Completion.Task.ConfigureAwait(false);
     }
 
-    // 사용자 위치를 변경하면 가까운 작업을 다시 우선하고 유효한 캐시는 보존합니다.
+    // 사용자 위치를 Rust 포커스에 반영하고 진행 중 선택 작업만 취소합니다.
     public void SetPosition(TimeSpan position)
     {
         CancellationTokenSource? preempt = null;
@@ -163,7 +159,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         {
             if (_disposed) return;
             var frame = Math.Clamp(_plan.FrameIndex(position), 0, _plan.TotalFrames - 1);
-            if (frame != _focus && _active is { Optional: true } active) preempt = active.Cancellation;
+            if (frame != _state.Focus && _active is { Optional: true } active) preempt = active.Cancellation;
             SetFocusLocked(frame);
             ScheduleWindowLocked();
         }
@@ -171,22 +167,17 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         _signal.Writer.TryWrite(0);
     }
 
-    // 사용자 포커스와 누적 커서만 이동하고 기존 완성 구간은 제거하지 않습니다.
+    // 보호 구간·누적 커서·회수 기록 변경을 Rust가 확정한 경우에만 호스트 연결을 갱신합니다.
     private void SetFocusLocked(long frame)
     {
-        if (_focus == frame && _window.Capacity != 0) return;
-        _focus = frame;
-        _focusInitialized = true;
-        _cursor = frame;
-        _nearReclaims.Clear();
-        _budgetBlocked = false;
-        var reserve = Math.Max(2 * _plan.Profile.FrameBytes, _cache.Budget.OptionalReserveBytes);
-        var capacity = Math.Min(3, Math.Max(0, (_cache.Budget.LimitBytes - reserve) / _plan.Profile.FrameBytes));
-        var end = frame + Math.Min(capacity, _plan.TotalFrames - frame);
-        _window = new(frame, end, end - frame);
-        _cache.SetWindow(_window);
-        foreach (var job in _pending.Values.Where(j => j.Optional && !ReferenceEquals(j, _active)).ToArray())
-            _pending.Remove(job.Key);
+        if (RunSchedule(ScheduleCommand.Focus, frame).FocusChanged) UpdateFocusBindingsLocked();
+    }
+
+    // 계산된 보호 구간을 캐시에 전달하고 기존 선택 예약의 완료 객체 연결을 정리합니다.
+    private void UpdateFocusBindingsLocked()
+    {
+        _cache.SetWindow(new(_state.WindowStart, _state.WindowEnd, _state.WindowEnd - _state.WindowStart));
+        RemoveOptionalBindingsLocked(rewind: false);
         RebuildQueueLocked();
     }
 
@@ -197,103 +188,131 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         _signal.Writer.TryWrite(0);
     }
 
-    // 재생기 선행 요청은 캐시 보호 구간만 이동시키고 사용자 포커스와 누적 커서를 유지합니다.
+    // 재생 보호 구간만 Rust에서 받아 사용자 포커스와 누적 커서의 변경 없이 전달합니다.
     private void ProtectPlaybackFrameLocked(long frame)
     {
-        var start = Math.Max(0, frame - 2);
-        var end = Math.Min(_plan.TotalFrames, frame + 3);
-        _cache.SetWindow(new(start, end, end - start));
+        var range = RunSchedule(ScheduleCommand.ProtectPlayback, frame);
+        _cache.SetWindow(new(range.Start, range.End, range.End - range.Start));
     }
 
-    // 일시 중지나 메타데이터 상한에서는 선택 예약만 정리하고 필수 요청은 유지합니다.
+    // 선택 예약을 제거하며 다시 시작할 프레임은 Rust 누적 커서에 반영합니다.
     private void RemoveOptionalReservationsLocked()
     {
-        foreach (var job in _pending.Values.Where(job => job.Optional && !ReferenceEquals(job, _active)).ToArray())
-        {
-            _cursor = Math.Min(_cursor, job.Key.FrameIndex);
-            _pending.Remove(job.Key);
-        }
+        RemoveOptionalBindingsLocked(rewind: true);
         RebuildQueueLocked();
     }
 
-    // 예상 작업만 제거하여 실제 재생기 요청을 받을 자리를 확보합니다.
-    private void MakeRoomLocked()
+    // Rust가 분리한 선택 예약만 호스트에서 제거하고 필요한 경우 누적 탐색 위치를 되돌립니다.
+    private void RemoveOptionalBindingsLocked(bool rewind)
     {
-        foreach (var job in _pending.Values.Where(j => j.Optional && !ReferenceEquals(j, _active)).OrderByDescending(j => Math.Abs(j.Key.FrameIndex - _focus)).ToArray())
+        Span<ulong> removed = stackalloc ulong[VideoPreviewCachePolicy.DefaultMaximumPendingRequests];
+        var count = _queue.RemoveOptional(removed);
+        foreach (var id in removed[..count])
         {
-            if (_pending.Count < _policy.MaximumPendingRequests) break;
-            _pending.Remove(job.Key);
+            var job = _jobs[id];
+            if (rewind) RunSchedule(ScheduleCommand.Rewind, job.Key.FrameIndex);
+            RemovePendingLocked(job);
         }
     }
 
-    // 고정 수의 예약만 유지하면서 미완성 구간을 앞으로 누적하고 끝에서 되돌아옵니다.
+    // 필수 요청을 위해 Rust가 고른 먼 선택 예약의 완료 객체 연결을 정리합니다.
+    private void MakeRoomLocked()
+    {
+        while (_jobs.Count >= _policy.MaximumPendingRequests)
+        {
+            var id = _queue.TakeFarthestOptional(_state.Focus);
+            if (id == 0) break;
+            RemovePendingLocked(_jobs[id]);
+        }
+    }
+
+    // Rust가 요청한 구간의 캐시 조회와 작업 객체 연결만 수행합니다.
     private void ScheduleWindowLocked()
     {
-        var paused = _cache.Budget.OptionalAllocationsPaused;
-        if (paused) Volatile.Write(ref _optionalPauseObserved, 1);
-        else if (Interlocked.Exchange(ref _optionalPauseObserved, 0) != 0) _budgetBlocked = false;
-        if (paused || _interactionPauses > 0 || !_cache.HasMetadataCapacity)
+        var decision = RunSchedule(ScheduleCommand.BeginSchedule);
+        if (decision.RemoveOptional)
         {
             RemoveOptionalReservationsLocked();
             return;
         }
-        if (_prefetchDisabled || _disposed || _budgetBlocked) return;
-        if (_window.Capacity == 0) SetFocusLocked(_focus);
-        if (_window.Capacity == 0) return;
-        var scanned = 0;
-        while (_pending.Count < _policy.MaximumPendingRequests && scanned++ <= _policy.MaximumPendingRequests)
+        if (decision.FocusChanged) UpdateFocusBindingsLocked();
+        if (!decision.CanSchedule) return;
+        while (true)
         {
-            var frame = _cache.NextMissingFrame(_cursor, _plan.TotalFrames);
-            if (frame >= _plan.TotalFrames)
-            {
-                frame = _cache.NextMissingFrame(0, _cursor);
-                if (frame >= _cursor) break;
-            }
-            _cursor = frame + 1;
-            var key = _plan.GetKey(frame);
-            if (_pending.ContainsKey(key)) continue;
-            var job = new Pending(key);
-            _pending.Add(key, job);
+            var next = RunSchedule(ScheduleCommand.NextRange, _jobs.Count);
+            while (next.NeedsRange)
+                next = RunSchedule(ScheduleCommand.AcceptMissing, _cache.NextMissingFrame(next.Start, next.End));
+            if (!next.HasFrame) break;
+            var key = _plan.GetKey(next.Frame);
+            if (_queue.FindPending(next.Frame) != 0) continue;
+            var job = AddPendingLocked(key);
             EnqueueLocked(job);
         }
     }
 
-    // 버전과 등록 순번을 포함해 같은 우선순위에서도 작업 순서를 안정시킵니다.
+    // 예산과 압박 알림을 값으로 전달하고 정책 상태는 반환된 읽기 전용 사본으로만 보관합니다.
+    private NativePreviewScheduleResult RunSchedule(ScheduleCommand command, long argument = 0, uint flags = 0)
+    {
+        NativePreviewEnvironment environment = default;
+        if (command is ScheduleCommand.Focus or ScheduleCommand.BeginSchedule or ScheduleCommand.RefreshBudget or
+            ScheduleCommand.ShouldHoldOptional or ScheduleCommand.AllowNearReclaim or ScheduleCommand.Finish)
+        {
+            var observed = command == ScheduleCommand.BeginSchedule && Interlocked.Exchange(ref _optionalPauseObserved, 0) != 0;
+            environment = new(_cache.Budget.Snapshot, _cache.HasMetadataCapacity, observed);
+        }
+        var result = _schedule.Execute(command, argument, flags, environment);
+        _state = result.State;
+        return result;
+    }
+
+    // Rust가 등록한 식별자에 비동기 완료 객체만 연결합니다.
+    private Pending AddPendingLocked(VideoPreviewFrameKey key)
+    {
+        var id = _queue.Reserve(key.FrameIndex);
+        try
+        {
+            var job = new Pending(id, key);
+            _jobs.Add(id, job);
+            return job;
+        }
+        catch { _queue.Release(id); throw; }
+    }
+
+    // 호스트의 작업 연결과 네이티브 대기 노드를 같은 잠금에서 함께 제거합니다.
+    private void RemovePendingLocked(Pending job)
+    {
+        _jobs.Remove(job.Id);
+        _queue.Release(job.Id);
+    }
+
+    // 완료 상태만 전달하고 우선순위·동점 순서·기존 노드 교체는 Rust에 맡깁니다.
     private void EnqueueLocked(Pending job)
     {
-        var rank = GetRankLocked(job);
-        _queue.Enqueue((job, ++job.Version), (rank, rank == 3 ? job.Key.FrameIndex : Math.Abs(job.Key.FrameIndex - _focus), ++_sequence));
-        if (_queue.Count > _policy.MaximumPendingRequests * 3) RebuildQueueLocked();
+        _queue.Update(QueueRequest(job), _state.Focus);
     }
 
-    // 탐색으로 낡은 큐 노드가 무한히 쌓이지 않도록 살아 있는 예약만 재구성합니다.
+    // 탐색 후 실행 중인 작업을 제외한 실제 예약만 Rust에 전달합니다.
     private void RebuildQueueLocked()
     {
-        _queue.Clear();
-        foreach (var job in _pending.Values)
-        {
-            if (ReferenceEquals(job, _active)) continue;
-            var rank = GetRankLocked(job);
-            _queue.Enqueue((job, ++job.Version), (rank, rank == 3 ? job.Key.FrameIndex : Math.Abs(job.Key.FrameIndex - _focus), ++_sequence));
-        }
+        _queue.Rebuild(_jobs.Values.Where(job => !ReferenceEquals(job, _active)).Select(QueueRequest).ToArray(), _state.Focus);
     }
 
-    // 살아 있는 현재 화면 요청을 가장 먼저 두고 재생·앞쪽·뒤쪽 선택 작업을 구분합니다.
-    private int GetRankLocked(Pending job) => job.Optional ? job.Key.FrameIndex >= _focus ? 2 : 3 :
-        job.Waiters.Any(waiter => waiter.CurrentFrame && !waiter.Completion.Task.IsCompleted) ? 0 : 1;
+    // 관리 작업의 완료 여부는 호출 시점에 확인하고 네이티브에는 값만 전달합니다.
+    private static NativeRenderRequest QueueRequest(Pending job) => new(job.Id, job.Key.FrameIndex, job.Optional,
+        job.Waiters.Any(waiter => waiter.CurrentFrame && !waiter.Completion.Task.IsCompleted));
 
-    // 취소된 대기자만 분리하며 같은 프레임의 다른 요청은 계속 공급합니다.
+    // 네이티브 등록 식별자가 같은 요청의 대기자만 취소하며 공유 렌더는 유지합니다.
     private void CancelWaiter(Pending job, Waiter waiter, CancellationToken token)
     {
         CancellationTokenSource? cancellation = null;
         lock (_sync)
         {
             if (!waiter.Completion.TrySetCanceled(token)) return;
-            if (!_pending.TryGetValue(job.Key, out var current) || !ReferenceEquals(job, current)) return;
+            if (_queue.IsClosed || _queue.FindPending(job.Key.FrameIndex) != job.Id) return;
             if (job.Waiters.All(w => w.Completion.Task.IsCompleted) && !job.Optional)
             {
                 if (ReferenceEquals(_active, job)) cancellation = job.Cancellation;
-                else _pending.Remove(job.Key);
+                else RemovePendingLocked(job);
             }
             else if (!ReferenceEquals(_active, job)) EnqueueLocked(job);
         }
@@ -308,7 +327,7 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         catch (ObjectDisposedException) { }
     }
 
-    // 하나의 디코더에서 연속 구간을 공급하고 입력이 없을 때 비동기로 쉽니다.
+    // Rust 예약·우선순위 결과에 따라 하나의 디코더를 실행하고 입력이 없을 때 비동기로 쉽니다.
     private async Task WorkAsync()
     {
         try
@@ -322,17 +341,16 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                     lock (_sync)
                     {
                         if (_disposed) return;
-                        if (_budgetBlocked && (_cache.Budget.LimitBytes != _blockedLimit ||
-                            _cache.Budget.LimitBytes - _cache.Budget.UsedBytes > _blockedAvailable))
-                            _budgetBlocked = false;
+                        RunSchedule(ScheduleCommand.RefreshBudget);
                         ScheduleWindowLocked();
-                        while (_queue.TryDequeue(out var item, out _))
+                        ulong next;
+                        while ((next = _queue.Take()) != 0)
                         {
-                            if (item.Version != item.Job.Version || !_pending.TryGetValue(item.Job.Key, out var current) || !ReferenceEquals(current, item.Job)) continue;
-                            if (current.Optional && (_interactionPauses > 0 || _cache.Budget.OptionalAllocationsPaused || !_cache.HasMetadataCapacity))
-                            { _cursor = Math.Min(_cursor, current.Key.FrameIndex); _pending.Remove(current.Key); continue; }
+                            var current = _jobs[next];
+                            if (RunSchedule(ScheduleCommand.ShouldHoldOptional, flags: current.Optional ? 1u : 0u).Decision)
+                            { RunSchedule(ScheduleCommand.Rewind, current.Key.FrameIndex); RemovePendingLocked(current); continue; }
                             if (!current.Optional && current.Waiters.All(w => w.Completion.Task.IsCompleted))
-                            { _pending.Remove(current.Key); continue; }
+                            { RemovePendingLocked(current); continue; }
                             job = current;
                             _active = job;
                             job.Cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -348,13 +366,13 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         finally
         {
             Pending[] pending;
-            lock (_sync) { pending = _pending.Values.ToArray(); _pending.Clear(); _queue.Clear(); }
+            lock (_sync) { pending = _jobs.Values.ToArray(); _jobs.Clear(); _queue.Dispose(); _schedule.Dispose(); }
             foreach (var job in pending)
                 foreach (var waiter in job.Waiters) waiter.Completion.TrySetCanceled();
         }
     }
 
-    // 할당·렌더·완료 통지를 메타데이터 잠금 밖에서 수행합니다.
+    // Rust가 허용한 예약·재시도 정책에 따라 픽셀 할당·렌더·완료 통지를 실행합니다.
     private async Task RenderJobAsync(Pending job)
     {
         VideoPreviewFrameCache.OwnedBuffer? buffer = null;
@@ -373,15 +391,14 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                 if (buffer is null)
                 {
                     bool nearby;
-                    lock (_sync) nearby = job.Optional && _interactionPauses == 0 && !_cache.Budget.OptionalAllocationsPaused &&
-                        _cache.HasMetadataCapacity && _window.Contains(job.Key.FrameIndex) && _nearReclaims.Add(job.Key.FrameIndex);
+                    lock (_sync) nearby = RunSchedule(ScheduleCommand.AllowNearReclaim, job.Key.FrameIndex, job.Optional ? 1u : 0u).Decision;
                     if (nearby && _cache.TryReclaimForPrefetch(_plan.Profile.FrameBytes))
                         buffer = await _cache.RentAsync(checked((int)_plan.Profile.FrameBytes), true, job.Cancellation!.Token).ConfigureAwait(false);
                     lock (_sync) optional = job.Optional;
                     if (buffer is null && !optional) buffer = await _cache.RentAsync(checked((int)_plan.Profile.FrameBytes), false, job.Cancellation!.Token).ConfigureAwait(false);
                 }
                 bool optionalBlocked;
-                lock (_sync) optionalBlocked = job.Optional && (_interactionPauses > 0 || _cache.Budget.OptionalAllocationsPaused || !_cache.HasMetadataCapacity);
+                lock (_sync) optionalBlocked = RunSchedule(ScheduleCommand.ShouldHoldOptional, flags: job.Optional ? 1u : 0u).Decision;
                 if (buffer is not null && optionalBlocked)
                 {
                     _cache.Return(buffer);
@@ -407,7 +424,9 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
             {
                 waiters = job.Waiters.ToArray();
                 _active = null;
-                if (failure is not null && failure is not OperationCanceledException) _prefetchDisabled = true;
+                var outcome = (job.Optional ? 1u : 0u) | (unavailable ? 2u : 0u) |
+                    (failure is not null and not OperationCanceledException ? 4u : 0u);
+                var completion = RunSchedule(ScheduleCommand.Finish, job.Key.FrameIndex, outcome);
                 job.Cancellation?.Dispose(); job.Cancellation = null;
                 if (result is null && failure is null or OperationCanceledException && !_disposed && waiters.Any(w => !w.Completion.Task.IsCompleted))
                 {
@@ -417,17 +436,12 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
                 }
                 else
                 {
-                    _pending.Remove(job.Key);
+                    RemovePendingLocked(job);
                     job.Waiters.Clear();
                 }
-                if (unavailable && job.Optional)
+                if (completion.RemoveOptional)
                 {
-                    _budgetBlocked = true;
-                    _blockedLimit = _cache.Budget.LimitBytes;
-                    _blockedAvailable = _blockedLimit - _cache.Budget.UsedBytes;
-                    _cursor = job.Key.FrameIndex;
-                    foreach (var optionalJob in _pending.Values.Where(j => j.Optional).ToArray())
-                        _pending.Remove(optionalJob.Key);
+                    RemoveOptionalBindingsLocked(rewind: false);
                     RebuildQueueLocked();
                 }
                 // 메모리 부족을 만난 선택적 작업을 즉시 재예약하여 바쁜 반복을 만들지 않습니다.
@@ -450,25 +464,27 @@ internal sealed class VideoPreviewRenderCoordinator : IDisposable
         }
     }
 
-    // 현재 요청과 선행 렌더를 함께 취소하되 재사용 가능한 캐시는 창이 소유합니다.
+    // 예약을 닫고 실제 작업 취소를 전달하되 캐시와 종료 중인 작업의 소유권은 유지합니다.
     public void Dispose()
     {
         lock (_sync)
         {
             if (_disposed) return;
             _disposed = true;
+            if (!_schedule.IsClosed) RunSchedule(ScheduleCommand.Close);
         }
         _cache.Budget.AvailabilityChanged -= OnAvailabilityChanged;
         CancelSafely(_lifetime);
         _signal.Writer.TryComplete();
     }
 
-    private sealed class Pending(VideoPreviewFrameKey key)
+    // 호스트의 완료·취소 객체를 네이티브 작업 식별자와 연결합니다.
+    private sealed class Pending(ulong id, VideoPreviewFrameKey key)
     {
+        public ulong Id { get; } = id;
         public VideoPreviewFrameKey Key { get; } = key;
         public List<Waiter> Waiters { get; } = [];
         public bool Optional = true;
-        public int Version;
         public CancellationTokenSource? Cancellation;
         public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

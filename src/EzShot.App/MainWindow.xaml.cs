@@ -17,7 +17,9 @@ public sealed partial class MainWindow : Window
     private readonly TrayService _trayService;
     private Type? _currentPageType;
     private nint _windowHandle;
+    private bool _savingBeforeExit, _settingsFlushed;
 
+    // 메인 화면을 구성하고 마지막 창 크기를 최초 표시 전에 복원한다.
     public MainWindow()
     {
         InitializeComponent();
@@ -32,6 +34,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
 
         AppWindow.Resize(WindowSizingPolicy.GetMainWindowSize(AppWindow));
+        if (AppServices.SettingsLoaded) _ = new WindowStateController(this, "Main");
         AppWindow.SetIcon(GetAppIconPath());
         AppWindow.Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
@@ -222,10 +225,20 @@ public sealed partial class MainWindow : Window
         return DefSubclassProc(hwnd, message, wParam, lParam);
     }
 
-    private void MainWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+    // 트레이 숨김과 실제 종료를 구분하고 종료 전에 모든 설정 저장을 완료한다.
+    private async void MainWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (_trayService.IsExitRequested)
         {
+            if (_settingsFlushed) return;
+            args.Cancel = true;
+            if (_savingBeforeExit) return;
+            _savingBeforeExit = true;
+            await WindowStateController.FlushAllAsync();
+            await AppServices.FlushSettingsAsync();
+            _settingsFlushed = true;
+            _savingBeforeExit = false;
+            TrayService.RequestWindowClose(this);
             return;
         }
 

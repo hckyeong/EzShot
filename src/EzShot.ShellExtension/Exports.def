@@ -1,0 +1,4 @@
+LIBRARY EzShot.ShellExtension.dll
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

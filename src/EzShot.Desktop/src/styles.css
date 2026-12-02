@@ -1,0 +1,108 @@
+:root {
+  font-family: "Noto Sans", "Segoe UI", sans-serif;
+  color-scheme: dark;
+  color: #f6f6f6;
+  background: #202020;
+  font-size: 14px;
+  font-weight: 400;
+  --ez-page: #202020;
+  --ez-panel: #262626;
+  --ez-control: #353535;
+  --ez-line: #414141;
+  --ez-secondary: #c6c6c6;
+  --ez-accent: #62d5cf;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+.ez-application { display: flex; flex-direction: column; }
+.ez-window-body { flex: 1; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
+.ez-titlebar { height: 32px; flex: 0 0 32px; display: flex; background: #202020; user-select: none; }
+.ez-title-drag { padding-inline: 12px; display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+.ez-title-drag img { width: 16px; height: 16px; pointer-events: none; }
+.ez-title-drag span { font-size: 12px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; pointer-events: none; }
+.ez-caption-buttons { display: flex; }
+.ez-caption-buttons button { height: 32px; width: 46px; padding: 0; font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets"; border: 0; background: transparent; border-radius: 0; cursor: default; }
+.ez-caption-buttons button:hover { background: #3a3a3a; }
+.ez-caption-buttons [data-command="close"]:hover { background: #c42b1c; color: white; }
+.ez-shell { min-height: 0; flex: 1; display: grid; grid-template-columns: 56px minmax(0, 1fr); }
+.ez-sidebar { display: flex; gap: 4px; align-items: center; flex-direction: column; padding-block: 7px; background: var(--ez-panel); }
+.ez-sidebar button { display: grid; place-items: center; position: relative; width: 42px; height: 38px; border: 0; padding: 0; background: transparent; font: 16px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+.ez-sidebar button[aria-current="page"] { background: #343434; }
+.ez-sidebar button[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; background: var(--ez-accent); border-radius: 2px; }
+.ez-sidebar button:hover { background: #393939; }
+.ez-content { overflow: auto; min-width: 0; min-height: 0; scrollbar-color: #636363 transparent; }
+.ez-page { display: flex; flex-direction: column; gap: 20px; max-width: 720px; min-width: 320px; padding: 32px; align-items: flex-start; }
+.ez-capture { max-width: 560px; }
+.ez-page h1 { font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; }
+.ez-page h2 { margin: 0; font-weight: 600; font-size: 16px; }
+.ez-page h3 { margin: 0 0 8px; font-weight: 600; font-size: 14px; color: var(--ez-secondary); }
+.ez-page p { margin: 0; }
+.ez-page-title { display: flex; flex-direction: column; gap: 6px; }
+.ez-button-list { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.ez-button-list > button, .ez-monitor-row button, .ez-monitor-row select { width: 180px; height: 32px; }
+.ez-monitor-row { display: flex; gap: 12px; align-items: center; }
+.ez-page button, .ez-page select, .ez-dialog button, .ez-caption-buttons button, .ez-record-overlay button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 32px; font: inherit; color: inherit; padding: 4px 12px;
+  border: 1px solid #4a4a4a; border-bottom-color: #2b2b2b; border-radius: 4px; background: var(--ez-control);
+}
+.ez-caption-buttons button { border: 0; padding: 0; background: transparent; border-radius: 0; font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+.ez-page select { text-align: left; }
+.ez-page :is(button,select):hover:not(:disabled), .ez-dialog button:hover:not(:disabled), .ez-record-overlay button:hover { background: #414141; }
+.ez-page :is(button,select):disabled { color: #858585; background: #292929; border-color: #383838; }
+.ez-page :is(button,select,input):focus-visible, .ez-dialog button:focus-visible, .ez-sidebar button:focus-visible { outline: 2px solid var(--ez-accent); outline-offset: 2px; }
+.ez-page .ez-accent, .ez-dialog .ez-accent { background: var(--ez-accent); color: #102322; border-color: var(--ez-accent); }
+.ez-page .ez-accent:hover:not(:disabled), .ez-dialog .ez-accent:hover:not(:disabled) { background: #84e1dd; }
+.ez-status, .ez-caption, .ez-page-title p { color: var(--ez-secondary); }
+.ez-status { white-space: pre-wrap; word-break: break-word; }
+.ez-caption { font-size: 12px; }
+.ez-settings { gap: 24px; }
+.ez-setting-group, .ez-settings-inner { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.ez-settings-inner { margin-inline-start: 16px; }
+.ez-settings-inner label { display: flex; flex-direction: column; gap: 6px; }
+.ez-settings-inner select { min-width: 220px; }
+.ez-page .ez-toggle-label { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; cursor: default; }
+.ez-page input[type="checkbox"] { appearance: none; margin: 0; width: 40px; height: 20px; border: 1px solid #858585; border-radius: 12px; background: #292929; position: relative; cursor: pointer; }
+.ez-page input[type="checkbox"]::after { content: ""; width: 10px; height: 10px; background: #e5e5e5; border-radius: 50%; position: absolute; top: 4px; left: 4px; }
+.ez-page input[type="checkbox"]:checked { background: var(--ez-accent); border-color: var(--ez-accent); }
+.ez-page input[type="checkbox"]:checked::after { left: 24px; background: #143332; }
+.ez-hotkeys { gap: 12px; }
+.ez-hotkeys section { width: 100%; }
+.ez-hotkeys section + section { border-top: 1px solid #383838; padding-top: 10px; }
+.ez-hotkey-grid { display: grid; grid-template-columns: 160px auto; gap: 8px 24px; align-items: center; justify-items: start; }
+.ez-hotkey-grid button { min-width: 54px; }
+.ez-hotkeys p { color: var(--ez-secondary); }
+.ez-dialog { color: inherit; background: var(--ez-panel); border: 1px solid #4b4b4b; border-radius: 8px; box-shadow: 0 12px 40px #0008; padding: 20px; }
+.ez-dialog::backdrop { background: #0007; }
+.ez-dialog h2 { font-size: 20px; margin: 0 0 10px; }
+.ez-dialog p { color: var(--ez-secondary); }
+.ez-dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+.ez-hotkey-dialog output { display: block; min-width: 240px; padding: 12px; border-radius: 4px; border: 1px solid var(--ez-line); }
+.ez-history-dialog { width: min(520px, calc(100% - 28px)); }
+.ez-history-list { display: grid; gap: 5px; max-height: min(410px, 54vh); overflow-y: auto; }
+.ez-history-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; padding: 6px; border: 1px solid transparent; border-radius: 4px; }
+.ez-history-row[aria-selected="true"] { background: #414949; border-color: #51736e; }
+.ez-history-row img { width: 96px; height: 56px; object-fit: contain; background: #101010; }
+.ez-history-row span { color: var(--ez-secondary); font-size: 12px; }
+.ez-fatal { padding: 24px; color: #ffb6ad; overflow-wrap: anywhere; }
+.ez-selection-root, .ez-selection-area { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+.ez-selection-area { position: fixed; inset: 0; box-shadow: inset 0 0 0 1px #61d9d2; background: #031b2034; cursor: crosshair; user-select: none; }
+.ez-selection-snapshot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+.ez-selection-area[data-frozen]::after { content: ""; position: absolute; inset: 0; background: #ffffff38; pointer-events: none; }
+.ez-selection-hint, .ez-selection-rect { z-index: 1; }
+.ez-selection-hint { background: #202020e9; position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 7px 12px; border-radius: 5px; white-space: nowrap; }
+.ez-selection-rect { position: absolute; pointer-events: none; outline: 2px solid #2d8cff; background: transparent; }
+.ez-selection-rect::after { content: attr(data-size); position: absolute; top: 4px; left: 4px; white-space: nowrap; background: #202020da; padding: 2px 6px; border-radius: 3px; }
+.ez-crosshair-x, .ez-crosshair-y { position: absolute; pointer-events: none; background: #75e7f8; z-index: 2; }
+.ez-crosshair-x { left: 0; right: 0; height: 1px; }
+.ez-crosshair-y { top: 0; bottom: 0; width: 1px; }
+.ez-recording-border { width: 100%; height: 100%; border: solid #ff0000; pointer-events: none; animation: ez-record-pulse 650ms ease-in-out infinite alternate; }
+@keyframes ez-record-pulse { to { border-color: #b00000; } }
+@media (max-width: 550px) { .ez-monitor-row { flex-wrap: wrap; } .ez-dialog-actions { flex-wrap: wrap; } }
+
+/* 업데이트 알림은 캡처 입력을 가리지 않는 메인 창 하단에 표시합니다. */
+.ez-update-notice { flex: 0 0 auto; margin: 0 12px 8px; padding: 8px; border: 1px solid var(--ez-line); color: var(--ez-accent); background: var(--ez-panel); cursor: pointer; }
+.ez-update-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ez-updates progress { width: 100%; }

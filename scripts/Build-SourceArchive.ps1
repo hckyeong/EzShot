@@ -1,6 +1,8 @@
 ﻿param(
     [string] $InstallerPath = 'artifacts\installer\EzShotSetup.exe',
-    [string] $OutputPath = 'artifacts\installer\EzShot-Source.zip'
+    [string] $OutputPath = 'artifacts\installer\EzShot-Source.zip',
+    [string] $PublishDirectory = 'artifacts\publish\EzShot-win-x64-portable',
+    [switch] $Tauri
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,10 +23,10 @@ function Get-ArchiveSourceFiles([string] $Directory) {
     foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
         if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
         if ($item.PSIsContainer) {
-            if ($item.Name -in @('bin', 'obj', 'TestResults', 'prerequisites') -or $item.Name.StartsWith('.')) { continue }
+            if ($item.Name -in @('bin', 'obj', 'TestResults', 'prerequisites', 'target', 'node_modules', 'dist', 'gen', 'Config') -or $item.Name.StartsWith('.')) { continue }
             Get-ArchiveSourceFiles -Directory $item.FullName
         }
-        elseif ($item.Extension -in @('.cs', '.csproj', '.xaml', '.axaml', '.sln', '.manifest', '.ico', '.png', '.jpg', '.svg', '.ttf', '.otf', '.json', '.pubxml', '.ps1', '.iss', '.props', '.targets', '.txt', '.md', '.resx') -or $item.Name -eq 'LICENSE') {
+        elseif ($item.Extension -in @('.ts', '.js', '.css', '.html', '.yml', '.yaml', '.pub', '.minisig', '.rs', '.toml', '.lock', '.cpp', '.h', '.vcxproj', '.def', '.xml', '.cs', '.csproj', '.xaml', '.axaml', '.sln', '.manifest', '.ico', '.png', '.jpg', '.svg', '.ttf', '.otf', '.json', '.pubxml', '.ps1', '.py', '.iss', '.props', '.targets', '.txt', '.md', '.resx') -or $item.Name -like 'LICENSE*' -or $item.Name -like 'COPYRIGHT*' -or $item.Name -like 'COPYING*') {
             $item
         }
     }
@@ -45,19 +47,22 @@ $sourceFiles = @(
     foreach ($name in @('src', 'tests', 'scripts', 'installer', 'docs', 'third_party\sharex', 'third_party\sharex-image-editor', 'third_party\ffmpeg\licenses')) {
         Get-ArchiveSourceFiles -Directory (Join-Path $repoRoot $name)
     }
-    foreach ($name in @('EzShot.sln', 'Directory.Build.props', 'global.json', 'LICENSE.txt', 'NOTICE.md', 'SOURCE-BUILD.md')) {
+    if (Test-Path -LiteralPath (Join-Path $repoRoot '.github\workflows')) { Get-ArchiveSourceFiles -Directory (Join-Path $repoRoot '.github\workflows') }
+    foreach ($name in @('EzShot.sln', 'Directory.Build.props', 'global.json', 'LICENSE.txt', 'NOTICE.md', 'SOURCE-BUILD.md', 'src/EzShot.Native/.cargo/config.toml')) {
         Get-Item -LiteralPath (Join-Path $repoRoot $name)
     }
 ) | Sort-Object FullName -Unique
 
-$publishPath = Join-Path $repoRoot 'artifacts\publish\EzShot-win-x64-portable'
+$publishPath = Resolve-SourceArchivePath -Path $PublishDirectory
+# 배포 유형에 실제 포함된 실행 파일만 대응 소스 메타데이터에 연결합니다.
+$binaries = if ($Tauri) { @('EzShot.App.exe', 'host\EzShot.DesktopHost.exe', 'libSkiaSharp.dll', 'libHarfBuzzSharp.dll') } else { @('EzShot.App.dll', 'EzShot.Core.dll', 'EzShot.Infrastructure.dll', 'EzShot.ImageEditing.ShareX.dll', 'EzShot.NativeBridge.dll', 'ezshot_native.dll') }
 $metadata = [ordered]@{
     CreatedUtc = [DateTime]::UtcNow.ToString('o')
     Installer = [IO.Path]::GetFileName($installer)
     InstallerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
     ShareXCommit = 'df5097520dffbfa1997d6556e38a6a6fb25a9fa5'
     ShareXImageEditorCommit = '651b1d8de4bc1f874790870560314670cd038684'
-    ApplicationBinaries = @('EzShot.App.dll', 'EzShot.Core.dll', 'EzShot.Infrastructure.dll', 'EzShot.ImageEditing.ShareX.dll') | ForEach-Object {
+    ApplicationBinaries = $binaries | ForEach-Object {
         @{ File = $_; Sha256 = (Get-FileHash -LiteralPath (Join-Path $publishPath $_) -Algorithm SHA256).Hash }
     }
 }

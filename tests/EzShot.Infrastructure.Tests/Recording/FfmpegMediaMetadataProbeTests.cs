@@ -1,102 +1,68 @@
 using EzShot.Infrastructure.Recording;
+using EzShot.NativeBridge;
 
 namespace EzShot.Infrastructure.Tests.Recording;
 
 public sealed class FfmpegMediaMetadataProbeTests
 {
-    [Fact]
-    public async Task ReadAsync_Runs_Ffmpeg_Input_Probe_And_Returns_Metadata()
+    // 네이티브 반환값의 원본 크기·정수 FPS·비율·회전을 기존 표시 계약으로 변환합니다.
+    [Theory]
+    [InlineData(0u, 768d, 360d)]
+    [InlineData(90u, 360d, 768d)]
+    [InlineData(180u, 768d, 360d)]
+    [InlineData(270u, 360d, 768d)]
+    public async Task ReadAsync_PreservesDisplayMetadata(uint rotation, double width, double height)
     {
-        var inputPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.mp4");
-        await File.WriteAllBytesAsync(inputPath, [], CancellationToken.None);
-
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".mp4");
+        await File.WriteAllBytesAsync(path, []);
         try
         {
-            var runner = new FakeMetadataProbeRunner("""
-Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'sample.mp4':
-  Duration: 00:00:05.00, start: 0.000000, bitrate: 1000 kb/s
-  Stream #0:0: Video: h264, yuv420p, 640x360, 30 fps, 30 tbr, 15360 tbn
-  Stream #0:1: Audio: aac, 48000 Hz, stereo
-""");
-            var probe = new FfmpegMediaMetadataProbe("ffmpeg.exe", runner);
-
-            var metadata = await probe.ReadAsync(inputPath, CancellationToken.None);
-
-            Assert.Equal("ffmpeg.exe", runner.FfmpegPath);
-            Assert.Equal($"-hide_banner -i \"{inputPath}\"", runner.Arguments);
-            Assert.Equal(TimeSpan.FromSeconds(5), metadata.Duration);
-            Assert.Equal(640, metadata.Width);
-            Assert.Equal(360, metadata.Height);
-            Assert.Equal(30, metadata.FrameRate);
-            Assert.True(metadata.HasAudio);
+            var probe = new FfmpegMediaMetadataProbe((input, _) =>
+            {
+                Assert.Equal(path, input);
+                return Task.FromResult(new NativeMediaInfo { Width = 640, Height = 360, FrameRateNumerator = 30000,
+                    FrameRateDenominator = 1001, DurationTicks = TimeSpan.FromSeconds(5).Ticks,
+                    HasAudio = 1, PixelAspectNumerator = 6, PixelAspectDenominator = 5, Rotation = rotation });
+            });
+            var info = await probe.ReadAsync(path, CancellationToken.None);
+            Assert.Equal(TimeSpan.FromSeconds(5), info.Duration); Assert.Equal(640, info.Width); Assert.Equal(360, info.Height);
+            Assert.Equal(30, info.FrameRate); Assert.True(info.HasAudio);
+            Assert.Equal(width, info.DisplayWidth); Assert.Equal(height, info.DisplayHeight);
         }
-        finally
-        {
-            File.Delete(inputPath);
-        }
+        finally { File.Delete(path); }
     }
 
+    // 확장자·파일 존재·취소 검사에서 네이티브 작업을 시작하지 않습니다.
     [Fact]
-    public async Task ReadAsync_Rejects_NonMp4_File()
+    public async Task ReadAsync_RejectsInvalidInputBeforeProbe()
     {
-        var probe = new FfmpegMediaMetadataProbe("ffmpeg.exe", new FakeMetadataProbeRunner(string.Empty));
-
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => probe.ReadAsync(@"C:\Videos\sample.mov", CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task ReadAsync_Rejects_Missing_Input_File()
-    {
-        var missingPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.mp4");
-        var probe = new FfmpegMediaMetadataProbe("ffmpeg.exe", new FakeMetadataProbeRunner(string.Empty));
-
-        await Assert.ThrowsAsync<FileNotFoundException>(
-            () => probe.ReadAsync(missingPath, CancellationToken.None));
-    }
-
-    [Fact]
-    // 녹화 보관에는 벽시계 대신 실제 MKV 스트림의 길이를 사용합니다.
-    public async Task ReadRecordingAsync_Uses_Recorded_Stream_Duration()
-    {
-        var input = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.mkv");
-        await File.WriteAllBytesAsync(input, []);
+        var probe = new FfmpegMediaMetadataProbe((_, _) => throw new InvalidOperationException("호출되면 안 됩니다."));
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".mp4");
+        await Assert.ThrowsAsync<ArgumentException>(() => probe.ReadAsync(Path.ChangeExtension(path, ".mov"), default));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => probe.ReadAsync(path, default));
+        await File.WriteAllBytesAsync(path, []);
         try
         {
-            var runner = new FakeMetadataProbeRunner("Duration: 00:00:03.47, start: 0.000000\n  Stream #0:0: Video: h264, yuv420p, 640x360, 30 fps, 30 tbr");
-            var result = await new FfmpegMediaMetadataProbe("ffmpeg.exe", runner).ReadRecordingAsync(input, CancellationToken.None);
-            Assert.Equal(TimeSpan.FromSeconds(3.47), result.Duration);
-            Assert.False(result.HasAudio);
-            Assert.Contains(input, runner.Arguments);
-            using var cancellation = new CancellationTokenSource();
-            cancellation.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                new FfmpegMediaMetadataProbe("ffmpeg.exe", runner).ReadRecordingAsync(input, cancellation.Token));
+            using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe.ReadAsync(path, cancellation.Token));
         }
-        finally { File.Delete(input); }
+        finally { File.Delete(path); }
     }
 
-    private sealed class FakeMetadataProbeRunner : IFfmpegMediaMetadataProbeRunner
+    // MKV 조회는 실제 파일 길이를 사용하고 미지정 픽셀 비율을 정사각형으로 해석합니다.
+    [Fact]
+    public async Task ReadRecordingAsync_PreservesDurationAndUnknownAspect()
     {
-        private readonly string _output;
-
-        public FakeMetadataProbeRunner(string output)
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".mkv");
+        await File.WriteAllBytesAsync(path, []);
+        try
         {
-            _output = output;
+            var probe = new FfmpegMediaMetadataProbe((_, _) => Task.FromResult(new NativeMediaInfo
+                { Width = 640, Height = 360, FrameRateNumerator = 30, FrameRateDenominator = 1, DurationTicks = 34_700_000 }));
+            var info = await probe.ReadRecordingAsync(path, default);
+            Assert.Equal(TimeSpan.FromSeconds(3.47), info.Duration); Assert.False(info.HasAudio);
+            Assert.Equal(640, info.DisplayWidth); Assert.Equal(360, info.DisplayHeight);
         }
-
-        public string FfmpegPath { get; private set; } = string.Empty;
-
-        public string Arguments { get; private set; } = string.Empty;
-
-        public Task<FfmpegMediaMetadataProbeResult> RunAsync(
-            string ffmpegPath,
-            string arguments,
-            CancellationToken cancellationToken)
-        {
-            FfmpegPath = ffmpegPath;
-            Arguments = arguments;
-            return Task.FromResult(new FfmpegMediaMetadataProbeResult(1, _output));
-        }
+        finally { File.Delete(path); }
     }
 }

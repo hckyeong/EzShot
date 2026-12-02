@@ -5,6 +5,22 @@ namespace EzShot.Infrastructure.Tests.Recording;
 
 public sealed class RecordingEncoderPreferenceStoreTests
 {
+    // 미래 버전은 인코더 후보로 사용하지 않고 새 성공값으로 덮어쓰지도 않는다.
+    [Fact]
+    public async Task FuturePreference_IsPreservedOnSave()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+        const string content = "{\"schema\":2,\"encoder\":\"AmdH264\",\"savedAtUtc\":\"2026-10-02T00:00:00Z\"}";
+        try
+        {
+            await File.WriteAllTextAsync(path, content);
+            var store = new RecordingEncoderPreferenceStore(path);
+            Assert.Null(await store.LoadAsync());
+            await Assert.ThrowsAsync<IOException>(() => store.SaveAsync(RealtimeRecordingEncoderKind.NvidiaH264));
+            Assert.Equal(content, await File.ReadAllTextAsync(path));
+        }
+        finally { File.Delete(path); }
+    }
     // 저장소를 새로 만들어도 성공 후보가 보존됩니다.
     [Fact]
     public async Task Save_Load_PreservesEncoder()

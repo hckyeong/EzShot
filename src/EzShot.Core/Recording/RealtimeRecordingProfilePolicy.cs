@@ -1,98 +1,30 @@
 using EzShot.Core.Capture;
+using EzShot.NativeBridge;
 
 namespace EzShot.Core.Recording;
 
 public static class RealtimeRecordingProfilePolicy
 {
-    // 사용 가능한 후보 중 고정 우선순위에 따른 옵션을 생성합니다.
+    // 사용 가능한 인코더 집합을 Rust에 전달하여 후보와 녹화 옵션을 함께 받습니다.
     public static RealtimeRecordingEncodingOptions CreateOptions(
-        ScreenRect sourceRect,
-        int frameRate,
-        RecordingQualityProfile profile,
-        IReadOnlySet<RealtimeRecordingEncoderKind> supportedEncoders,
-        bool useMediaFoundationHardwareEncoding)
+        ScreenRect sourceRect, int frameRate, RecordingQualityProfile profile,
+        IReadOnlySet<RealtimeRecordingEncoderKind> supportedEncoders, bool useMediaFoundationHardwareEncoding)
     {
         ArgumentNullException.ThrowIfNull(supportedEncoders);
-        var encoder = RecordingEncoderSelectionPolicy.GetCandidates()
-            .Where(supportedEncoders.Contains).Cast<RealtimeRecordingEncoderKind?>().FirstOrDefault()
-            ?? throw new InvalidOperationException("사용 가능한 H.264 인코더를 찾을 수 없습니다.");
-        return CreateOptionsForEncoder(sourceRect, frameRate, profile, encoder);
+        uint supported = 0;
+        foreach (var encoder in Enum.GetValues<RealtimeRecordingEncoderKind>())
+            if (supportedEncoders.Contains(encoder)) supported |= 1u << (int)encoder;
+        var value = NativeRecordingPolicy.Profile(sourceRect.Width, sourceRect.Height, frameRate, (int)profile, 0, supported, choose: true);
+        return ToOptions(value, frameRate, profile);
     }
 
-    // 지정한 인코더에 기존 프로필의 비트레이트와 품질 규칙을 적용합니다.
+    // 지정한 인코더에 Rust의 기존 프로필 품질 규칙을 적용합니다.
     public static RealtimeRecordingEncodingOptions CreateOptionsForEncoder(
-        ScreenRect sourceRect, int frameRate, RecordingQualityProfile profile,
-        RealtimeRecordingEncoderKind encoder)
-    {
-        if (!Enum.IsDefined(encoder))
-            throw new ArgumentOutOfRangeException(nameof(encoder));
-        if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(sourceRect), "녹화 영역 크기는 0보다 커야 합니다.");
-        }
+        ScreenRect sourceRect, int frameRate, RecordingQualityProfile profile, RealtimeRecordingEncoderKind encoder) =>
+        ToOptions(NativeRecordingPolicy.Profile(sourceRect.Width, sourceRect.Height, frameRate, (int)profile, (int)encoder), frameRate, profile);
 
-        if (frameRate <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(frameRate), "FPS는 0보다 커야 합니다.");
-        }
-
-        var rule = GetRule(profile);
-        var pixelsPerSecond = (double)sourceRect.Width * sourceRect.Height * frameRate;
-        var recommendedBitrate = Math.Round(
-            pixelsPerSecond * rule.BitsPerPixelFrame,
-            MidpointRounding.AwayFromZero);
-        var bitrate = (int)Math.Clamp(
-            recommendedBitrate,
-            rule.MinimumBitrate,
-            rule.MaximumBitrate);
-
-        return new RealtimeRecordingEncodingOptions(
-            frameRate,
-            bitrate,
-            UseHardwareEncoding: false,
-            KeyFrameInterval: frameRate * 2,
-            profile,
-            encoder,
-            rule.RateControlMode,
-            rule.MaximumBitrate,
-            rule.Quality);
-    }
-
-    private static ProfileRule GetRule(RecordingQualityProfile profile)
-    {
-        return profile switch
-        {
-            RecordingQualityProfile.Game => new ProfileRule(
-                BitsPerPixelFrame: 0.24d,
-                MinimumBitrate: 8_000_000,
-                MaximumBitrate: 120_000_000,
-                RealtimeRecordingRateControlMode.PeakConstrainedVbr,
-                Quality: 82),
-            RecordingQualityProfile.StorageSaver => new ProfileRule(
-                BitsPerPixelFrame: 0.08d,
-                MinimumBitrate: 3_000_000,
-                MaximumBitrate: 20_000_000,
-                RealtimeRecordingRateControlMode.PeakConstrainedVbr,
-                Quality: 65),
-            RecordingQualityProfile.HighQuality => new ProfileRule(
-                BitsPerPixelFrame: 0.32d,
-                MinimumBitrate: 12_000_000,
-                MaximumBitrate: 160_000_000,
-                RealtimeRecordingRateControlMode.Quality,
-                Quality: 90),
-            _ => new ProfileRule(
-                BitsPerPixelFrame: 0.14d,
-                MinimumBitrate: 4_000_000,
-                MaximumBitrate: 50_000_000,
-                RealtimeRecordingRateControlMode.PeakConstrainedVbr,
-                Quality: 75)
-        };
-    }
-
-    private sealed record ProfileRule(
-        double BitsPerPixelFrame,
-        int MinimumBitrate,
-        int MaximumBitrate,
-        RealtimeRecordingRateControlMode RateControlMode,
-        int Quality);
+    // 계산 결과를 기존 공개 녹화 옵션 형식으로 변환합니다.
+    private static RealtimeRecordingEncodingOptions ToOptions(NativeRecordingProfile value, int frameRate, RecordingQualityProfile profile) =>
+        new(frameRate, value.Bitrate, false, value.KeyFrames, profile, (RealtimeRecordingEncoderKind)value.Encoder,
+            (RealtimeRecordingRateControlMode)value.RateControl, value.MaxBitrate, value.Quality);
 }

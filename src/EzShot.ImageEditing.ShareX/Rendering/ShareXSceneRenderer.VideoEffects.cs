@@ -1,4 +1,5 @@
 using EzShot.Core.VideoEditing;
+using EzShot.NativeBridge;
 using ShareX.ImageEditor.Core.Annotations;
 using SkiaSharp;
 
@@ -27,19 +28,41 @@ public static partial class ShareXSceneRenderer
     public static void WriteVideoEffectPng(VideoEffect effect, int width, int height, double scaleX, double scaleY,
         double offsetX, double offsetY, string path)
     {
-        if (width <= 0 || height <= 0 || (long)width * height > 67_108_864)
-            throw new ArgumentOutOfRangeException(nameof(width), "효과 비트맵 크기가 허용 범위를 벗어납니다.");
-        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var canvas = new SKCanvas(bitmap);
-        canvas.Clear(SKColors.Transparent);
-        canvas.Translate((float)offsetX, (float)offsetY);
-        canvas.Scale((float)scaleX, (float)scaleY);
-        DrawVideoEffect(canvas, bitmap, effect);
-        canvas.Flush();
+        using var bitmap = CreateVideoEffectBitmap(effect, width, height, scaleX, scaleY, offsetX, offsetY);
         using var image = SKImage.FromBitmap(bitmap);
         using var png = image.Encode(SKEncodedImageFormat.Png, 100);
         using var output = File.Create(path);
         png.SaveTo(output);
+    }
+
+    // 기존 PNG와 같은 독립 알파 픽셀을 파일 없이 Rust 영상 합성기로 전달합니다.
+    public static byte[] RenderVideoEffectPixels(VideoEffect effect, int width, int height, double scaleX, double scaleY,
+        double offsetX, double offsetY)
+    {
+        using var bitmap = CreateVideoEffectBitmap(effect, width, height, scaleX, scaleY, offsetX, offsetY);
+        var pixels = bitmap.GetPixelSpan().ToArray();
+        NativeBackend.UnpremultiplyRaster(pixels, new(width, height, bitmap.RowBytes, NativePixelAlpha.Premultiplied));
+        return pixels;
+    }
+
+    // 파일 출력과 메모리 출력이 같은 배치·불투명도·도형 그리기 경로를 사용하게 합니다.
+    private static SKBitmap CreateVideoEffectBitmap(VideoEffect effect, int width, int height, double scaleX, double scaleY,
+        double offsetX, double offsetY)
+    {
+        if (width <= 0 || height <= 0 || (long)width * height > 67_108_864)
+            throw new ArgumentOutOfRangeException(nameof(width), "효과 비트맵 크기가 허용 범위를 벗어납니다.");
+        var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        try
+        {
+            using var canvas = new SKCanvas(bitmap);
+            canvas.Clear(SKColors.Transparent);
+            canvas.Translate((float)offsetX, (float)offsetY);
+            canvas.Scale((float)scaleX, (float)scaleY);
+            DrawVideoEffect(canvas, bitmap, effect);
+            canvas.Flush();
+            return bitmap;
+        }
+        catch { bitmap.Dispose(); throw; }
     }
 
     // 저장과 메모리 미리보기에서 동일한 도형 및 마스크 래스터를 그립니다.

@@ -23,7 +23,7 @@ public sealed partial class VideoEditorWindow
         e.Handled = TryExecuteVideoShortcut(e.Key, modifiers, focused, e.KeyStatus.WasKeyDown);
     }
 
-    // 입력칸과 진행 중 제스처의 선택을 보호하고 클립보드·도구·이력 및 키 반복을 처리합니다.
+    // 목록과 캔버스의 선택 범위를 구분하고 입력칸·제스처 및 키 반복을 보호합니다.
     private bool TryExecuteVideoShortcut(VirtualKey key, VirtualKeyModifiers modifiers, DependencyObject? focused, bool isRepeat)
     {
         if (_dialogOpen || _closed || IsVideoShortcutInput(focused)) return false;
@@ -36,6 +36,11 @@ public sealed partial class VideoEditorWindow
         if (key == VirtualKey.Escape && _cropMode) { SetCropMode(false); return true; }
         if (key == VirtualKey.A && modifiers == VirtualKeyModifiers.Control)
         {
+            if (IsInside(focused, VideoList))
+            {
+                if (_ready && !_closing && !_workspaceBusy && _draggedAsset is null) VideoList.SelectAll();
+                return true;
+            }
             if (Timeline.IsInteracting || _effectGesture is not null || _placementGesture is not null || _marqueeStart is not null || _panStart is not null || _placementReleasePending)
                 return true;
             return _ready && !_workspaceBusy && (SelectAllTimelineItems(focused) || SelectAllPlacements(focused));

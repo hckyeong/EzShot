@@ -1,3 +1,4 @@
+using EzShot.Infrastructure.Tests.Reference;
 using System.Diagnostics;
 using EzShot.Core.VideoEditing;
 using EzShot.Core.VideoLibrary;
@@ -21,8 +22,8 @@ public sealed class VideoEffectMediaTests
         Directory.CreateDirectory(directory);
         try
         {
-            var bottomPath = Path.Combine(directory, "bottom.nut");
-            var topPath = Path.Combine(directory, "top.nut");
+            var bottomPath = Path.Combine(directory, "bottom.mkv");
+            var topPath = Path.Combine(directory, "top.mkv");
             await Run(Ffmpeg(), ["-y", "-f", "lavfi", "-i", "color=blue:s=64x64:r=30:d=0.3", "-c:v", "ffv1", bottomPath]);
             await Run(Ffmpeg(), ["-y", "-f", "lavfi", "-i", "color=white:s=64x64:r=30:d=0.3,drawbox=x=32:y=0:w=32:h=64:color=black:t=fill", "-c:v", "ffv1", topPath]);
             var bottom = new VideoAsset { Name = "아래", VideoPath = bottomPath, Duration = TimeSpan.FromSeconds(.3), Width = 64, Height = 64, FrameRateNumerator = 30 };
@@ -43,8 +44,8 @@ public sealed class VideoEffectMediaTests
                 var project = new VideoTimelineProject(Guid.NewGuid(), VideoTimelineProject.CurrentSchemaVersion, new(64, 64), clips,
                     TimeSpan.Zero, 100, tracks, [lowerPlacement, upperPlacement], effects: [effect], effectTracks: [new(effectTrack, "효과")],
                     layerOrder: order == 0 ? mixedOrder : aboveOrder);
-                var interval = Assert.Single(VideoTimelineMediaService.CalculateCompositionIntervals(project, 30, 1));
-                var batches = VideoTimelineMediaService.BuildCompositionLayerBatches(project, interval, 30, 1);
+                var interval = Assert.Single(LegacyCompositionVideo.CalculateCompositionIntervals(project, 30, 1));
+                var batches = LegacyCompositionVideo.BuildCompositionLayerBatches(project, interval, 30, 1);
                 Assert.Equal(3, batches.Count);
                 Assert.All(batches, batch => Assert.InRange(batch.Clips.Count, 0, 4));
                 Assert.Equal(effectTrack, batches[order == 0 ? 1 : 2].EffectTrackId);
@@ -60,9 +61,9 @@ public sealed class VideoEffectMediaTests
         finally { Directory.Delete(directory, true); }
     }
 
-    // 다섯 영상이 두 배치로 나뉘어도 효과는 완성된 아래 합성에 한 번만 적용합니다.
+    // GIF의 네이티브 계획은 다섯 영상 위 효과를 중복하지 않고 한 번만 배치합니다.
     [Fact]
-    public async Task EffectsRunOnceAfterAllVideoBatches()
+    public async Task GifEffectsRunOnceAfterAllVideoLayers()
     {
         var directory = Path.Combine(Path.GetTempPath(), "EzShotEffectBatch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -79,20 +80,15 @@ public sealed class VideoEffectMediaTests
             var effect = new VideoEffect(Guid.NewGuid(), track, VideoEffectKind.Blur, TimeSpan.Zero, asset.Duration, 0, 0, 32, 32, new());
             var project = new VideoTimelineProject(Guid.NewGuid(), VideoTimelineProject.CurrentSchemaVersion, new(64, 64), clips,
                 TimeSpan.Zero, 100, tracks, [placement], effects: [effect], effectTracks: [new(track, "효과")]);
-            var calls = new List<IReadOnlyList<string>>();
-            var service = new VideoTimelineMediaService(Ffmpeg(), Path.Combine(directory, "cache"), async (args, _, _, token) =>
-            {
-                calls.Add(args);
-                if (args[^1] != "-") await File.WriteAllTextAsync(args[^1], "결과", token);
-            }, (_, _, _, _, _, _, _, path) => File.WriteAllText(path, "마스크"));
-            await service.ExportAsync(project, new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, Path.Combine(directory, "result.mp4"), new());
-            var videoBatches = calls.Where(c => c.Contains(source)).ToArray();
-            Assert.Equal(2, videoBatches.Length);
-            Assert.Equal(4, videoBatches[0].Count(s => s == source));
-            Assert.Equal(1, videoBatches[1].Count(s => s == source));
-            var effectCall = Assert.Single(calls.Where(c => c.Any(s => s.Contains("gblur="))));
-            Assert.Contains(videoBatches[1][^1], effectCall);
-            Assert.True(calls.IndexOf(effectCall) > calls.IndexOf(videoBatches[1]));
+            var service = new VideoTimelineMediaService(Ffmpeg(), Path.Combine(directory, "cache"),
+                (_, _, _, _) => throw new InvalidOperationException("FFmpeg 명령을 실행하면 안 됩니다."),
+                (_, _, _, _, _, _, _, path) => File.WriteAllText(path, "마스크"), gifRenderer: async (plan, path, colors, rasterizer, reserve, progress, token) =>
+                {
+                    Assert.Equal(5, plan.Videos.Length);
+                    Assert.Equal(5u, Assert.Single(plan.Effects).Settings.BeforeVideo);
+                    await File.WriteAllTextAsync(path, "완성 결과", token);
+                });
+            await service.ExportAsync(project, new Dictionary<Guid, VideoAsset> { [asset.Id] = asset }, Path.Combine(directory, "result.gif"), new() { Format = VideoTimelineExportFormat.Gif });
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -134,9 +130,9 @@ public sealed class VideoEffectMediaTests
             TimeSpan.FromSeconds(2.01), 0, 0, 32, 32, new());
         var project = new VideoTimelineProject(Guid.NewGuid(), VideoTimelineProject.CurrentSchemaVersion, new(64, 32), [],
             TimeSpan.Zero, 100, effects: [effect], effectTracks: [new(track, "효과")]);
-        var intervals = VideoTimelineMediaService.CalculateCompositionIntervals(project, 30, 1);
-        Assert.Equal(61, intervals.Sum(i => i.Frames));
-        Assert.Contains(intervals, i => i.StartFrame == 31);
+        var plan = new NativeVideoCompositionPlan(project, new Dictionary<Guid, string>(), 64, 32, 1);
+        Assert.Equal(61, plan.TotalFrames);
+        Assert.Equal(31, Assert.Single(plan.Effects).Settings.StartFrame);
     }
 
     // 내보내기 파이프 검사는 도형 엔진과 분리한 불투명 빨간 PNG를 정확한 요청 크기로 공급합니다.

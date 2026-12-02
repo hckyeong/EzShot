@@ -20,6 +20,7 @@ internal static class Program
     internal static string Case = "초기화", Stage = "시작";
     internal static bool Failed;
     internal static readonly string CasePrefix = Environment.GetEnvironmentVariable("EZSHOT_EDITOR_SMOKE_CASE_PREFIX") ?? "";
+    internal static readonly bool ContinueOnFailure = Environment.GetEnvironmentVariable("EZSHOT_EDITOR_SMOKE_CONTINUE_ON_FAILURE") == "1";
     private static string _report = "";
 
     // 제품 자원을 사용하는 별도 숨김 프로세스를 시작하고 실패 종료 코드를 보존합니다.
@@ -82,6 +83,10 @@ internal sealed partial class SmokeApplication : EzShot.App.App
         try
         {
             Check(ImageEditorUiCatalog.Tools.Count == 33, "도구 카탈로그가 33개가 아닙니다.");
+            await WithWindow("외부 사진 열기/확인·취소·교체", ExternalImageOpen);
+            await WithWindow("외부 사진 열기/형식", ExternalImageFormats);
+            await WithWindow("외부 사진 열기/방향과 비트맵", ExternalImageOrientation);
+            await WithWindow("외부 사진 열기/종료 취소", ExternalImageCancellation);
             await WithWindow("스포이드/픽셀·배율·알파", EyedropperPixels);
             await WithWindow("스포이드/도구·선택 주석·이력", EyedropperTool);
             await WithWindow("스포이드/배경·그라데이션·효과", EyedropperColorInputs);
@@ -107,6 +112,7 @@ internal sealed partial class SmokeApplication : EzShot.App.App
                 foreach (var release in new[] { false, true })
                     await WithWindow($"기록교체/{tool}/{release}", (window, session) => ReplaceRecord(window, session, tool, release));
             await WithWindow("숫자입력/일반 옵션", (window, session) => NumberInput(window, session, false));
+            await WithWindow("숫자입력/저장 기본값 복원", ImagePreferencesRestore);
             await WithWindow("숫자입력/효과 옵션", (window, session) => NumberInput(window, session, true));
             await WithWindow("숫자입력/선 굵기", (window, session) => CommonNumberInput(window, session, false));
             await WithWindow("숫자입력/글자 크기", (window, session) => CommonNumberInput(window, session, true));
@@ -120,12 +126,21 @@ internal sealed partial class SmokeApplication : EzShot.App.App
             await WithWindow("영역 클립보드/변형 없이 삭제", DeleteUntransformedSelection);
             await WithWindow("영역 클립보드/복사와 붙여넣기", PixelSelectionClipboard);
             await WithWindow("영역 클립보드/실패와 수명", PixelClipboardLifetime);
+            await WithWindow("빈 캔버스·붙여넣기/생성과 기존 편집 보존", BlankCanvasCreation);
+            await WithWindow("빈 캔버스·붙여넣기/파일 묶음", ClipboardImageFiles);
+            await WithWindow("빈 캔버스·붙여넣기/편집 후 이미지 추가", EditedBlankCanvasPaste);
+            foreach (var zoom in new[] { .1d, .25d, 1d, 2d })
+                await WithWindow($"이미지 정렬 스냅/{zoom}", (window, session) => ImageAlignmentDrag(window, session, zoom));
             await WithWindow("목록 이미지 합성", CaptureListImageDrop);
+            await WithWindow("캡처 묶음/복수 선택과 삭제", HistoryMultiSelection);
+            await WithWindow("캡처 묶음/Windows 파일 전달", HistoryTransferPackage);
+            await WithWindow("캡처 묶음/내부 드롭 연결", HistoryNativeDropBridge);
             foreach (var zoom in new[] { .1d, .25d, 1d, 2d })
                 await WithWindow($"이미지 이동 최적화/{zoom}", (window, session) => OptimizedImageMove(window, session, zoom));
             await WithWindow("이미지 이동 취소·자원 수명", ImageMoveLifetime);
             await WithWindow("이동 중 기록 교체 수명", ImageMoveRecordLifetime);
             await WithWindow("그리기 부분 표시·출력·취소", DrawingPreviewLifetime);
+            await WithWindow("직선 픽셀 확정/연속 입력과 이력", RasterizedLineDrawing);
             foreach (var tool in new[] { "Rectangle", "Text" })
                 foreach (var zoom in new[] { 0.1d, 0.25d, 1d, 2d })
                     await WithWindow($"선택 판정/{tool}/{zoom}", (window, session) => SelectionTargets(window, session, tool, zoom));
@@ -149,7 +164,7 @@ internal sealed partial class SmokeApplication : EzShot.App.App
         }
     }
 
-    // 지정한 시나리오 범위에 가짜 기록과 숨김 창을 제공하고 종료 시 정리합니다.
+    // 각 시나리오를 숨김 창에서 격리하고 요청 시 실패를 기록한 채 다음 검사도 수행합니다.
     private static async Task WithWindow(string name, Func<ImageEditorWindow, ShareXEditorSession, Task> test)
     {
         if (!name.StartsWith(Program.CasePrefix, StringComparison.Ordinal)) return;
@@ -168,6 +183,7 @@ internal sealed partial class SmokeApplication : EzShot.App.App
             await Step(window, session, "로드 완료", () => Check(session.Width == 320 && session.Height == 240, "원본 크기 불일치"));
             await test(window, session);
         }
+        catch (Exception exception) when (Program.ContinueOnFailure) { Program.Failure(exception); }
         finally
         {
             if (window is not null && !(bool)Field(window, "_isClosed")!) window.Close();
@@ -177,6 +193,7 @@ internal sealed partial class SmokeApplication : EzShot.App.App
     }
 
     // 실제 드래그 경로에서 배율별 삽입·자동 확장·축소와 단일 이력 및 기록 전환 방지를 확인합니다.
+    // 목록 드롭의 배율별 스냅·합성·자동 축소와 원본 보존을 검증합니다.
     private static async Task CaptureListImageDrop(ImageEditorWindow window, ShareXEditorSession session)
     {
         var original = session.RenderPng();
@@ -208,14 +225,14 @@ internal sealed partial class SmokeApplication : EzShot.App.App
             });
             await Step(window, session, $"{zoom}배 합성 결과", () =>
             {
-                Check(session.Width == 340 && session.Height == 255, "좌상단 드롭의 합집합 크기가 다릅니다.");
+                Check(session.Width == (zoom <= .25 ? 320 : 340) && session.Height == (zoom <= .25 ? 240 : 255), "스냅을 반영한 좌상단 드롭의 합집합 크기가 다릅니다.");
                 Check(session.Core.Annotations.Count == 1 && session.Core.SelectedAnnotation is not null, "삽입 이미지가 선택 객체로 남지 않았습니다.");
                 Check(Math.Abs((double)Field(window, "_imageZoom")! - zoom) < 0.0001, "합성 후 배율이 변경됐습니다.");
                 session.Undo();
                 CheckPixels(original, session.RenderPng());
                 Check(!session.CanUndo && session.Core.Annotations.Count == 0, "한 번의 취소로 삽입과 확장이 복원되지 않았습니다.");
                 session.Redo();
-                Check(session.Width == 340 && session.Height == 255 && session.Core.Annotations.Count == 1, "합성 다시 실행이 다릅니다.");
+                Check(session.Width == (zoom <= .25 ? 320 : 340) && session.Height == (zoom <= .25 ? 240 : 255) && session.Core.Annotations.Count == 1, "합성 다시 실행이 다릅니다.");
                 session.Reset();
                 Check((bool)Invoke(window, "BeginImageDrop", source, new SKPoint(0, 0))!, "취소 검사 드래그 시작 실패");
                 Invoke(window, "CancelImageDrop");
@@ -251,14 +268,14 @@ internal sealed partial class SmokeApplication : EzShot.App.App
                 "이미지 이동 검사 좌표가 실제 뷰포트 밖입니다.");
             Invoke(window, "UpdateImageDrop", point);
             Invoke(window, "CompleteImageDrop");
-            Check(session.Width == 360 && session.Height == 260 && session.Core.Annotations.Count == 1, "이동 확장이 다르거나 이미지가 복제됐습니다.");
+            Check(session.Width == 360 && session.Height == 240 && session.Core.Annotations.Count == 1, "스냅 후 이동 확장이 다르거나 이미지가 복제됐습니다.");
             session.Undo();
             Check(session.Width == 320 && session.Height == 240 && session.Core.Annotations.Count == 1, "이동 한 번의 취소가 다릅니다.");
         });
         await Step(window, session, "확장 사진 안쪽 이동 준비", () =>
         {
             session.Redo();
-            Check(session.Width == 360 && session.Height == 260, "축소 전 확장 상태가 다릅니다.");
+            Check(session.Width == 360 && session.Height == 240, "축소 전 확장 상태가 다릅니다.");
             Check((bool)Invoke(window, "BeginImageMove", session.Core.SelectedAnnotation!.Id, new SKPoint(0, 0))!, "축소 드래그 시작 실패");
         });
         await CenterDropTestPoint(window, new SKPoint(40, 20));
@@ -271,13 +288,13 @@ internal sealed partial class SmokeApplication : EzShot.App.App
             var outline = (Border)Field(window, "_dropOutline")!;
             Check(Math.Abs(outline.Width - 80) < .01 && Math.Abs(outline.Height - 60) < .01,
                 "축소 예정 가이드가 현재 사진 바운드와 다릅니다.");
-            Check(session.Width == 360 && session.Height == 260, "축소 미리보기가 실제 캔버스를 변경했습니다.");
+            Check(session.Width == 360 && session.Height == 240, "축소 미리보기가 실제 캔버스를 변경했습니다.");
             Invoke(window, "CompleteImageDrop");
             Check(session.Width == 320 && session.Height == 240, "안쪽 이동 후 자동 여백이 제거되지 않았습니다.");
             Check(Math.Abs((double)Field(window, "_imageZoom")! - .25) < .0001, "자동 축소가 표시 배율을 변경했습니다.");
             var fitted = session.RenderPng();
             session.Undo();
-            Check(session.Width == 360 && session.Height == 260, "축소 취소가 이전 캔버스를 복원하지 못했습니다.");
+            Check(session.Width == 360 && session.Height == 240, "축소 취소가 이전 캔버스를 복원하지 못했습니다.");
             session.Redo();
             CheckPixels(fitted, session.RenderPng());
         });

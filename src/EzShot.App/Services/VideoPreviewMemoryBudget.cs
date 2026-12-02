@@ -1,3 +1,5 @@
+using EzShot.NativeBridge;
+
 namespace EzShot.App.Services;
 
 // 관리 픽셀과 네이티브 복사본을 하나의 상한에 청구하며 필수 공급 공간을 보호합니다.
@@ -6,25 +8,24 @@ internal sealed class VideoPreviewMemoryBudget : IDisposable
     public static VideoPreviewMemoryBudget Managed => VideoPreviewMemoryController.Shared.Managed;
     public static VideoPreviewMemoryBudget Native => VideoPreviewMemoryController.Shared.Native;
     public static VideoPreviewMemoryBudget NativeAudio => VideoPreviewMemoryController.Shared.NativeAudio;
-    private static long _useSequence;
     private readonly object _sync = new();
     private readonly List<Reclaimer> _reclaimers = [];
     private readonly VideoPreviewMemoryBudget? _parent;
+    private readonly NativeMemoryBudget _native;
     private TaskCompletionSource _changed = NewSignal();
-    private long _limit, _used, _peak, _optionalReserve, _lastReclaimer;
-    private bool _optionalPaused;
-    public long LimitBytes { get { lock (_sync) return _limit; } }
-    public long UsedBytes { get { lock (_sync) return _used; } }
-    public long PeakBytes { get { lock (_sync) return _peak; } }
-    public long OptionalReserveBytes { get { lock (_sync) return _optionalReserve; } }
-    public bool OptionalAllocationsPaused { get { lock (_sync) return _optionalPaused; } }
+    public long LimitBytes => _native.Snapshot().LimitBytes;
+    public long UsedBytes => _native.Snapshot().UsedBytes;
+    public long PeakBytes => _native.Snapshot().PeakBytes;
+    public long OptionalReserveBytes => _native.Snapshot().OptionalReserveBytes;
+    public bool OptionalAllocationsPaused => _native.Snapshot().OptionalAllocationsPaused;
+    internal NativeMemoryBudgetSnapshot Snapshot => _native.Snapshot();
     public event Action? AvailabilityChanged;
 
     // 자식의 별도 공급 상한을 유지하면서 모든 예약을 공통 부모에도 청구합니다.
     internal VideoPreviewMemoryBudget(long limitBytes, VideoPreviewMemoryBudget? parent = null)
     {
         if (limitBytes <= 0) throw new ArgumentOutOfRangeException(nameof(limitBytes));
-        _limit = limitBytes; _parent = parent;
+        _native = new(limitBytes, parent?._native); _parent = parent;
         if (parent is not null) parent.AvailabilityChanged += NotifyReclaimable;
     }
 
@@ -32,13 +33,13 @@ internal sealed class VideoPreviewMemoryBudget : IDisposable
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // 실제 조회 시점만 모든 창에서 비교 가능한 순번으로 기록합니다.
-    public long NextUseSequence() => Interlocked.Increment(ref _useSequence);
+    public long NextUseSequence() => NativeMemoryBudget.NextUseSequence();
 
     // 상한 변경 즉시 신규 예약에 적용하고 기존 임대는 마지막 반환까지 집계합니다.
     public void SetLimitBytes(long limitBytes)
     {
         if (limitBytes <= 0) throw new ArgumentOutOfRangeException(nameof(limitBytes));
-        lock (_sync) _limit = limitBytes;
+        _native.SetLimit(limitBytes);
         NotifyReclaimable();
     }
 
@@ -46,14 +47,14 @@ internal sealed class VideoPreviewMemoryBudget : IDisposable
     public void SetOptionalReserve(long bytes)
     {
         if (bytes < 0) throw new ArgumentOutOfRangeException(nameof(bytes));
-        lock (_sync) _optionalReserve = bytes;
+        _native.SetOptionalReserve(bytes);
         NotifyReclaimable();
     }
 
     // 메모리 압력과 설정 축소 중에는 선택적 렌더의 신규 예약을 중단합니다.
     public void SetOptionalAllocationsPaused(bool paused)
     {
-        lock (_sync) _optionalPaused = paused;
+        _native.SetOptionalPaused(paused);
         NotifyReclaimable();
     }
 
@@ -73,7 +74,7 @@ internal sealed class VideoPreviewMemoryBudget : IDisposable
         return new ReleaseAction(() => { lock (_sync) _reclaimers.Remove(item); });
     }
 
-    // 전역 잠금 밖에서 보호 여부와 실사용 순서를 비교하며 같은 순번은 창별로 순환합니다.
+    // 잠금 밖에서 후보를 모으고 Rust가 선택한 순서대로 관리 버퍼를 반환합니다.
     public void Reclaim(long bytes, bool includeProtected = true)
     {
         if (bytes < 0) throw new ArgumentOutOfRangeException(nameof(bytes));
@@ -86,50 +87,37 @@ internal sealed class VideoPreviewMemoryBudget : IDisposable
             callback.Legacy?.Invoke(bytes);
         }
         var failed = new HashSet<long>();
+        var candidates = new NativeMemoryReclaimCandidate[callbacks.Length];
+        var eligible = new Reclaimer[callbacks.Length];
         while (LimitBytes - UsedBytes < bytes)
         {
-            Reclaimer? chosen = null;
-            (long Sequence, bool Protected) best = default;
+            var count = 0;
             foreach (var callback in callbacks)
             {
-                if (failed.Contains(callback.Id) || callback.Candidate?.Invoke() is not { } value ||
-                    (!includeProtected && value.Protected)) continue;
-                if (chosen is null || value.Protected.CompareTo(best.Protected) < 0 ||
-                    (value.Protected == best.Protected && (value.Sequence < best.Sequence ||
-                    (value.Sequence == best.Sequence && CompareRotation(callback.Id, chosen.Id) < 0))))
-                { chosen = callback; best = value; }
+                if (failed.Contains(callback.Id) || callback.Candidate?.Invoke() is not { } value) continue;
+                eligible[count] = callback;
+                candidates[count++] = new(callback.Id, value.Sequence, value.Protected);
             }
-            if (chosen is null) return;
-            if (chosen.Reclaim!(best.Sequence)) { Interlocked.Exchange(ref _lastReclaimer, chosen.Id); failed.Clear(); }
+            var index = _native.ChooseReclaimer(candidates.AsSpan(0, count), includeProtected);
+            if (index < 0) return;
+            var chosen = eligible[index];
+            if (chosen.Reclaim!(candidates[index].Sequence)) { _native.MarkReclaimed(chosen.Id); failed.Clear(); }
             else failed.Add(chosen.Id);
         }
-    }
-
-    // 마지막 회수 창 다음부터 동일 우선순위 후보를 공평하게 선택합니다.
-    private int CompareRotation(long first, long second)
-    {
-        var last = Interlocked.Read(ref _lastReclaimer);
-        var firstWrapped = first <= last; var secondWrapped = second <= last;
-        return firstWrapped == secondWrapped ? first.CompareTo(second) : firstWrapped.CompareTo(secondWrapped);
     }
 
     // 실제 할당 전에 자식과 부모 예산을 모두 예약하고 실패 시 어느 쪽도 점유하지 않습니다.
     public bool TryReserve(long bytes, out IDisposable? reservation, long minimumFreeBytes = 0)
     {
         if (bytes <= 0 || minimumFreeBytes < 0) throw new ArgumentOutOfRangeException(nameof(bytes));
-        lock (_sync)
+        var nativeReservation = _native.TryReserve(bytes, minimumFreeBytes);
+        if (nativeReservation is null) { reservation = null; return false; }
+        try
         {
-            var optional = minimumFreeBytes > 0;
-            var reserve = optional ? Math.Max(minimumFreeBytes, _optionalReserve) : 0;
-            if ((optional && _optionalPaused) || bytes > _limit - _used || reserve > _limit - _used - bytes)
-            { reservation = null; return false; }
-            IDisposable? parentReservation = null;
-            if (_parent is not null && !_parent.TryReserve(bytes, out parentReservation, minimumFreeBytes))
-            { reservation = null; return false; }
-            _used += bytes; _peak = Math.Max(_peak, _used);
-            reservation = new ReleaseAction(() => { Release(bytes); parentReservation?.Dispose(); });
+            reservation = new ReleaseAction(() => { nativeReservation.Dispose(); NotifyReleased(); });
             return true;
         }
+        catch { nativeReservation.Dispose(); throw; }
     }
 
     // 필수 공급은 회수와 반환을 기다리되 불가능한 예약으로 영구 정지하지 않습니다.
@@ -156,11 +144,11 @@ internal sealed class VideoPreviewMemoryBudget : IDisposable
         { throw new InvalidOperationException("미리보기 필수 메모리를 확보하지 못했습니다. RAM 상한을 높이거나 미리보기 화질을 낮춰 주세요."); }
     }
 
-    // 같은 저장소의 마지막 소유권이 끝나면 실제 예약량만 반환합니다.
-    private void Release(long bytes)
+    // Rust가 전체 계층의 예약을 반환한 뒤 호스트 대기자에게 여유를 알립니다.
+    private void NotifyReleased()
     {
-        lock (_sync) _used -= bytes;
         NotifyReclaimable();
+        _parent?.NotifyReleased();
     }
 
     // 회수·상한·부모 여유 변경을 잠금 밖에서 대기자와 렌더 작업자에게 알립니다.
@@ -172,7 +160,7 @@ internal sealed class VideoPreviewMemoryBudget : IDisposable
         AvailabilityChanged?.Invoke();
     }
 
-    // 공유 부모가 폐기된 컨트롤러를 이벤트로 계속 붙잡지 않도록 연결을 끊습니다.
+    // 기존 종료 계약대로 구독을 끊고 계수 상태는 남은 예약·조회와 함께 수명을 유지합니다.
     public void Dispose()
     {
         if (_parent is not null) _parent.AvailabilityChanged -= NotifyReclaimable;

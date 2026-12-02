@@ -63,7 +63,9 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     public bool SnapEnabled { get => _snapEnabled; set { _snapEnabled = value; RefreshRazorPreview(); } }
     // 도구 전환 때도 현재 포인터 위치를 사용해 자르기 예정선을 즉시 표시하거나 숨깁니다.
     public bool RazorMode { get => _razorMode; set { _razorMode = value; RefreshRazorPreview(); } }
-    public bool IsInteracting => _operation is not null || _assetDrag is not null;
+    public bool IsInteracting => _operation is not null || _assetDrag is not null || _externalAssetDrag;
+    private bool _externalAssetDrag;
+    public Func<DataPackageView, VideoTimelineRequest, Task>? ExternalDropRequested { get; set; }
     public double PixelsPerSecond { get; private set; } = 80;
     public double VisibleWidth => Math.Max(100, _scroll.ViewportWidth - HeaderWidth);
     public TimeSpan Playhead { get; private set; }
@@ -292,6 +294,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         _layerDragMinimumHeight = 0;
         _layerDragCoordinateOffset = 0;
         _assetDrag = null;
+        _externalAssetDrag = false;
         _dragging = false;
         _pointerId = null;
         _autoScroll.Stop();
@@ -365,6 +368,11 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         }
         RenderEffects(left, right);
         RenderTimelineMarquee();
+        if (_externalAssetDrag && _dragging)
+        {
+            var x = HeaderWidth + _target * PixelsPerSecond;
+            if (x >= left && x <= right) AddRectangle(x, RulerHeight, 2, Math.Max(84, _rows.Height), Brush(255, 214, 100));
+        }
         if (!_project.HasContent)
             AddLabel("오른쪽 영상 목록에서 영상을 끌어 놓으세요", left + 24, top + 62, VisibleWidth - 40, 14);
         if (_dragging && _pointerPoint.Y + _scroll.VerticalOffset >= RulerHeight + _rows.Top(0))
@@ -671,7 +679,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         if (_effectsCollapsed && _operation == "reorder-layer") { Render(); return; }
         _targetTrackIndex = _rows.LayerBoundary(_rows.NearestBoundary(LayerDragY()));
         if (_operation == "reorder-layer") { Render(); return; }
-        if (_operation == "move" || _assetDrag is not null) UpdateMoveTrackTarget();
+        if (_operation == "move" || _assetDrag is not null || _externalAssetDrag) UpdateMoveTrackTarget();
         var seconds = (_pointerPoint.X + _scroll.HorizontalOffset - HeaderWidth) / PixelsPerSecond - (_operation == "move" ? _grabOffset : 0);
         _target = _operation is "trim-start" or "trim-end" ? seconds : Math.Max(0, seconds);
         if (SnapEnabled)
@@ -771,6 +779,19 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     // 같은 편집창의 소스에 대해 기존 트랙 삽입 또는 새 트랙 추가 안내를 표시합니다.
     private void AssetDragOver(object sender, DragEventArgs e)
     {
+        if (!_unloaded && _assetDrag is null && ExternalDropRequested is not null && e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            if (e.GetPosition(_canvas).Y < RulerHeight + _rows.Top(0)) { e.AcceptedOperation = DataPackageOperation.None; return; }
+            _externalAssetDrag = true;
+            _pointerPoint = e.GetPosition(_scroll);
+            _dragging = true;
+            UpdateDragTarget();
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = _moveTargetTrackId is null ? "새 트랙에 영상 가져오기" : "이 트랙에 영상 순서대로 가져오기";
+            e.Handled = true;
+            _autoScroll.Start();
+            return;
+        }
         if (_assetDrag is null || _unloaded || !e.DataView.Contains(StandardDataFormats.Text))
         { e.AcceptedOperation = DataPackageOperation.None; return; }
         if (e.GetPosition(_canvas).Y < RulerHeight + _rows.Top(0))
@@ -787,6 +808,7 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
     // 시간축을 벗어나면 드롭 위치 표시와 자동 스크롤만 중단합니다.
     private void AssetDragLeave(object sender, DragEventArgs e)
     {
+        _externalAssetDrag = false;
         _dragging = false;
         _autoScroll.Stop();
         Render();
@@ -803,6 +825,15 @@ public sealed partial class VideoTimelineControl : UserControl, IDisposable
         try
         {
             _pointerPoint = e.GetPosition(_scroll);
+            if (_externalAssetDrag && e.DataView.Contains(StandardDataFormats.StorageItems) && ExternalDropRequested is { } import)
+            {
+                UpdateDragTarget();
+                var target = new VideoTimelineRequest("insert", Guid.Empty, TimeSpan.FromSeconds(_target), TargetTrackId: _moveTargetTrackId, LayerIndex: _moveTrackInsertionIndex);
+                CancelInteraction();
+                e.AcceptedOperation = DataPackageOperation.Copy;
+                await import(e.DataView, target);
+                return;
+            }
             UpdateDragTarget();
             var request = CreateAssetInsertRequest();
             _dragging = false;

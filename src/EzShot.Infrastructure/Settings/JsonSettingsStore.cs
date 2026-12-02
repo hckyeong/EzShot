@@ -1,18 +1,14 @@
-using System.Text.Json;
 using EzShot.Core.Recording;
 using EzShot.Core.Settings;
+using EzShot.NativeBridge;
 
 namespace EzShot.Infrastructure.Settings;
 
 public sealed class JsonSettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true
-    };
+    private readonly AtomicJsonStore<AppSettings> _store;
 
-    private readonly string _settingsPath;
-
+    // 기존 호출 계약을 유지하며 원자적 JSON 저장기를 준비한다.
     public JsonSettingsStore(string settingsPath)
     {
         if (string.IsNullOrWhiteSpace(settingsPath))
@@ -20,37 +16,16 @@ public sealed class JsonSettingsStore
             throw new ArgumentException("설정 파일 경로는 비어 있을 수 없습니다.", nameof(settingsPath));
         }
 
-        _settingsPath = settingsPath;
+        _store = new(settingsPath, Normalize);
     }
 
-    public async Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
-    {
-        if (!File.Exists(_settingsPath))
-        {
-            return new AppSettings();
-        }
+    // 정상 설정 또는 검증된 백업을 읽는다.
+    public Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default) => _store.LoadAsync(cancellationToken);
 
-        await using var stream = File.OpenRead(_settingsPath);
-        var settings = await JsonSerializer.DeserializeAsync<AppSettings>(stream, JsonOptions, cancellationToken);
+    // 검증된 새 설정을 기존 정상 백업과 함께 저장한다.
+    public Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default) => _store.SaveAsync(settings, cancellationToken);
 
-        return Normalize(settings);
-    }
-
-    public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(settings);
-
-        var parentDirectory = Path.GetDirectoryName(_settingsPath);
-        if (!string.IsNullOrWhiteSpace(parentDirectory))
-        {
-            Directory.CreateDirectory(parentDirectory);
-        }
-
-        await using var stream = File.Create(_settingsPath);
-        await JsonSerializer.SerializeAsync(stream, Normalize(settings), JsonOptions, cancellationToken);
-    }
-
-    // 기존 설정을 보존하면서 표시·녹화 값과 RAM 캐시 비율의 잘못된 값을 기본값으로 맞춥니다.
+    // 숫자 보정은 Rust에 맡기고 기존 단축키와 표시 모델을 유지합니다.
     private static AppSettings Normalize(AppSettings? settings)
     {
         if (settings is null)
@@ -58,6 +33,9 @@ public sealed class JsonSettingsStore
             return new AppSettings();
         }
 
+        var values = NativeSettingsPolicy.Normalize(new NativeAppSettings { RecordingFps = settings.RecordingFrameRate,
+            Quality = (int)settings.RecordingQualityProfile, Ram = settings.VideoPreviewRamPercent,
+            Divisor = settings.VideoPreviewDivisor, PreviewFps = settings.VideoPreviewFrameRateLimit });
         return settings with
         {
             DirectCaptureHotkey = settings.DirectCaptureHotkey ?? HotkeyGesture.None,
@@ -70,13 +48,11 @@ public sealed class JsonSettingsStore
             MonitorRecordingHotkey = settings.MonitorRecordingHotkey ?? HotkeyGesture.None,
             CaptureHistoryHotkey = settings.CaptureHistoryHotkey ?? HotkeyGesture.None,
             ShowMainWindowHotkey = settings.ShowMainWindowHotkey ?? HotkeyGesture.None,
-            RecordingFrameRate = settings.RecordingFrameRate > 0 ? settings.RecordingFrameRate : 30,
-            VideoPreviewRamPercent = settings.VideoPreviewRamPercent is >= 1 and <= 100 ? settings.VideoPreviewRamPercent : 20,
-            VideoPreviewDivisor = EzShot.Core.VideoEditing.VideoPreviewQuality.Normalize(settings.VideoPreviewDivisor),
-            VideoPreviewFrameRateLimit = EzShot.Core.VideoEditing.VideoPreviewFrameRate.Normalize(settings.VideoPreviewFrameRateLimit),
-            RecordingQualityProfile = Enum.IsDefined(settings.RecordingQualityProfile)
-                ? settings.RecordingQualityProfile
-                : RecordingQualityProfile.Standard
+            RecordingFrameRate = values.RecordingFps,
+            VideoPreviewRamPercent = values.Ram,
+            VideoPreviewDivisor = values.Divisor,
+            VideoPreviewFrameRateLimit = values.PreviewFps,
+            RecordingQualityProfile = (RecordingQualityProfile)values.Quality
         };
     }
 }

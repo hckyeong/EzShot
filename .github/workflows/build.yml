@@ -1,0 +1,50 @@
+name: Windows 설치파일 빌드
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ezshot-build-main
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'hckyeong/EzShot' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_VERSION: '0.2.0'
+    steps:
+      # 외부 작업은 변경 불가능한 공식 커밋으로 고정합니다.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: 고정 Rust 도구 준비
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.100.1
+      - name: 네이티브 렌더러 확인
+        run: ./scripts/Get-ReleaseNativeAssets.ps1
+      - name: 설치파일과 대응 소스 빌드
+        run: ./scripts/Build-TauriRustInstaller.ps1 -Version $env:RELEASE_VERSION -OutputName EzShot-ci-release -UseSystemToolchain -NativeAssetsRoot "$env:GITHUB_WORKSPACE/artifacts/native-packages"
+      - name: 업데이트 보안 검사
+        run: |
+          $env:CARGO_TARGET_DIR = "$env:GITHUB_WORKSPACE/artifacts/tauri-rust/target"
+          cargo test --locked --manifest-path src/EzShot.Desktop/src-tauri/Cargo.toml --target x86_64-pc-windows-msvc updates::feed::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: unsigned-release
+          path: |
+            artifacts/installer/EzShotSetup.exe
+            artifacts/installer/EzShot-Source.zip
+          if-no-files-found: error
+          retention-days: 3

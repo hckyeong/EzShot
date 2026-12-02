@@ -163,6 +163,10 @@
                 <Grid x:Name="PreviewTransport" Grid.Row="3">
                     <Grid.Resources>
                         <!-- 재생·보기 도구의 평상시 배경과 테두리는 숨기고 포인터·키보드 반응은 유지합니다. -->
+                        <SolidColorBrush x:Key="ToggleButtonBackground" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ToggleButtonBackgroundDisabled" Color="Transparent"/>
+                        <SolidColorBrush x:Key="ToggleButtonBorderBrushDisabled" Color="Transparent"/>
                         <SolidColorBrush x:Key="ButtonBackground" Color="Transparent"/>
                         <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
                         <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
@@ -210,6 +214,12 @@
                             <CheckBox x:Name="PlacementAspect" Content="비율 유지" IsChecked="True" Click="PlacementAspect_Click"/>
                             <Button x:Name="PlacementResetButton" Content="원본 크기" Click="PlacementReset_Click"/>
                         </StackPanel>
+                        <StackPanel x:Name="CanvasCropOptions" Orientation="Horizontal" Spacing="6">
+                            <Border Width="1" Height="24" Background="#626268" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                            <ToggleButton x:Name="CropToolButton" Content="영상 자르기" Click="CropTool_Click"
+                                          AutomationProperties.Name="영상 영역 자르기"
+                                          ToolTipService.ToolTip="영상을 선택한 뒤 켜고 모서리·변 손잡이를 안쪽으로 드래그하세요. 영상 크기는 유지하고 바깥 영역을 자릅니다. Esc로 종료합니다."/>
+                        </StackPanel>
                         <Button x:Name="CanvasResolutionButton" Click="CanvasResolution_Click" Background="Transparent"
                                 Padding="8,5" BorderThickness="0" ToolTipService.ToolTip="캔버스 해상도 설정"
                                 AutomationProperties.Name="캔버스 해상도 설정">
@@ -235,7 +245,6 @@
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ToggleButton x:Name="SelectToolButton" Content="선택" IsChecked="True" Click="SelectTool_Click" ToolTipService.ToolTip="선택 도구 (V)"/>
                             <ToggleButton x:Name="RazorToolButton" Content="컷" Click="RazorTool_Click" ToolTipService.ToolTip="타임라인 컷 도구 (C)"/>
-                            <ToggleButton x:Name="CropToolButton" Content="자르기" Click="CropTool_Click" ToolTipService.ToolTip="캔버스 자르기 켜기 / 끄기 · 손잡이로 영상 영역 자르기"/>
                             <DropDownButton Content="편집" ToolTipService.ToolTip="선택 조각 복사·잘라내기·붙여넣기">
                                 <DropDownButton.Flyout>
                                     <MenuFlyout Opening="TimelineEditMenu_Opening">
@@ -271,7 +280,9 @@
                 <Grid RowSpacing="10">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <TextBlock Text="영상 캡처 목록" FontSize="16" FontWeight="SemiBold"/>
-                    <ListView x:Name="VideoList" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" CanDragItems="True"
+                    <ListView x:Name="VideoList" Grid.Row="1" SelectionMode="Extended" IsItemClickEnabled="True" CanDragItems="True"
+                        ToolTipService.ToolTip="Ctrl 클릭: 선택 추가·해제 / Shift 클릭: 범위 선택 / Ctrl+A: 모두 선택 / Delete: 선택 삭제"
+                        AllowDrop="True" Background="Transparent" DragOver="Library_DragOver" Drop="Library_Drop"
                         ItemClick="VideoList_ItemClick" DragItemsStarting="VideoList_DragItemsStarting" DragItemsCompleted="VideoList_DragItemsCompleted"
                         ContainerContentChanging="VideoList_ContainerContentChanging">
                         <ListView.ItemTemplate><DataTemplate>

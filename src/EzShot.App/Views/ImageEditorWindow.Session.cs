@@ -84,7 +84,7 @@ public sealed partial class ImageEditorWindow
         ToolSelectionPanel.IsEnabled = ToolPropertiesPanel.IsEnabled = false;
     }
 
-    // 현재 기록의 확정 결과를 복원하고 원본 보기용 이미지는 캡처 원본으로 유지합니다.
+    // 확정 결과와 빈 작업의 원본 구분을 복원하고 원본 보기는 캡처 원본으로 유지합니다.
     private async Task LoadSourceImageAsync(ScreenshotHistoryItem item, int loadVersion)
     {
         try
@@ -92,7 +92,7 @@ public sealed partial class ImageEditorWindow
             var image = await CreateBitmapImageAsync(item.PngBytes);
             if (_isClosed || loadVersion != _imageLoadVersion || _sourceItem?.Id != item.Id) return;
             _originalImage = image;
-            _session = new ShareXEditorSession(item.PngBytes, item.EditedPngBytes);
+            _session = new ShareXEditorSession(item.PngBytes, item.EditedPngBytes, item.OriginalIsEmptyCanvas);
             _session.EnableAnnotationPreview();
             _session.SelectTool(_selectedUiToolId);
             foreach (var option in _uiPropertyValues) _session.SetOption(option.Key, option.Value);
@@ -399,6 +399,7 @@ public sealed partial class ImageEditorWindow
     {
         if (_isEditorUiInitialized) BeginAnnotationOptionInput(ColorSelector);
         ApplySelectedColor();
+        RememberImageOption("color", _currentColor);
     }
     // 공통 색상 설정을 세션에 반영합니다.
     private void ApplySelectedColor()
@@ -425,6 +426,7 @@ public sealed partial class ImageEditorWindow
         if (!_isEditorUiInitialized || _synchronizingSelection || _isEffectApplying || !double.IsFinite(e.NewValue)) return;
         BeginAnnotationOptionInput(sender);
         _session?.SetOption(ReferenceEquals(sender, ThicknessNumberBox) ? "thickness" : "fontSize", e.NewValue);
+        RememberImageOption(ReferenceEquals(sender, ThicknessNumberBox) ? "thickness" : "fontSize", e.NewValue);
     }
     // 선택한 속성값을 보관하고 엔진에도 즉시 전달합니다.
     private void SetEditorOption(string key, object value)

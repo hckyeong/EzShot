@@ -92,6 +92,7 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    // 잘못된 인수의 조기 종료와 별도로 정상 실행은 단일 인스턴스를 먼저 준비합니다.
     public void App_Uses_Single_Instance_Service_Before_Creating_MainWindow()
     {
         var appCode = File.ReadAllText(FindAppFilePath("App.xaml.cs"));
@@ -109,7 +110,6 @@ public sealed class MainWindowLayoutTests
         Assert.Contains("_singleInstanceService?.Dispose();", appCode);
         AssertAppearsBefore(appCode, "SingleInstanceService.TryStartPrimaryInstance()", "_window = new MainWindow();");
         AssertAppearsBefore(appCode, "_singleInstanceService.StartActivationServer", "await AppServices.LoadSettingsAsync();");
-        AssertAppearsBefore(appCode, "await SingleInstanceService.RequestExistingInstanceActivationAsync();", "Exit();");
     }
 
     [Fact]
@@ -121,6 +121,7 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    // 기존 뮤텍스·SHOW 활성화와 제한 시간 있는 양방향 파이프를 확인합니다.
     public void SingleInstanceService_Uses_Mutex_And_NamedPipe_For_Activation()
     {
         var code = File.ReadAllText(FindAppFilePath("Services", "SingleInstanceService.cs"));
@@ -131,7 +132,7 @@ public sealed class MainWindowLayoutTests
         Assert.Contains("NamedPipeServerStream", code);
         Assert.Contains("NamedPipeClientStream", code);
         Assert.Contains("SHOW", code);
-        Assert.Contains("ServerReadTimeout", code);
+        Assert.Contains("RequestTimeout", code);
         Assert.Contains("CreateLinkedTokenSource", code);
         Assert.Contains("CancelAfter", code);
         Assert.Contains("DispatcherQueue", code);

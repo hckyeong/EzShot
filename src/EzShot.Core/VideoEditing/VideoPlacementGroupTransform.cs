@@ -2,39 +2,36 @@ namespace EzShot.Core.VideoEditing;
 
 public static class VideoPlacementGroupTransform
 {
-    // 중복 배치를 제외한 선택 전체의 합집합을 가상 배치로 반환합니다.
+    // Rust가 계산한 선택 전체의 합집합을 기존 가상 배치로 반환합니다.
     public static VideoPlacement GetBounds(IReadOnlyList<VideoPlacement> placements, bool preserveAspect = true)
     {
         if (placements.Count == 0) throw new ArgumentException("선택한 배치가 없습니다.");
-        var x = placements.Min(p => p.X); var y = placements.Min(p => p.Y);
-        return new(placements[0].Id, x, y, placements.Max(p => p.X + p.Width) - x,
-            placements.Max(p => p.Y + p.Height) - y, preserveAspect);
+        var bounds = EzShot.NativeBridge.NativePlacementGroup.Bounds(VideoNativeGeometry.Items(placements));
+        return new(placements[0].Id, bounds.X, bounds.Y, bounds.Width, bounds.Height, preserveAspect);
     }
 
-    // 모든 자식이 최소 1픽셀이 되도록 그룹 배율을 제한하고 반대 변이나 중심을 고정합니다.
+    // 최소 자식 크기와 고정점 제한을 Rust에서 계산하고 기존 편집 속성을 유지합니다.
     public static VideoPlacement ConstrainBounds(IReadOnlyList<VideoPlacement> originals, VideoPlacement original,
         VideoPlacement target, int handle, bool shift, bool centered)
     {
         if (handle < 0) return target;
-        var (x, y) = VideoPlacementResize.GetDirection(handle);
-        var sx = target.Width / original.Width; var sy = target.Height / original.Height;
-        var minX = originals.Max(p => 1 / p.Width); var minY = originals.Max(p => 1 / p.Height);
-        if (x != 0 && y != 0 && (original.PreserveAspect || shift))
-            sx = sy = Math.Max(Math.Max(sx, sy), Math.Max(minX, minY));
-        else { if (x != 0) sx = Math.Max(sx, minX); if (y != 0) sy = Math.Max(sy, minY); }
-        return VideoPlacementResize.WithSize(original, handle, original.Width * sx, original.Height * sy, centered);
+        _ = VideoPlacementResize.GetDirection(handle);
+        if (originals.Count == 0) throw new InvalidOperationException("선택한 배치가 없습니다.");
+        var result = EzShot.NativeBridge.NativePlacementGroup.Constrain(VideoNativeGeometry.Items(originals),
+            VideoNativeGeometry.Rect(original), VideoNativeGeometry.Rect(target), handle, original.PreserveAspect, shift, centered);
+        return VideoNativeGeometry.Apply(original, result) with { Stretch = true };
     }
 
-    // 시작 스냅샷에서 동일 이동량 또는 그룹 상대 배율을 각 배치에 한 번 적용합니다.
+    // Rust가 중복 제거·일괄 변형한 좌표를 원본 인덱스의 편집 속성과 연결합니다.
     public static IReadOnlyList<VideoPlacement> Apply(IReadOnlyList<VideoPlacement> originals, VideoPlacement original,
         VideoPlacement target, bool resize)
     {
-        var sx = resize ? target.Width / original.Width : 1;
-        var sy = resize ? target.Height / original.Height : 1;
-        return originals.DistinctBy(p => p.Id).Select(p => p with
+        var results = EzShot.NativeBridge.NativePlacementGroup.Apply(VideoNativeGeometry.Items(originals),
+            VideoNativeGeometry.Rect(original), VideoNativeGeometry.Rect(target), resize);
+        return results.Select(result =>
         {
-            X = target.X + (p.X - original.X) * sx, Y = target.Y + (p.Y - original.Y) * sy,
-            Width = p.Width * sx, Height = p.Height * sy, Stretch = resize || p.Stretch
+            var source = originals[checked((int)result.Index)];
+            return VideoNativeGeometry.Apply(source, result.Bounds) with { Stretch = resize || source.Stretch };
         }).ToArray();
     }
 }

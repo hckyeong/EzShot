@@ -28,6 +28,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="CommandButtonsPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button x:Name="BlankCanvasButton" Content="빈 캔버스" Click="BlankCanvasButton_Click" AutomationProperties.Name="빈 캔버스 만들기" ToolTipService.ToolTip="2000 × 1500 빈 캔버스 · 편집 전 첫 붙여넣기는 이미지 크기에 맞추고 편집 후에는 이미지를 추가합니다" />
                         <Button x:Name="ResetEditButton" Content="초기화" Click="ResetEditButton_Click" AutomationProperties.Name="편집 초기화" />
                         <Button x:Name="UndoButton" Content="실행 취소" Click="UndoButton_Click" AutomationProperties.Name="실행 취소" />
                         <Button x:Name="RedoButton" Content="다시 실행" Click="RedoButton_Click" AutomationProperties.Name="다시 실행" />
@@ -282,14 +283,15 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <TextBlock x:Name="CurrentImageInfoText" Text="선택된 이미지 없음" Foreground="#C8C8C8" TextTrimming="CharacterEllipsis" />
-                <Border Grid.Row="1" Background="Black" BorderBrush="#3A3A3A" BorderThickness="1">
+                <!-- 캔버스 바깥은 창 배경을 따르고 이미지 안의 투명 영역 표시는 별도로 유지합니다. -->
+                <Border Grid.Row="1" Background="{Binding Background, ElementName=IntegratedResultRoot}" BorderBrush="#3A3A3A" BorderThickness="1">
                     <Grid x:Name="ImagePreviewLayout">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ScrollViewer x:Name="EditorScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SizeChanged="EditorScrollViewer_SizeChanged">
-                            <Grid x:Name="ImageSurface" DoubleTapped="ImageSurface_DoubleTapped" HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent" PointerCanceled="ImageSurface_PointerCanceled" PointerCaptureLost="ImageSurface_PointerCaptureLost" PointerMoved="ImageSurface_PointerMoved" PointerPressed="ImageSurface_UiPointerPressed" PointerReleased="ImageSurface_PointerReleased" PointerWheelChanged="ImageSurface_PointerWheelChanged" SizeChanged="ImageSurface_SizeChanged">
+                        <ScrollViewer x:Name="EditorScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SizeChanged="EditorScrollViewer_SizeChanged" Background="Transparent" AllowDrop="True" DragOver="CaptureCanvas_DragOver" DragLeave="CaptureCanvas_DragLeave" Drop="CaptureCanvas_Drop">
+                            <Grid x:Name="ImageSurface" DoubleTapped="ImageSurface_DoubleTapped" HorizontalAlignment="Center" VerticalAlignment="Center" Background="Black" PointerCanceled="ImageSurface_PointerCanceled" PointerCaptureLost="ImageSurface_PointerCaptureLost" PointerMoved="ImageSurface_PointerMoved" PointerPressed="ImageSurface_UiPointerPressed" PointerReleased="ImageSurface_PointerReleased" PointerWheelChanged="ImageSurface_PointerWheelChanged" SizeChanged="ImageSurface_SizeChanged">
                                 <Image x:Name="SourceImage" IsHitTestVisible="False" Stretch="Uniform" />
                                 <!-- 바깥 계층은 표시 크기를 따르고 안쪽 원본 좌표만 확대·축소한다. -->
                                 <Canvas x:Name="DrawingDisplayLayer" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed">
@@ -348,7 +350,7 @@
                             </Grid>
                         </ScrollViewer>
                         <Canvas x:Name="ImageDropOverlay" IsHitTestVisible="False" />
-                        <TextBlock x:Name="EmptyCanvasPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Foreground="#A1A1AA" IsHitTestVisible="False" Text="캡처 기록이 없습니다." Visibility="Collapsed" />
+                        <TextBlock x:Name="EmptyCanvasPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Foreground="#A1A1AA" IsHitTestVisible="False" Text="Ctrl+V로 이미지를 붙여넣거나 캡처를 선택하세요." Visibility="Collapsed" />
                         <!-- 배경·효과 패널은 별도 열을 차지해 이미지와 겹치지 않으며 닫으면 이미지 영역이 복원된다. -->
                         <Border x:Name="EditorEffectPanel" Grid.Column="1" Width="280" MaxWidth="280" Margin="12" HorizontalAlignment="Right" VerticalAlignment="Stretch" Background="#282828" BorderBrush="#484848" BorderThickness="1" CornerRadius="8" Padding="14" Visibility="Collapsed">
                             <Grid RowSpacing="12">
@@ -412,7 +414,7 @@
                     <ListView x:Name="RecentCaptureListView" Grid.Row="1" SelectionChanged="RecentCaptureListView_SelectionChanged" SelectionMode="Extended">
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Grid Padding="0,8" ColumnSpacing="8" Background="Transparent" PointerPressed="CaptureItem_PointerPressed" PointerMoved="CaptureItem_PointerMoved" PointerReleased="CaptureItem_PointerReleased" PointerCanceled="CaptureItem_PointerCanceled" PointerCaptureLost="CaptureItem_PointerCanceled">
+                                <Grid Padding="0,8" ColumnSpacing="8" Background="Transparent" PointerPressed="CaptureItem_PointerPressed" PointerMoved="CaptureItem_PointerMoved" PointerReleased="CaptureItem_PointerReleased" PointerCanceled="CaptureItem_PointerCanceled" PointerCaptureLost="CaptureItem_PointerCanceled" DragStarting="CaptureItem_DragStarting">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="72" />
                                         <ColumnDefinition Width="*" />
@@ -428,9 +430,13 @@
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="SaveAllHistoryButton" Content="모두 저장" Click="SaveAllHistoryButton_Click" />
-                        <Button x:Name="DeleteAllHistoryButton" Content="모두 삭제" Click="DeleteAllHistoryButton_Click" />
+                    <StackPanel Grid.Row="2" Spacing="8">
+                        <TextBlock x:Name="HistorySelectionText" FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" />
+                        <TextBlock FontSize="11" Foreground="#A1A1AA" Text="바깥으로 드래그 · Ctrl+C 복사 · Delete 삭제" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="SaveAllHistoryButton" Content="모두 저장" Click="SaveAllHistoryButton_Click" />
+                            <Button x:Name="DeleteAllHistoryButton" Content="모두 삭제" Click="DeleteAllHistoryButton_Click" />
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </Border>

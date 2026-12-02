@@ -1,3 +1,4 @@
+using EzShot.ImageEditing.ShareX.Rendering;
 using ShareX.ImageEditor.Core.Annotations;
 using SkiaSharp;
 
@@ -177,7 +178,7 @@ public partial class EditorCore
         _activeHandle = HandleType.None;
     }
 
-    // 완료된 입력을 한 이력으로 저장하며 알림 중 교체된 문서에는 이전 이력을 추가하지 않습니다.
+    // 직선은 픽셀로 확정하고 입력을 한 이력으로 저장하되 알림 중 교체된 문서는 보존합니다.
     public void CompleteHostInteraction(SKPoint point, bool changed)
     {
         if (_hostInteractionBefore == null) return;
@@ -197,12 +198,28 @@ public partial class EditorCore
         var inputBefore = _hostInteractionBefore;
         var inputSource = SourceImage;
         var inputAnnotations = _annotations.ToArray();
+        var completedLine = _currentAnnotation as LineAnnotation;
         OnPointerReleased(point);
         if (!ReferenceEquals(_hostInteractionBefore, inputBefore) || !ReferenceEquals(SourceImage, inputSource) ||
             !inputAnnotations.SequenceEqual(_annotations, ReferenceEqualityComparer.Instance))
         {
             if (ReferenceEquals(_hostInteractionBefore, inputBefore)) AbandonHostInteraction();
             return;
+        }
+        if (completedLine != null && inputSource != null)
+        {
+            try
+            {
+                var raster = ShareXSceneRenderer.RasterizeLine(inputSource, completedLine);
+                _annotations[_annotations.IndexOf(completedLine)] = raster;
+                _selectedAnnotation = null;
+                MarkContentChanged();
+            }
+            catch
+            {
+                CancelHostInteraction();
+                throw;
+            }
         }
         var after = _annotations.ToList();
         var selected = _selectedAnnotation;

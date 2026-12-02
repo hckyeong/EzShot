@@ -42,17 +42,22 @@ public sealed class ModifierTests
         Assert.Equal(new SKRect(10,10,40,50),s.Core.PendingAnnotation!.GetBounds());
     }
 
-    // 선과 화살표가 수평·수직·대각 제한과 중심 조합을 확정까지 보존합니다.
+    // 선과 화살표의 제한 각도·중심을 확인하고 직선의 픽셀 확정 후에도 표시 결과를 보존합니다.
     [Theory]
     [InlineData("Line",50,2)] [InlineData("Line",2,50)] [InlineData("Arrow",40,35)]
     public void LinesSnapAndDrawFromCenter(string tool,int x,int y)
     {
         using var s=CreateSession(); s.SelectTool(tool); s.SetInputModifiers(true,true);
-        s.PointerPressed(new(100,100)); s.PointerReleased(new(100+x,100+y));
-        var a=s.Core.Annotations.Single(); var d=a.EndPoint-a.StartPoint;
+        s.PointerPressed(new(100,100)); s.PointerMoved(new(100+x,100+y));
+        var a=s.Core.PendingAnnotation!; var d=a.EndPoint-a.StartPoint;
         double angle=Math.Atan2(d.Y,d.X)*180/Math.PI;
         Assert.True(Math.Abs(angle/45-Math.Round(angle/45))<0.0001);
         Assert.Equal(100,(a.StartPoint.X+a.EndPoint.X)/2); Assert.Equal(100,(a.StartPoint.Y+a.EndPoint.Y)/2);
+        using var preview = s.Render();
+        s.PointerReleased(new(100+x,100+y));
+        using var completed = s.Render();
+        var expected = preview.GetPixelSpan(); var actual = completed.GetPixelSpan();
+        for (int i = 0; i < expected.Length; i++) Assert.InRange(Math.Abs(expected[i] - actual[i]), 0, 2);
     }
 
     // 기존 객체의 종횡비·중심 크기 조절과 한 번의 취소를 확인합니다.
