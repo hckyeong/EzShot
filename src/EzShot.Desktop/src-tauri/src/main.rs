@@ -40,7 +40,7 @@ async fn backend(
     Ok(result.data)
 }
 
-// 닫히는 편집기의 추가 렌더를 차단하고 이미지·영상 바이트를 이진 IPC로 반환합니다.
+// 바이너리 조회 명령만 허용하고 닫히는 편집기의 추가 렌더를 차단합니다.
 #[tauri::command]
 async fn backend_binary(
     window: WebviewWindow,
@@ -48,7 +48,7 @@ async fn backend_binary(
     method: String,
     args: Value,
 ) -> host::Result<Response> {
-    windows::authorize(window.label(), &method)?;
+    windows::authorize_binary(window.label(), &method)?;
     windows::ensure_editor_active(&state, window.label())?;
     let result = state.host.call(window.label(), &method, args).await?;
     Ok(Response::new(result.binary))

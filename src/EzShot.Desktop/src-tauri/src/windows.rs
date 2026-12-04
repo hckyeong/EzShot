@@ -74,6 +74,20 @@ pub fn authorize(label: &str, method: &str) -> Result<()> {
     }
 }
 
+// 이진 응답 경로에서 녹화 제어·파일 변경 명령이 검사를 우회하지 않도록 조회만 허용합니다.
+pub fn authorize_binary(label: &str, method: &str) -> Result<()> {
+    authorize(label, method)?;
+    if matches!(method,
+        "capture.snapshotFrame" | "capture.historyImage"
+        | "image.frame" | "image.effect.preview" | "image.history.thumbnail"
+        | "video.frame" | "video.thumbnail" | "video.draftTiles" | "video.trimFrame" | "video.audio"
+    ) {
+        Ok(())
+    } else {
+        Err("바이너리 요청에서는 프레임·썸네일·오디오 조회만 사용할 수 있습니다.".into())
+    }
+}
+
 // 두 편집기는 동일한 이름의 창을 각각 한 개만 사용합니다.
 pub fn is_editor(label: &str) -> bool {
     matches!(label, "image" | "video")
@@ -1041,5 +1055,47 @@ mod selection_tests {
             send.send(expected.clone()).unwrap();
             assert_eq!(selection_result(receive, Some(receiver)).await, expected);
         });
+    }
+}
+
+#[cfg(test)]
+mod authorization_tests {
+    use super::*;
+
+    // 정상 제어 경로의 명령도 이진 경로로 바꾸면 녹화·삭제·설정 변경을 실행할 수 없습니다.
+    #[test]
+    fn binary_route_rejects_control_and_mutation_commands() {
+        for (label, method) in [
+            ("main", "recording.start"), ("main", "recording.stop"),
+            ("main", "capture.take"), ("main", "settings.update"),
+            ("image", "image.save"), ("image", "image.history.delete"),
+            ("video", "video.import"), ("video", "video.deleteAssets"),
+        ] {
+            assert!(authorize(label, method).is_ok(), "{label}: {method}");
+            assert!(authorize_binary(label, method).is_err(), "{label}: {method}");
+        }
+    }
+
+    // 편집기와 선택창의 기존 프레임·음성 조회는 허용하되 다른 창의 권한은 합치지 않습니다.
+    #[test]
+    fn binary_route_preserves_read_operations_and_window_boundaries() {
+        for (label, method) in [
+            ("main", "capture.historyImage"), ("main", "capture.snapshotFrame"),
+            ("selection-0", "capture.snapshotFrame"),
+            ("image", "image.frame"), ("image", "image.effect.preview"),
+            ("image", "image.history.thumbnail"),
+            ("video", "video.frame"), ("video", "video.thumbnail"),
+            ("video", "video.draftTiles"), ("video", "video.trimFrame"), ("video", "video.audio"),
+        ] {
+            assert!(authorize_binary(label, method).is_ok(), "{label}: {method}");
+        }
+        for (label, method) in [
+            ("video", "image.frame"), ("image", "video.audio"),
+            ("recording", "capture.snapshotFrame"), ("selection-0", "capture.historyImage"),
+            ("unknown", "video.frame"), ("main", "capture.snapshotFrame.extra"),
+            ("main", ""), ("main", "recording.start\0"),
+        ] {
+            assert!(authorize_binary(label, method).is_err(), "{label}: {method}");
+        }
     }
 }
