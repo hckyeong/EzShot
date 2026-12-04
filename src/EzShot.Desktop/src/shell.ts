@@ -41,6 +41,11 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
   let finishingRecording = false;
   let recordingAttempt = 0;
   let recordingSession = 0;
+  let pendingRecordingStop: { session: number; result: RecordingStatus } | undefined;
+  let pendingRecordingCancel: number | undefined;
+  let recordingCancelled = false;
+  let preparingEncoder = false;
+  let recordingViewRestore: Promise<void> | undefined;
   let scrollSession = 0;
   let capturingScroll = false;
   let poll: ReturnType<typeof setInterval> | undefined;
@@ -112,7 +117,7 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
     } catch (error) { status(errorText(error)); }
   }
 
-  // 모니터 캡처는 현재 선택이며, 단위영역과 사각형 선택은 오버레이를 사용합니다.
+  // 녹화 영역 선택은 준비 단계와 같은 취소 세션을 사용하고 사진 선택은 기존대로 처리합니다.
   async function captureTarget(mode: Mode, isRecording: boolean): Promise<({ mode: Mode; monitor?: string } & Selection) | null> {
     if (mode === "screen") return { mode };
     if (mode === "monitor") {
@@ -123,7 +128,7 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
       return { mode, monitor };
     }
     const freeze = !isRecording && (mode === "area" || mode === "fixed");
-    const selection = await invoke<Selection | null>("select_region", { mode, freeze, previous: mode === "fixed" ? lastArea : undefined });
+    const selection = await invoke<Selection | null>("select_region", { mode, freeze, recordingSession: isRecording ? recordingSession : undefined, previous: mode === "fixed" ? lastArea : undefined });
     if (!selection) return null;
     if (selection.rect && !isRecording) lastArea = selection.rect;
     return { mode, ...selection, frozen: freeze };
@@ -164,22 +169,40 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
     }
   }
 
+  // 인코더 정리와 별도로 녹화 표시를 닫고 숨겼던 창은 한 번만 복원합니다.
+  function restoreRecordingView(): Promise<void> {
+    return recordingViewRestore ??= (async () => {
+      await invoke("recording_overlay", { show: false }).catch(() => undefined);
+      await invoke("capture_visibility", { hidden: false }).catch(() => undefined);
+    })();
+  }
+
+  // 취소 접수 즉시 시작을 무효화하며 인코더 준비 응답을 기다리지 않고 화면에 반영합니다.
+  function acceptRecordingCancel(session: number): void {
+    if (capturingScroll) return;
+    if (startingRecording && recordingSession === 0) { pendingRecordingCancel = session; return; }
+    if (session !== recordingSession || (!recording && !recordingBusy)) return;
+    if (!recordingCancelled) { recordingCancelled = true; recordingAttempt++; }
+    status(startingRecording ? "녹화 준비를 취소했습니다. 준비 중인 자원을 정리하고 있습니다." : "녹화를 중지하는 중입니다.");
+    if (preparingEncoder) void restoreRecordingView();
+    updateControls();
+  }
+
   // 완료·실패는 한 번만 정리하고 준비 중인 이전 시작 작업도 무효화합니다.
   async function finishRecording(result: RecordingStatus): Promise<void> {
+    if ((!recording && !recordingBusy) || finishingRecording) return;
     if (result.state === "preparing" || result.state === "running" || result.state === "stopping") {
-      status(result.message);
+      if (!recordingCancelled) status(result.message);
       return;
     }
-    if ((!recording && !recordingBusy) || finishingRecording) return;
     finishingRecording = true;
     const finishedSession = recordingSession;
     recordingAttempt++;
     recording = false;
     recordingBusy = false;
     if (poll !== undefined) { clearInterval(poll); poll = undefined; }
-    await invoke("recording_overlay", { show: false }).catch(() => undefined);
     await invoke("recording_escape", { enabled: false, session: finishedSession }).catch(() => undefined);
-    await invoke("capture_visibility", { hidden: false }).catch(() => undefined);
+    await restoreRecordingView();
     status(result.message);
     updateControls();
     if (result.assetId) {
@@ -190,24 +213,36 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
     updateControls();
   }
 
-  // 각 준비 단계에서 취소를 확인하고 네이티브 세션이 허용한 녹화만 시작합니다.
+  // 버튼 클릭과 동시에 취소 상태를 열고 훅 등록 전 입력부터 인코더 준비까지 같은 요청으로 취소합니다.
   async function startRecording(mode: Mode): Promise<void> {
     if (busy || recording || recordingBusy || startingRecording || finishingRecording) return;
     recordingBusy = true;
     startingRecording = true;
     const attempt = ++recordingAttempt;
+    recordingSession = 0;
+    pendingRecordingStop = undefined;
+    pendingRecordingCancel = undefined;
+    recordingCancelled = false;
+    preparingEncoder = false;
+    recordingViewRestore = undefined;
+    // 등록 응답보다 먼저 도착한 취소도 세션 번호가 확정되면 적용합니다.
+    const cancelled = (): boolean => recordingCancelled || attempt !== recordingAttempt || pendingRecordingStop?.session === recordingSession;
     updateControls();
     try {
-      await invoke("capture_visibility", { hidden: true });
-      const target = await captureTarget(mode, true);
-      if (!target) { await finishRecording({ state: "idle", message: "녹화 영역 선택이 취소되었습니다." }); return; }
       recordingSession = await invoke<number>("recording_escape", { enabled: true });
-      if (attempt !== recordingAttempt) return;
+      if (pendingRecordingCancel === recordingSession) acceptRecordingCancel(recordingSession);
+      if (cancelled()) { await stopRecording(); return; }
+      await invoke("capture_visibility", { hidden: true });
+      if (cancelled()) return;
+      const target = await captureTarget(mode, true);
+      if (cancelled()) return;
+      if (!target) { await finishRecording({ state: "idle", message: "녹화 영역 선택이 취소되었습니다." }); return; }
       const rect = await backend.call<Rect>("recording.bounds", target);
       if (attempt !== recordingAttempt) return;
       await invoke("recording_overlay", { show: true, rect });
       if (attempt !== recordingAttempt) { await invoke("recording_overlay", { show: false }); return; }
       status("녹화를 준비하는 중입니다. Esc로 취소할 수 있습니다.");
+      preparingEncoder = true;
       const result = await backend.call<RecordingStatus>("recording.start", { ...target, mode: "area", rect, session: recordingSession });
       if (result.state !== "running") { await finishRecording(result); return; }
       if (attempt !== recordingAttempt) { await stopRecording(); return; }
@@ -223,17 +258,54 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
       }, 450);
       status(result.message);
       updateControls();
-    } catch (error) { await finishRecording({ state: "error", message: errorText(error) }); }
-    finally { startingRecording = false; updateControls(); }
+    } catch (error) {
+      await finishRecording(recordingCancelled
+        ? { state: "idle", message: "녹화 준비가 취소되었습니다." }
+        : { state: "error", message: errorText(error) });
+    }
+    finally {
+      preparingEncoder = false;
+      startingRecording = false;
+      const stopped = pendingRecordingStop as { session: number; result: RecordingStatus } | undefined;
+      pendingRecordingStop = undefined;
+      if (stopped?.session === recordingSession) await finishRecording(stopped.result);
+      updateControls();
+    }
   }
 
-  // 중지 버튼도 준비 중인 시작을 무효화하고 같은 네이티브 취소 경계를 사용합니다.
+  // 중간 준비 응답은 완료로 저장하지 않고 실제 종료 결과만 시작 작업과 합쳐 정리합니다.
+  async function recordingStopped(payload: { session: number; result: RecordingStatus }): Promise<void> {
+    if (capturingScroll) return;
+    if (startingRecording && recordingSession === 0) { pendingRecordingStop = payload; return; }
+    if (payload.session !== recordingSession) return;
+    acceptRecordingCancel(payload.session);
+    if (payload.result.state === "preparing" || payload.result.state === "running" || payload.result.state === "stopping") return;
+    if (startingRecording) { pendingRecordingStop = payload; return; }
+    await finishRecording(payload.result);
+  }
+
+  // 등록 전의 취소는 즉시 기억하고 세션 번호가 생긴 뒤 같은 네이티브 중지 경계로 전달합니다.
   async function stopRecording(): Promise<void> {
     if (!recording && !recordingBusy) return;
-    recordingAttempt++;
-    try { await finishRecording(await backend.call<RecordingStatus>("recording.stop", { session: recordingSession })); }
+    if (recordingSession === 0) {
+      recordingCancelled = true;
+      recordingAttempt++;
+      status("녹화 준비가 취소되었습니다.");
+      return;
+    }
+    acceptRecordingCancel(recordingSession);
+    try { await recordingStopped({ session: recordingSession, result: await backend.call<RecordingStatus>("recording.stop", { session: recordingSession }) }); }
     catch (error) { await finishRecording({ state: "error", message: errorText(error) }); }
   }
+
+  // 녹화 버튼 직후 전역 훅을 등록하는 짧은 구간의 Esc도 현재 창에서 즉시 받습니다.
+  function recordingKey(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || (!recording && !recordingBusy && !startingRecording)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat && !recordingCancelled) void stopRecording();
+  }
+  window.addEventListener("keydown", recordingKey, true);
 
   showPage("capture");
   for (const item of nav) item.onclick = () => showPage(item.dataset.page as Page);
@@ -247,10 +319,9 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
       else if (target[0] === "capture") void takeCapture(target[1]);
       else void startRecording(target[1]);
     }),
+    listen<{ session: number }>("ezshot:recording-cancel-requested", ({ payload }) => acceptRecordingCancel(payload.session)),
     listen<{ session: number; result: RecordingStatus }>("ezshot:recording-stopped", ({ payload }) => {
-      if (payload.session !== recordingSession || capturingScroll) return;
-      recordingAttempt++;
-      void finishRecording(payload.result);
+      void recordingStopped(payload);
     }),
     listen("ezshot:open-settings", () => showPage("settings")),
     listen<string>("ezshot:activation-error", ({ payload }) => status(payload)),
@@ -261,7 +332,7 @@ export async function mountShell(root: HTMLElement, backend: DesktopApi): Promis
     await applyShortcuts(settings);
   } catch (error) { status(errorText(error)); }
   const stopUpdates = await startUpdates(() => showPage("settings"), root);
-  return () => { disposed = true; stopUpdates(); if (poll !== undefined) clearInterval(poll); for (const off of unlisten) off(); };
+  return () => { disposed = true; window.removeEventListener("keydown", recordingKey, true); stopUpdates(); if (poll !== undefined) clearInterval(poll); for (const off of unlisten) off(); };
 }
 
 // CSS 좌표를 각 모니터의 물리 좌표로 변환하고 선택 완료 또는 Esc만 전달합니다.

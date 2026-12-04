@@ -16,8 +16,8 @@ fn code(error: windows::core::Error) -> i32 {
     error.code().0
 }
 
-// 등록된 하드웨어 H.264 변환기의 COM 참조와 배열 메모리를 분리해 회수합니다.
-fn hardware() -> Result<Vec<IMFActivate>, i32> {
+// 지정한 어댑터 또는 전체 하드웨어 H.264 변환기를 열거하고 COM 배열을 회수합니다.
+fn hardware(gpu: Option<&super::gpu::Device>) -> Result<Vec<IMFActivate>, i32> {
     let format = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: MFVideoFormat_H264,
@@ -25,15 +25,37 @@ fn hardware() -> Result<Vec<IMFActivate>, i32> {
     let mut pointer = std::ptr::null_mut();
     let mut count = 0;
     unsafe {
-        MFTEnumEx(
-            MFT_CATEGORY_VIDEO_ENCODER,
-            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-            None,
-            Some(&format),
-            &mut pointer,
-            &mut count,
-        )
-        .map_err(code)?;
+        if let Some(gpu) = gpu {
+            let mut attributes = None;
+            MFCreateAttributes(&mut attributes, 1).map_err(code)?;
+            let attributes = attributes.ok_or(INVALID)?;
+            let mut luid = [0u8; 8];
+            luid[..4].copy_from_slice(&gpu.luid.LowPart.to_le_bytes());
+            luid[4..].copy_from_slice(&gpu.luid.HighPart.to_le_bytes());
+            attributes
+                .SetBlob(&MFT_ENUM_ADAPTER_LUID, &luid)
+                .map_err(code)?;
+            MFTEnum2(
+                MFT_CATEGORY_VIDEO_ENCODER,
+                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                None,
+                Some(&format),
+                &attributes,
+                &mut pointer,
+                &mut count,
+            )
+            .map_err(code)?;
+        } else {
+            MFTEnumEx(
+                MFT_CATEGORY_VIDEO_ENCODER,
+                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                None,
+                Some(&format),
+                &mut pointer,
+                &mut count,
+            )
+            .map_err(code)?;
+        }
         if count == 0 {
             CoTaskMemFree(Some(pointer.cast()));
             return Ok(Vec::new());
@@ -73,7 +95,7 @@ fn kind(activation: &IMFActivate) -> Option<u32> {
 // 제조사별 등록 상태만 반환하고 실제 준비·저장 성공은 별도 검사로 판단합니다.
 pub(super) fn available() -> Result<u32, i32> {
     let mut mask = 1;
-    for item in hardware()? {
+    for item in hardware(None)? {
         if let Some(kind) = kind(&item) {
             mask |= 1 << kind;
         }
@@ -103,6 +125,7 @@ pub(super) struct Encoder {
     drained: bool,
     timestamp_origin: Option<i64>,
     storage_failure: bool,
+    _device_manager: Option<IMFDXGIDeviceManager>,
 }
 
 // 필수 인코더 속성을 설정하고 지원하지 않는 설정을 조용히 무시하지 않습니다.
@@ -113,10 +136,19 @@ fn property(api: &ICodecAPI, key: &GUID, value: u32) -> Result<(), i32> {
 impl Encoder {
     // 지정한 제조사의 변환기 또는 MF 소프트웨어를 동일 NV12 입력 계약으로 준비합니다.
     pub(super) fn open(settings: Settings, path: PathBuf) -> Result<Self, i32> {
+        Self::open_device(settings, path, None)
+    }
+
+    // 화면과 같은 어댑터의 D3D11 인코더에만 장치 관리자를 연결합니다.
+    pub(super) fn open_device(
+        settings: Settings,
+        path: PathBuf,
+        gpu: Option<&super::gpu::Device>,
+    ) -> Result<Self, i32> {
         let activation = if settings.kind == 0 {
             None
         } else {
-            hardware()?
+            hardware(gpu)?
                 .into_iter()
                 .find(|item| kind(item) == Some(settings.kind))
         };
@@ -145,6 +177,16 @@ impl Encoder {
         } else {
             None
         };
+        if let Some(gpu) = gpu {
+            if unsafe { attributes.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or(0) } == 0 {
+                return Err(MF_E_UNSUPPORTED_D3D_TYPE.0);
+            }
+            unsafe {
+                transform
+                    .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, gpu.manager.as_raw() as usize)
+                    .map_err(code)?;
+            }
+        }
         let api = transform.cast::<ICodecAPI>().map_err(code)?;
         property(
             &api,
@@ -192,6 +234,7 @@ impl Encoder {
             drained: false,
             timestamp_origin: None,
             storage_failure: false,
+            _device_manager: gpu.map(|gpu| gpu.manager.clone()),
         })
     }
 
@@ -283,8 +326,46 @@ impl Encoder {
                 cancel,
             )
         })?;
+        self.submit(&sample, index, cancel)
+    }
+
+    // GPU 표본을 CPU로 읽지 않고 기존 입력 시각·출력 처리 경로에 전달합니다.
+    pub(super) fn write_surface(
+        &mut self,
+        sample: &IMFSample,
+        index: u64,
+        cancel: &AtomicBool,
+    ) -> Result<u64, i32> {
+        if index < self.input || index == u64::MAX || self._device_manager.is_none() {
+            return Err(INVALID);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED);
+        }
+        if self.events.is_some() {
+            self.wait(cancel, false)?;
+        }
+        let from = super::super::encode::sink::clock(index, self.settings.fps, 1)?;
+        let to = super::super::encode::sink::clock(index + 1, self.settings.fps, 1)?;
         unsafe {
-            self.transform.ProcessInput(0, &sample, 0).map_err(code)?;
+            sample.SetSampleTime(from).map_err(code)?;
+            sample.SetSampleDuration(to - from).map_err(code)?;
+        }
+        self.submit(sample, index, cancel)
+    }
+
+    // 풀에서 반환된 GPU 표본을 다시 얻기 전에 완료 이벤트를 배출합니다.
+    pub(super) fn poll(&mut self) -> Result<(), i32> {
+        if self.events.is_some() {
+            while self.event()? {}
+        }
+        Ok(())
+    }
+
+    // 메모리·GPU 입력에 같은 소유권과 시각 갱신 규칙을 적용합니다.
+    fn submit(&mut self, sample: &IMFSample, index: u64, cancel: &AtomicBool) -> Result<u64, i32> {
+        unsafe {
+            self.transform.ProcessInput(0, sample, 0).map_err(code)?;
         }
         self.input = index + 1;
         if self.events.is_some() {

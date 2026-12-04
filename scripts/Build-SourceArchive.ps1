@@ -18,7 +18,7 @@ function Resolve-SourceArchivePath([string] $Path) {
     return $resolved
 }
 
-# 허용한 소스 폴더만 탐색하고 캐시·바이너리·사용자 파일·재분석 지점을 제외합니다.
+# 허용한 소스·셰이더·검사 파일만 묶고 캐시·바이너리·사용자 파일·재분석 지점을 제외합니다.
 function Get-ArchiveSourceFiles([string] $Directory) {
     foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
         if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
@@ -26,7 +26,7 @@ function Get-ArchiveSourceFiles([string] $Directory) {
             if ($item.Name -in @('bin', 'obj', 'TestResults', 'prerequisites', 'target', 'node_modules', 'dist', 'gen', 'Config') -or $item.Name.StartsWith('.')) { continue }
             Get-ArchiveSourceFiles -Directory $item.FullName
         }
-        elseif ($item.Extension -in @('.ts', '.js', '.css', '.html', '.yml', '.yaml', '.pub', '.minisig', '.rs', '.toml', '.lock', '.cpp', '.h', '.vcxproj', '.def', '.xml', '.cs', '.csproj', '.xaml', '.axaml', '.sln', '.manifest', '.ico', '.png', '.jpg', '.svg', '.ttf', '.otf', '.json', '.pubxml', '.ps1', '.py', '.iss', '.props', '.targets', '.txt', '.md', '.resx') -or $item.Name -like 'LICENSE*' -or $item.Name -like 'COPYRIGHT*' -or $item.Name -like 'COPYING*') {
+        elseif ($item.Extension -in @('.ts', '.js', '.mjs', '.hlsl', '.css', '.html', '.yml', '.yaml', '.pub', '.minisig', '.rs', '.toml', '.lock', '.cpp', '.h', '.vcxproj', '.def', '.xml', '.cs', '.csproj', '.xaml', '.axaml', '.sln', '.manifest', '.ico', '.png', '.jpg', '.svg', '.ttf', '.otf', '.json', '.pubxml', '.ps1', '.py', '.iss', '.props', '.targets', '.txt', '.md', '.resx') -or $item.Name -like 'LICENSE*' -or $item.Name -like 'COPYRIGHT*' -or $item.Name -like 'COPYING*') {
             $item
         }
     }

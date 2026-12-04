@@ -1,4 +1,4 @@
-use super::{Settings, gdi::Capture, transform::Encoder};
+use super::{Settings, gdi::Capture, gpu, transform::Encoder};
 use crate::{Cancel, INVALID, boundary, check_cancel};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -64,8 +64,29 @@ fn record(
     }
     outcome.stage = 1;
     let _runtime = super::super::decoder::Runtime::start()?;
+    check_cancel(stop, context)?;
+    // GPU 입력을 지원하지 않는 장치·화면 구성은 기존 녹화 방식으로 시작합니다.
+    if let Ok(capture) = gpu::Capture::open(options)
+        && let Ok(encoder) =
+            Encoder::open_device(options.encoding, path.clone(), Some(&capture.device))
+    {
+        let result = capture_loop(
+            options,
+            Source::Gpu(Box::new(capture)),
+            encoder,
+            progress,
+            stop,
+            context,
+            outcome,
+        );
+        if result.is_ok() || outcome.frames > 0 || path.exists() || outcome.stage == 4 {
+            return result;
+        }
+        check_cancel(stop, context)?;
+        *outcome = Outcome::default();
+    }
     outcome.stage = 3;
-    let mut capture = Capture::open(
+    let capture = Capture::open(
         options.left,
         options.top,
         options.width,
@@ -73,8 +94,35 @@ fn record(
         options.cursor != 0,
     )?;
     outcome.stage = 2;
-    let mut encoder = Encoder::open(options.encoding, path)?;
+    let encoder = Encoder::open(options.encoding, path)?;
     check_cancel(stop, context)?;
+    capture_loop(
+        options,
+        Source::Cpu(capture),
+        encoder,
+        progress,
+        stop,
+        context,
+        outcome,
+    )
+}
+
+enum Source {
+    Gpu(Box<gpu::Capture>),
+    Cpu(Capture),
+}
+
+// GPU·호환 경로에 동일한 실제 시계, 종료 확인과 MKV 최종화 규칙을 적용합니다.
+fn capture_loop(
+    options: Options,
+    mut capture: Source,
+    mut encoder: Encoder,
+    progress: Progress,
+    stop: Cancel,
+    context: usize,
+    outcome: &mut Outcome,
+) -> Result<(), i32> {
+    let mut last_frame = Instant::now();
     // UI 중지는 다음 캡처를 막고 이미 입력한 표본은 정상 배출합니다.
     let cancel = AtomicBool::new(false);
     let mut clock = None;
@@ -97,15 +145,40 @@ fn record(
             }
             let stamp = Instant::now();
             let utc = SystemTime::now();
+            outcome.stage = 2;
+            encoder.poll()?;
             outcome.stage = 3;
-            let pixels = capture.frame()?;
+            let surface = match &mut capture {
+                Source::Gpu(gpu) => match gpu.frame()? {
+                    Some(sample) => Some(sample),
+                    None => {
+                        if last_frame.elapsed() > Duration::from_secs(3) {
+                            return Err(0x800705b4u32 as i32);
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                },
+                Source::Cpu(_) => None,
+            };
             let start = *clock.get_or_insert(stamp);
             if outcome.started == 0 {
                 outcome.started = ticks(utc.duration_since(UNIX_EPOCH).map_err(|_| INVALID)?)?;
             }
             let index = frame_index(stamp.duration_since(start), options.encoding.fps)?;
-            outcome.stage = 2;
-            let written = encoder.write_at(pixels, index, &cancel);
+            let written = match (&mut capture, surface) {
+                (Source::Gpu(_), Some(sample)) => {
+                    outcome.stage = 2;
+                    encoder.write_surface(&sample, index, &cancel)
+                }
+                (Source::Cpu(cpu), _) => {
+                    let pixels = cpu.frame()?;
+                    outcome.stage = 2;
+                    encoder.write_at(pixels, index, &cancel)
+                }
+                _ => return Err(INVALID),
+            };
+            last_frame = Instant::now();
             outcome.stage = encoder.failure_stage();
             outcome.frames = encoder.frames();
             written?;

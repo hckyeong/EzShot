@@ -697,7 +697,7 @@ pub async fn capture_visibility(app: AppHandle, window: WebviewWindow, hidden: b
     Ok(())
 }
 
-// 선택 창과 동결 화면을 병렬로 준비하고 전환 애니메이션 없이 즉시 표시합니다.
+// 선택 창과 동결 화면을 준비하며 녹화 세션의 Esc 취소를 선택 수명에도 연결합니다.
 #[tauri::command]
 pub async fn select_region(
     app: AppHandle,
@@ -706,10 +706,14 @@ pub async fn select_region(
     mode: String,
     previous: Option<Value>,
     freeze: bool,
+    recording_session: Option<u64>,
 ) -> Result<Option<Value>> {
     if window.label() != "main" || !matches!(mode.as_str(), "area" | "fixed" | "unit" | "scroll") {
         return Err("지원하지 않는 화면 선택 방식입니다.".into());
     }
+    let cancellation = recording_session
+        .map(|id| app.state::<crate::recording_control::Control>().selection_cancellation(id))
+        .transpose()?;
     let monitors = window.available_monitors().map_err(window_error)?;
     if monitors.is_empty() {
         return Err("선택할 모니터가 없습니다.".into());
@@ -772,6 +776,7 @@ pub async fn select_region(
     let virtual_bounds = json!({"x":left,"y":top,"width":right-left,"height":bottom-top});
     let build = (|| -> Result<()> {
         for (index, monitor) in monitors.iter().enumerate() {
+            if selection_cancelled(&cancellation) { break; }
             let label = format!("selection-{index}");
             let PhysicalPosition { x, y } = *monitor.position();
             let PhysicalSize { width, height } = *monitor.size();
@@ -823,6 +828,7 @@ pub async fn select_region(
         // 웹뷰 초기화가 아직 구독하지 않았어도 완료 상태를 저장합니다.
         ready.send_replace(true);
         for (index, label) in labels.iter().enumerate() {
+            if selection_cancelled(&cancellation) { break; }
             let overlay = app
                 .get_webview_window(label)
                 .ok_or("선택 창을 찾을 수 없습니다.")?;
@@ -834,10 +840,9 @@ pub async fn select_region(
         Ok(())
     });
     let result = match build {
-        Ok(()) => tokio::time::timeout(Duration::from_secs(600), receive)
+        Ok(()) => tokio::time::timeout(Duration::from_secs(600), selection_result(receive, cancellation))
             .await
             .ok()
-            .and_then(|reply| reply.ok())
             .flatten(),
         Err(_) => None,
     };
@@ -859,6 +864,32 @@ pub async fn select_region(
     build?;
     tokio::time::sleep(Duration::from_millis(85)).await;
     Ok(result)
+}
+
+// 준비 도중 취소된 녹화 선택창은 뒤늦게 생성되더라도 화면에 표시하지 않습니다.
+fn selection_cancelled(cancellation: &Option<watch::Receiver<bool>>) -> bool {
+    cancellation.as_ref().is_some_and(|receiver| *receiver.borrow())
+}
+
+// 창의 선택 완료와 네이티브 Esc 중 먼저 끝난 결과를 받되 취소에 우선권을 줍니다.
+async fn selection_result(receive: oneshot::Receiver<Option<Value>>, cancellation: Option<watch::Receiver<bool>>) -> Option<Value> {
+    use std::future::{Future, poll_fn};
+    let mut receive = std::pin::pin!(receive);
+    let cancelled = async move {
+        if let Some(mut receiver) = cancellation {
+            let _ = receiver.wait_for(|value| *value).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    let mut cancelled = std::pin::pin!(cancelled);
+    poll_fn(|context| {
+        if cancelled.as_mut().poll(context).is_ready() {
+            std::task::Poll::Ready(None)
+        } else {
+            receive.as_mut().poll(context).map(|result| result.ok().flatten())
+        }
+    }).await
 }
 
 // 다중 모니터에 걸친 한 선택 사각형을 다른 오버레이에도 표시합니다.
@@ -971,4 +1002,44 @@ pub async fn recording_overlay(
 // 창 작업 실패를 화면에 표시할 수 있는 한국어 메시지로 변환합니다.
 fn window_error(error: tauri::Error) -> String {
     format!("EzShot 창 명령에 실패했습니다. {error}")
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    // 녹화 취소는 선택 결과 대기를 깨우고 동시에 도착한 선택보다 우선합니다.
+    #[test]
+    fn recording_cancel_wakes_selection_and_wins_completion_race() {
+        tauri::async_runtime::block_on(async {
+            let (send, receive) = oneshot::channel();
+            let (cancel, receiver) = watch::channel(false);
+            let waiting = tauri::async_runtime::spawn(selection_result(receive, Some(receiver)));
+            cancel.send_replace(true);
+            assert!(tokio::time::timeout(Duration::from_secs(1), waiting).await.unwrap().unwrap().is_none());
+            assert!(send.send(Some(json!({"rect":{}}))).is_err());
+
+            let (send, receive) = oneshot::channel();
+            let (cancel, receiver) = watch::channel(false);
+            send.send(Some(json!({"rect":{}}))).unwrap();
+            cancel.send_replace(true);
+            assert!(selection_cancelled(&Some(receiver.clone())));
+            assert!(selection_result(receive, Some(receiver)).await.is_none());
+        });
+    }
+
+    // 사진 선택과 취소되지 않은 녹화 선택은 원래 선택 결과를 그대로 돌려줍니다.
+    #[test]
+    fn normal_selection_preserves_the_selected_rectangle() {
+        tauri::async_runtime::block_on(async {
+            let expected = Some(json!({"rect":{"x":1,"y":2,"width":320,"height":240}}));
+            let (send, receive) = oneshot::channel();
+            send.send(expected.clone()).unwrap();
+            assert_eq!(selection_result(receive, None).await, expected);
+            let (_cancel, receiver) = watch::channel(false);
+            let (send, receive) = oneshot::channel();
+            send.send(expected.clone()).unwrap();
+            assert_eq!(selection_result(receive, Some(receiver)).await, expected);
+        });
+    }
 }

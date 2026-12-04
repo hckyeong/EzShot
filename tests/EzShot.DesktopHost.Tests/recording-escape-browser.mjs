@@ -12,8 +12,10 @@ const build = await require("esbuild").build({ entryPoints: [path.join(import.me
  if(baseline) build.onLoad({filter:/[\\/]src[\\/]shell\.ts$/},()=>({contents:execFileSync("git",["show","HEAD:src/EzShot.Desktop/src/shell.ts"],{cwd:repo,encoding:"utf8"}),loader:"ts",resolveDir:path.join(repo,"src/EzShot.Desktop/src")}));
  build.onResolve({filter:/^(@tauri-apps\/api\/(core|event)|\.\/(api|updates|settings))$/},args=>({path:args.path,namespace:"isolated"}));
  build.onLoad({filter:/.*/,namespace:"isolated"},()=>({contents:`
- const listeners=window.__escapeListeners??=new Map();window.escapeHarness={emit:(name,payload)=>listeners.get(name)?.({payload})};
- export async function invoke(name,args){if(name==="recording_escape")return args.enabled?1:0;return window.escapeHarness.invoke?.(name,args)??null;}
+ const listeners=window.__escapeListeners??=new Map();
+ window.escapeHarness={enabled:false,emit:(name,payload)=>listeners.get(name)?.({payload}),escape(){if(this.enabled)this.emit("ezshot:recording-stopped",{session:1,result:{state:"idle",message:"취소"}});}};
+ // 제품 코드가 실제로 Esc 감지를 켠 이후에만 취소 이벤트를 전달합니다.
+ export async function invoke(name,args){if(name==="recording_escape"){window.escapeHarness.enabled=args.enabled;return args.enabled?(window.escapeHarness.arm?.()??1):0;}return window.escapeHarness.invoke?.(name,args)??null;}
  export async function listen(name,callback){listeners.set(name,callback);return()=>listeners.delete(name);}
  export const api={};export async function startUpdates(){return()=>{};}
  export async function applyShortcuts(){}export function errorText(error){return String(error);}export function renderSettings(){}
