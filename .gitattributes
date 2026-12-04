@@ -11,3 +11,6 @@ tests/**/*.cs linguist-detectable=false
 
 # 원본을 보관하는 외부 오픈소스는 제품 자체의 언어 통계와 구분합니다.
 third_party/** linguist-vendored=true
+
+# 공식 고지 원문과 검증 해시가 체크아웃 시 줄바꿈 변환으로 달라지지 않도록 보존합니다.
+src/EzShot.Desktop/licenses/rust-supplemental/** -text -whitespace linguist-vendored=true

@@ -11,3 +11,5 @@ Rust 오디오 제한기의 선형 감쇠 규약은 FFmpeg `af_alimiter.c`를 �
 Rust GIF 기록기는 공개 GIF89a 형식에 따라 직접 구현했다. Graphics Interchange Format의 저작권 및 GIF 서비스표는 CompuServe Incorporated에 있다. 팔레트의 지각 색상 비교는 Björn Ottosson이 공개한 Oklab 색 공간 수식을 사용하며, GIF 처리용 외부 라이브러리를 포함하지 않는다.
 
 편집 합성에는 SkiaSharp 및 SkiaSharp.HarfBuzz 3.119.4와 HarfBuzzSharp 8.3.1.5를 사용한다. 해당 패키지와 네이티브 그래픽·글꼴 라이브러리의 라이선스 및 제삼자 고지는 `licenses/graphics/`에 포함한다. 소스에는 `src/EzShot.ImageEditing.ShareX/Licenses/`에 보존한다. Avalonia 편집 창·앱 호스트·별도 AI 도구는 제품에 초기화하지 않는다.
+
+Rust/Tauri 제품의 의존성 목록과 개별 라이선스 전문은 `licenses/tauri-rust/`, `licenses/host-rust/`, `licenses/tauri-web/`에 포함한다. 원본 패키지에 고지 파일이 없는 의존성은 동일 버전의 공식 원본 커밋 또는 공식 라이선스 문서에서 확보한 고지를 제공하며, `upstream.json`에 출처와 SHA-256을 기록한다. 보완 원본은 소스의 `src/EzShot.Desktop/licenses/rust-supplemental/`에 보존한다. MPL-2.0 의존성은 각 패키지 원본과 개별 라이선스 조건을 유지하며 `selectors`의 해당 버전 소스 경로는 해당 `NOTICE.txt`에 기록한다.

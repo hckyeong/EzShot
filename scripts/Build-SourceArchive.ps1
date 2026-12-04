@@ -2,6 +2,7 @@
     [string] $InstallerPath = 'artifacts\installer\EzShotSetup.exe',
     [string] $OutputPath = 'artifacts\installer\EzShot-Source.zip',
     [string] $PublishDirectory = 'artifacts\publish\EzShot-win-x64-portable',
+    [string] $Version,
     [switch] $Tauri
 )
 
@@ -26,7 +27,7 @@ function Get-ArchiveSourceFiles([string] $Directory) {
             if ($item.Name -in @('bin', 'obj', 'TestResults', 'prerequisites', 'target', 'node_modules', 'dist', 'gen', 'Config') -or $item.Name.StartsWith('.')) { continue }
             Get-ArchiveSourceFiles -Directory $item.FullName
         }
-        elseif ($item.Extension -in @('.ts', '.js', '.mjs', '.hlsl', '.css', '.html', '.yml', '.yaml', '.pub', '.minisig', '.rs', '.toml', '.lock', '.cpp', '.h', '.vcxproj', '.def', '.xml', '.cs', '.csproj', '.xaml', '.axaml', '.sln', '.manifest', '.ico', '.png', '.jpg', '.svg', '.ttf', '.otf', '.json', '.pubxml', '.ps1', '.py', '.iss', '.props', '.targets', '.txt', '.md', '.resx') -or $item.Name -like 'LICENSE*' -or $item.Name -like 'COPYRIGHT*' -or $item.Name -like 'COPYING*') {
+        elseif ($item.Extension -in @('.ts', '.js', '.mjs', '.hlsl', '.css', '.html', '.yml', '.yaml', '.pub', '.minisig', '.rs', '.toml', '.lock', '.cpp', '.h', '.vcxproj', '.def', '.xml', '.cs', '.csproj', '.xaml', '.axaml', '.sln', '.manifest', '.ico', '.png', '.jpg', '.svg', '.ttf', '.otf', '.json', '.pubxml', '.ps1', '.py', '.iss', '.props', '.targets', '.txt', '.md', '.resx') -or $item.Name -like 'LICENCE*' -or $item.Name -like 'LICENSE*' -or $item.Name -like 'COPYRIGHT*' -or $item.Name -like 'COPYING*') {
             $item
         }
     }
@@ -48,7 +49,7 @@ $sourceFiles = @(
         Get-ArchiveSourceFiles -Directory (Join-Path $repoRoot $name)
     }
     if (Test-Path -LiteralPath (Join-Path $repoRoot '.github\workflows')) { Get-ArchiveSourceFiles -Directory (Join-Path $repoRoot '.github\workflows') }
-    foreach ($name in @('EzShot.sln', 'Directory.Build.props', 'global.json', 'LICENSE.txt', 'NOTICE.md', 'SOURCE-BUILD.md', 'src/EzShot.Native/.cargo/config.toml')) {
+    foreach ($name in @('.gitattributes', 'EzShot.sln', 'Directory.Build.props', 'global.json', 'LICENSE.txt', 'NOTICE.md', 'SOURCE-BUILD.md', 'src/EzShot.Native/.cargo/config.toml')) {
         Get-Item -LiteralPath (Join-Path $repoRoot $name)
     }
 ) | Sort-Object FullName -Unique
@@ -56,8 +57,29 @@ $sourceFiles = @(
 $publishPath = Resolve-SourceArchivePath -Path $PublishDirectory
 # 배포 유형에 실제 포함된 실행 파일만 대응 소스 메타데이터에 연결합니다.
 $binaries = if ($Tauri) { @('EzShot.App.exe', 'host\EzShot.DesktopHost.exe', 'libSkiaSharp.dll', 'libHarfBuzzSharp.dll') } else { @('EzShot.App.dll', 'EzShot.Core.dll', 'EzShot.Infrastructure.dll', 'EzShot.ImageEditing.ShareX.dll', 'EzShot.NativeBridge.dll', 'ezshot_native.dll') }
+# 릴리스 버전·커밋·실제 실행 파일을 함께 기록해 대응 소스의 식별을 유지합니다.
+$sourceCommit = $null
+$sourceDirty = $null
+if (Test-Path -LiteralPath (Join-Path $repoRoot '.git')) {
+    $sourceCommit = (& git -C $repoRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0) { throw '대응 소스의 Git 커밋을 확인하지 못했습니다.' }
+    $changes = @(& git -C $repoRoot status --porcelain --untracked-files=normal)
+    if ($LASTEXITCODE -ne 0) { throw '대응 소스의 변경 상태를 확인하지 못했습니다.' }
+    $sourceDirty = $changes.Count -gt 0
+}
+# Inno의 고정 길이 버전 리소스에 붙는 끝 공백을 제거한 뒤 버전을 비교합니다.
+$installerVersion = (Get-Item -LiteralPath $installer).VersionInfo.ProductVersion.Trim()
+$appVersion = if ($Tauri) { (Get-Item -LiteralPath (Join-Path $publishPath 'EzShot.App.exe')).VersionInfo.ProductVersion.Trim() } else { $null }
+if ($Version -and ($installerVersion -ne $Version -or ($Tauri -and $appVersion -ne $Version))) {
+    throw "설치파일·앱·대응 소스의 버전이 다릅니다. 요청=$Version, 설치파일=$installerVersion, 앱=$appVersion"
+}
 $metadata = [ordered]@{
     CreatedUtc = [DateTime]::UtcNow.ToString('o')
+    Version = $Version
+    SourceCommit = $sourceCommit
+    SourceDirty = $sourceDirty
+    InstallerVersion = $installerVersion
+    ApplicationVersion = $appVersion
     Installer = [IO.Path]::GetFileName($installer)
     InstallerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
     ShareXCommit = 'df5097520dffbfa1997d6556e38a6a6fb25a9fa5'

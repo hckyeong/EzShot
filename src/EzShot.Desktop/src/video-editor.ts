@@ -1,4 +1,5 @@
 import type { EditorContext } from "./api";
+import { VideoFrameReader, type PreviewFrame } from "./video-frame-reader";
 import { VideoSurface, VideoAudio } from "./video-preview";
 import { VideoTimeline } from "./video-timeline";
 import type { TimelineTarget, TrimRequest } from "./video-timeline";
@@ -19,6 +20,7 @@ type CanvasNavigation = { pointer: number; screen: Point } & (
 );
 type InlineEdit = { input: HTMLTextAreaElement; rect: Rect; size: number; finish: (value: string|null)=>void };
 type Picker = { buffer: ArrayBuffer; finish: (color: string|null)=>void };
+type FrameRequest = { at: number; playing: boolean; generation: number };
 type ColorProperty = "background"|"strokeColor"|"fillColor";
 const handles = [[0,0],[1,0],[0,1],[1,1],[0,.5],[1,.5],[.5,0],[.5,1]];
 type Point = { x: number; y: number };
@@ -64,6 +66,7 @@ class VideoEditor {
   private trimWanted?: TrimRequest;
   private trimBusy = false;
   private trimGeneration = 0;
+  private readonly frames: VideoFrameReader;
   private readonly timeline: VideoTimeline;
   private readonly viewport: HTMLElement;
   private readonly resize: ResizeObserver;
@@ -84,7 +87,7 @@ class VideoEditor {
   private presentedGeneration = -1;
   private generation = 0;
   private frameBusy = false;
-  private wanted?: { at: number; playing: boolean; generation: number };
+  private wanted?: FrameRequest;
   private playing = false;
   private playbackId = 0;
   private raf = 0;
@@ -117,6 +120,7 @@ class VideoEditor {
     this.viewport = this.find(".v-viewport");
     this.surface = new VideoSurface(this.find("canvas.v-frame"));
     this.audio = new VideoAudio(context.api);
+    this.frames = new VideoFrameReader(context.api);
     this.tileSurface = new VideoDraftSurface(this.find(".v-draft-tiles"));
     this.trimSurface = new VideoSurface(this.find("canvas.v-trim-preview"));
     this.timeline = new VideoTimeline(this.find(".v-timeline-root"), context.api, {
@@ -968,22 +972,35 @@ class VideoEditor {
     if (!this.frameBusy) void this.paintFrames();
   }
 
-  // 해제된 창이나 변경된 편집본의 늦은 프레임은 표시하지 않습니다.
+  // 표시 중에는 다음 재생 프레임 하나만 준비하고 모든 공유 메모리를 표시·폐기 후 반환합니다.
   private async paintFrames(): Promise<void> {
     this.frameBusy=true;
+    let prepared: { item: FrameRequest; frame: Promise<PreviewFrame> } | undefined;
     try {
-      while (this.wanted && !this.disposed) {
-        const item=this.wanted; this.wanted=undefined;
+      while ((prepared || this.wanted) && !this.disposed) {
+        const item=prepared?.item ?? this.wanted!;
+        const task=prepared?.frame ?? this.frames.read(item.at,item.playing);
+        if (!prepared) this.wanted=undefined;
+        prepared=undefined;
         try {
-          const bytes=await this.context.api.bytes("video.frame",{at:item.at,playing:item.playing});
-          const waiting=this.wanted as typeof item|undefined;
-          if (this.disposed || item.generation!==this.generation || !item.playing && waiting && waiting.at!==item.at) continue;
-          this.presented=this.surface.draw(bytes); this.presentedGeneration=item.generation;
-          if (!this.sketch&&!this.numericEffect) { this.tileSurface.clear(); this.viewport.classList.remove("v-inspecting"); }
-          this.drawGuides();
+          const frame=await task;
+          try {
+            const waiting=this.wanted as typeof item|undefined;
+            if (this.disposed || item.generation!==this.generation || !item.playing && waiting && waiting.at!==item.at) continue;
+            if (item.playing && waiting?.playing && waiting.generation===this.generation && waiting.at>item.at) {
+              this.wanted=undefined;
+              prepared={item:waiting,frame:this.frames.read(waiting.at,true)};
+            }
+            this.presented=this.surface.draw(frame.bytes); this.presentedGeneration=item.generation;
+            if (!this.sketch&&!this.numericEffect) { this.tileSurface.clear(); this.viewport.classList.remove("v-inspecting"); }
+            this.drawGuides();
+          } finally { frame.release(); }
         } catch (error) { if (item.generation===this.generation && !this.wanted) this.status(String(error)); }
       }
-    } finally { this.frameBusy=false; }
+    } finally {
+      if (prepared) void prepared.frame.then(frame=>frame.release(),()=>undefined);
+      this.frameBusy=false;
+    }
   }
 
   // 트림의 최신 원본 시각을 임시 보조 화면으로 읽고 기존 재생 위치를 건드리지 않습니다.
@@ -1448,7 +1465,7 @@ class VideoEditor {
     this.cancelAssetDrag();
     this.disposed=true;this.generation++;this.stop();this.inline?.finish(null);this.finishPicker(null);this.events.abort();
     clearInterval(this.cacheTimer);clearInterval(this.exportTimer);
-    this.resize.disconnect();this.thumbObserver.disconnect();this.timeline.dispose();this.surface.dispose();this.audio.dispose();this.trimSurface.dispose();this.tileSurface.clear();
+    this.resize.disconnect();this.thumbObserver.disconnect();this.timeline.dispose();this.frames.dispose();this.surface.dispose();this.audio.dispose();this.trimSurface.dispose();this.tileSurface.clear();
     for (const url of this.thumbs.values()) URL.revokeObjectURL(url);
     for (const dispose of this.disposers) dispose();
     this.root.classList.remove("ez-video-editor");this.root.replaceChildren();

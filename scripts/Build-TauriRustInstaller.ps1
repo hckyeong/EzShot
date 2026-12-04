@@ -18,12 +18,16 @@ if (!$CompilerPath) {
 if (!$CompilerPath) { throw 'Inno Setup 6 컴파일러가 필요합니다.' }
 # 앱과 설치파일은 같은 버전을 사용하며 호출자의 환경 설정은 복원합니다.
 $previousVersion = $env:EZSHOT_BUILD_VERSION
+$previousConfig = $env:TAURI_CONFIG
 try {
     $env:EZSHOT_BUILD_VERSION = $Version
+    $config = if ($previousConfig) { $previousConfig | ConvertFrom-Json } else { [pscustomobject]@{} }
+    $config | Add-Member -NotePropertyName version -NotePropertyValue $Version -Force
+    $env:TAURI_CONFIG = $config | ConvertTo-Json -Depth 32 -Compress
     & (Join-Path $PSScriptRoot 'Build-TauriRustPortable.ps1') -OutputName $OutputName -NativeAssetsRoot $NativeAssetsRoot -UseSystemToolchain:$UseSystemToolchain
     $publish = Join-Path $repo "artifacts\dev\$OutputName"
     & $CompilerPath "/DMyAppVersion=$Version" "/DPublishDir=$publish" (Join-Path $repo 'installer\EzShot.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Rust 설치파일 생성에 실패했습니다.' }
-    & (Join-Path $PSScriptRoot 'Build-SourceArchive.ps1') -Tauri -PublishDirectory "artifacts\dev\$OutputName"
-} finally { $env:EZSHOT_BUILD_VERSION = $previousVersion }
+    & (Join-Path $PSScriptRoot 'Build-SourceArchive.ps1') -Tauri -Version $Version -PublishDirectory "artifacts\dev\$OutputName"
+} finally { $env:EZSHOT_BUILD_VERSION = $previousVersion; $env:TAURI_CONFIG = $previousConfig }
 Write-Host "Rust 설치파일과 대응 소스 생성 완료: $Version"

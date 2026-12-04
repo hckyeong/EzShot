@@ -8,6 +8,7 @@ export type EditorKind = "image" | "video";
 
 export type DesktopApi = {
   call<T>(method: string, args?: unknown): Promise<T>;
+  sharedVideoFrame?(request: number, at: number, playing: boolean): Promise<"shared" | "empty" | "fallback">;
   bytes(method: string, args?: unknown): Promise<ArrayBuffer>;
   openFiles(filters: FileFilter[], multiple?: boolean): Promise<string[]>;
   saveFile(filters: FileFilter[], defaultName?: string, defaultDirectory?: string): Promise<string | null>;
@@ -28,6 +29,7 @@ export type EditorContext = {
 // 문자열 메타데이터와 프레임 바이트의 경계를 구분하는 로컬 호출입니다.
 export const api: DesktopApi = {
   call: <T>(method: string, args: unknown = {}) => invoke<T>("backend", { method, args }),
+  sharedVideoFrame: (request, at, playing) => invoke("video_preview_frame", { request, at, playing }),
   bytes: (method, args = {}) => invoke<ArrayBuffer>("backend_binary", { method, args }),
   openFiles: (filters, multiple = false) => invoke<string[]>("open_files", { filters, multiple }),
   saveFile: (filters, defaultName, defaultDirectory) => invoke<string | null>("save_file", { filters, defaultName, defaultDirectory }),

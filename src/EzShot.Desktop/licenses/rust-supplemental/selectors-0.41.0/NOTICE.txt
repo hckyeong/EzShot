@@ -1,0 +1,8 @@
+selectors 0.41.0 원본 파일의 라이선스 고지입니다.
+
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+변경하지 않은 해당 버전의 소스:
+https://github.com/servo/stylo/tree/34d25f741765a0bdb894f8271852e633299352d8/selectors

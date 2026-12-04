@@ -3,6 +3,7 @@
 mod dialogs;
 mod editor_startup;
 mod host;
+mod preview_transport;
 mod print_screen;
 mod recording_border;
 mod recording_control;
@@ -69,6 +70,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             backend,
             backend_binary,
+            preview_transport::video_preview_frame,
             windows::window_initialization,
             windows::window_action,
             windows::open_settings,

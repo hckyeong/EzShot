@@ -62,7 +62,9 @@ function Confirm-DevelopmentPath([string] $path) {
     return $full
 }
 
-# 두 Rust 프로그램의 잠금 파일에서 이용 조건과 실제 고지를 수집합니다.
+. (Join-Path $PSScriptRoot 'RustNotices.ps1')
+
+# 두 Rust 프로그램의 모든 의존성 고지를 수집하며 누락된 고지가 있으면 게시를 중단합니다.
 function Copy-RustNotices([string] $root, [string] $project, [string] $name) {
     Push-Location $project
     try {
@@ -77,20 +79,13 @@ function Copy-RustNotices([string] $root, [string] $project, [string] $name) {
     $catalog = foreach ($package in $metadata.packages | Sort-Object name, version) {
         if (!$package.source -or $resolved -notcontains $package.id) { continue }
         $label = "$($package.name)-$($package.version)"
-        $directory = [IO.Path]::GetDirectoryName($package.manifest_path)
-        $notices = @(Get-ChildItem -LiteralPath $directory -File | Where-Object {
-            $_.Name -match '^(LICENSE|COPYING|NOTICE|UNLICENSE)([-_.].*)?$'
-        } | Select-Object -ExpandProperty FullName)
-        if ($package.license_file) {
-            $file = [IO.Path]::GetFullPath((Join-Path $directory $package.license_file))
-            $prefix = $directory.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-            if (!$file.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "라이선스 경로가 패키지 밖입니다. $label" }
-            if ($file -notin $notices -and (Test-Path -LiteralPath $file -PathType Leaf)) { $notices += $file }
-        }
-        if ($notices.Count -gt 0) {
-            $destination = Join-Path $licenses $label
-            [IO.Directory]::CreateDirectory($destination) | Out-Null
-            foreach ($file in $notices) { Copy-Item -LiteralPath $file -Destination $destination }
+        $resolvedNotices = Get-RustPackageNotices $package (Join-Path $repo 'src/EzShot.Desktop/licenses/rust-supplemental')
+        $notices = $resolvedNotices.Files
+        $destination = Join-Path $licenses $label
+        [IO.Directory]::CreateDirectory($destination) | Out-Null
+        foreach ($file in $notices) { Copy-Item -LiteralPath $file -Destination $destination }
+        if ($resolvedNotices.Upstream) {
+            $resolvedNotices.Upstream | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $destination 'upstream.json') -Encoding utf8
         }
         [pscustomobject]@{ name = $package.name; version = $package.version; license = $package.license; notices = @($notices | ForEach-Object { [IO.Path]::GetFileName($_) }) }
     }
@@ -102,7 +97,7 @@ function Copy-WebNotices([string] $root) {
     $package = Join-Path $front 'node_modules\@tauri-apps\api'
     $destination = Join-Path $root 'licenses\tauri-web'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    $notices = @(Get-ChildItem -LiteralPath $package -File | Where-Object { $_.Name -match '^(LICENSE|COPYING|NOTICE)([-_.].*)?$' })
+    $notices = @(Get-ChildItem -LiteralPath $package -File | Where-Object { $_.Name -match '^(LICEN[SC]E|COPYING|COPYRIGHT|NOTICE)([-_.].*)?$' })
     if ($notices.Count -eq 0) { throw 'Tauri JavaScript API 라이선스를 찾을 수 없습니다.' }
     foreach ($notice in $notices) { Copy-Item -LiteralPath $notice.FullName -Destination $destination }
 }

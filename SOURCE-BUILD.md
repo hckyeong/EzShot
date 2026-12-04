@@ -1,4 +1,4 @@
-﻿# 이 빌드의 소스와 재빌드
+# 이 빌드의 소스와 재빌드
 
 이 소스 묶음은 설치 파일과 함께 생성한 현재 작업 트리의 스냅샷이다. 파일별 SHA-256은 묶음 안의 `source-files.sha256.json`, 대응 설치 파일 해시는 `source-build.json`에 있다. 사용자 캡처·설정·작업 로그·Git 내부 데이터·로컬 캐시는 포함하지 않는다.
 
@@ -174,3 +174,17 @@ Rust 녹화용 H.264·MKV 기록기를 추가했습니다. Windows MFT 제조사
 ## Rust 공개 업데이트 배포
 
 현재 Tauri/Rust 제품의 설치파일은 `scripts/Build-TauriRustInstaller.ps1`로 생성합니다. 정식 게시에는 `scripts/Publish-SignedUpdate.ps1 -Version 0.2.1`처럼 기존 릴리스보다 높은 버전을 지정합니다. 깨끗한 main 커밋이 GitHub main에 먼저 푸시되어 있어야 합니다. 서명용 개인키는 이 PC에만 보관하며 GitHub에는 올리지 않습니다. 자세한 신뢰 구조, 설정과 검증 범위는 [공개 업데이트 보고서](docs/superpowers/reports/2026-12-02-public-signed-updates.md)를 참고하세요.
+
+
+## 현재 Rust/Tauri 설치파일과 대응 소스
+
+Windows x64에서 Node.js 24, Rust 1.100.1, MSVC C++ 빌드 도구·Windows SDK, Inno Setup 6을 준비한다. 저장소 또는 소스 ZIP 루트에서 다음 명령을 실행한다. 첫 명령은 고정 버전의 Skia·HarfBuzz 네이티브 패키지를 준비한다.
+
+```powershell
+./scripts/Get-ReleaseNativeAssets.ps1
+./scripts/Build-TauriRustInstaller.ps1 -Version 0.2.8 -OutputName EzShot-0-2-8 -UseSystemToolchain -NativeAssetsRoot "$PWD/artifacts/native-packages"
+```
+
+앱 내부 업데이트 버전, Windows 실행파일 버전, 설치파일, 대응 소스의 `source-build.json`은 같은 버전을 사용한다. Git 작업 폴더에서 생성한 소스에는 커밋과 변경 여부도 기록한다. 정식 릴리스는 깨끗한 main의 동일 커밋을 푸시한 뒤 `Publish-SignedUpdate.ps1`로 게시한다. 일반 재빌드에는 정식 업데이트 서명용 개인키가 필요하지 않다.
+
+라이선스 고지는 Cargo의 고정 의존성에 포함된 파일에서 수집하며 `LICENCE` 표기도 인식한다. 원본 패키지에 전문이 없으면 `src/EzShot.Desktop/licenses/rust-supplemental/manifest.json`에서 정확한 버전·라이선스·원본 커밋·SHA-256을 확인한 로컬 고지만 사용한다. 수집 실패는 빌드 오류이며 빈 고지 목록을 배포하지 않는다. 보완 파일은 소스 ZIP에도 포함된다.
