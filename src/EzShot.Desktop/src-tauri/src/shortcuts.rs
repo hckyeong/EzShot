@@ -179,19 +179,31 @@ fn reconcile_regular(
     errors
 }
 
-// 녹화 중에는 수식키와 무관한 저수준 Esc 훅만 켜고 PrintScreen 등록은 유지합니다.
+// 촬영 세션과 전용 입력 스레드의 Esc 훅을 함께 켜고 늦은 이전 세션 종료는 무시합니다.
 #[tauri::command]
 pub async fn recording_escape(
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, Shortcuts>,
     enabled: bool,
-) -> Result<()> {
-    if window.label() != "main" {
-        return Err("이 창은 녹화 단축키를 변경할 수 없습니다.".into());
-    }
+    scroll: Option<bool>,
+    session: Option<u64>,
+) -> Result<u64> {
+    if window.label() != "main" { return Err("이 창은 녹화 단축키를 변경할 수 없습니다.".into()); }
     let _updating = state.updating.lock().await;
-    crate::print_screen::recording_escape(&app, enabled).await
+    let control = app.state::<crate::recording_control::Control>();
+    if enabled {
+        let id = control.arm(scroll.unwrap_or(false))?;
+        if let Err(error) = crate::print_screen::recording_escape(&app, true, id).await {
+            control.disarm(id)?;
+            return Err(error);
+        }
+        Ok(id)
+    } else {
+        let id = session.unwrap_or(0);
+        if control.disarm(id)? { crate::print_screen::recording_escape(&app, false, id).await?; }
+        Ok(id)
+    }
 }
 
 #[cfg(test)]

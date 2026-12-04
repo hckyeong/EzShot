@@ -16,6 +16,8 @@ type Commands = {
 type Drag = {
   pointer: number; x: number; y: number; seconds: number; item?: Clip | Effect;
   element?: HTMLElement; effect: boolean; trim: "" | "start" | "end"; moved: boolean; selecting: Promise<void>;
+  projectId: string; revision: number; scale: number; released: boolean; committing: boolean;
+  items: { item: Clip | Effect; effect: boolean }[];
 };
 
 // 타임라인 행, 캐시 범위, 파형과 직접 조작 영역을 표시합니다.
@@ -55,6 +57,7 @@ export class VideoTimeline {
     root.addEventListener("pointermove", this.move);
     root.addEventListener("pointerup", this.up);
     root.addEventListener("pointercancel", this.cancel);
+    root.addEventListener("lostpointercapture", this.lostCapture);
     root.addEventListener("keydown", this.keys);
     root.addEventListener("pointerleave", () => this.razorLine.hidden = true);
     root.addEventListener("dblclick", this.doubleClick);
@@ -62,9 +65,18 @@ export class VideoTimeline {
     root.addEventListener("drop", this.drop);
   }
 
-  // 편집 상태를 영상·연결 오디오 쌍과 조밀한 효과 줄로 배치합니다.
+  // 조작 중에는 기존 막대를 유지하고 확정 응답을 받은 뒤 행을 다시 배치합니다.
   render(state: VideoState): void {
+    const drag = this.drag;
+    if (drag && (drag.projectId !== state.projectId || drag.scale !== state.pixelsPerSecond ||
+        !drag.committing && drag.revision !== state.revision)) this.finishDrag(drag, false);
     this.state = state;
+    if (this.drag) {
+      if (!this.marquee) for (const span of this.body.querySelectorAll<HTMLElement>(".v-span")) {
+        span.classList.toggle("selected", (span.dataset.effect === "true" ? state.selection.effectIds : state.selection.clipIds).includes(span.dataset.id!));
+      }
+      return;
+    }
     this.observer.disconnect();
     this.body.replaceChildren();
     const width = Math.max(this.root.clientWidth - this.header - 2, (state.duration + 1) * state.pixelsPerSecond, 280);
@@ -262,7 +274,7 @@ export class VideoTimeline {
 
   // 선택 도구 이동과 컷 도구 클릭을 분리하고 편집 위치는 선택만으로 바꾸지 않습니다.
   private down = (event: PointerEvent): void => {
-    if (event.button !== 0 || !(event.target instanceof HTMLElement) || !this.state || event.target.closest("button,.v-header")) return;
+    if (this.drag || event.button !== 0 || !(event.target instanceof HTMLElement) || !this.state || event.target.closest("button,.v-header")) return;
     this.root.focus({ preventScroll: true });
     const element = event.target.closest<HTMLElement>(".v-span");
     const effect = element?.dataset.effect === "true";
@@ -284,8 +296,14 @@ export class VideoTimeline {
       this.marquee = { x: event.clientX - rect.left, y: event.clientY - rect.top, additive: event.ctrlKey,
         clips: [...this.state.selection.clipIds], effects: [...this.state.selection.effectIds] };
     }
+    const grouped = item && !trim && element?.classList.contains("selected");
+    const items = grouped ? [
+      ...this.state.clips.filter(value => this.state!.selection.clipIds.includes(value.id)).map(item => ({ item, effect: false })),
+      ...this.state.effects.filter(value => this.state!.selection.effectIds.includes(value.id)).map(item => ({ item, effect: true })),
+    ] : item ? [{ item, effect }] : [];
     this.drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, seconds, item, element: element ?? undefined,
-      effect, trim: trim ?? "", moved: false, selecting };
+      effect, trim: trim ?? "", moved: false, selecting, items, released: false, committing: false,
+      projectId: this.state.projectId, revision: this.state.revision, scale: this.state.pixelsPerSecond };
     this.root.setPointerCapture(event.pointerId);
     this.actions.interact(true);
     if (!item && !this.marquee) this.actions.seek(Math.min(this.state.duration, this.snapAt(seconds, undefined, false)), false);
@@ -299,7 +317,7 @@ export class VideoTimeline {
     this.razorLine.hidden = !this.razor;
     if (this.razor) this.razorLine.style.left = `${this.header + this.snapAt(at) * state.pixelsPerSecond}px`;
     const drag = this.drag;
-    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!drag || drag.released || drag.pointer !== event.pointerId) return;
     const delta = at - drag.seconds;
     drag.moved ||= Math.abs(event.clientX - drag.x) > 3 || Math.abs(event.clientY - drag.y) > 3;
     if (this.marquee) this.updateMarquee(event.clientX, event.clientY);
@@ -315,42 +333,62 @@ export class VideoTimeline {
           this.actions.trim({ id: clip.id, sourceTime: Math.max(0, sourceTime), end });
         }
       }
-      else drag.element.style.transform = `translateX(${delta * state.pixelsPerSecond}px)`;
+      else this.showMove(drag, this.moveDelta(drag, at));
     }
   };
 
-  // 드래그 결과를 기존 이동·트림·선택 묶음 명령으로 확정합니다.
+  // 미리보기와 확정에 같은 스냅·0초 경계 보정을 적용합니다.
+  private moveDelta(drag: Drag, at: number): number {
+    const item = drag.item!;
+    const delta = this.snapAt(item.start + at - drag.seconds, item.id, true, true) - item.start;
+    return Math.max(-Math.min(...drag.items.map(value => value.item.start)), delta);
+  }
+
+  // 선택 묶음과 연결 오디오를 동일한 시간 간격으로 옮겨 표시합니다.
+  private showMove(drag: Drag, delta: number): void {
+    for (const span of this.body.querySelectorAll<HTMLElement>(".v-span")) {
+      if (drag.items.some(value => value.item.id === span.dataset.id && value.effect === (span.dataset.effect === "true"))) {
+        span.style.transform = `translateX(${delta * drag.scale}px)`;
+      }
+    }
+  }
+
+  // 호스트 응답 전까지 이동 표시를 유지하고 조작이 유효할 때만 확정합니다.
   private up = (event: PointerEvent): void => {
     const drag = this.drag;
-    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!drag || drag.released || drag.pointer !== event.pointerId) return;
     const marquee = this.marquee;
     const chosen = marquee ? this.updateMarquee(event.clientX, event.clientY) : undefined;
-    this.drag = undefined;
+    drag.released = true;
     this.marquee = undefined;
     this.selectionBox.remove();
     if (this.root.hasPointerCapture(event.pointerId)) this.root.releasePointerCapture(event.pointerId);
     this.actions.trim(null);
     if (chosen) {
-      void this.actions.run("selectItems", chosen).finally(() => this.actions.interact(false));
+      void this.actions.run("selectItems", chosen).catch(error => this.actions.status(String(error))).finally(() => this.finishDrag(drag));
       return;
     }
-    if (drag.element) { drag.element.style.transform = ""; drag.element.style.outlineWidth = ""; }
     const item = drag.item;
     const delta = this.timeAt(event.clientX) - drag.seconds;
     if (!item) {
       this.actions.seek(this.position, true);
-      this.actions.interact(false);
+      this.finishDrag(drag);
       return;
     }
     if (!drag.moved) {
-      void drag.selecting.then(() => this.actions.run("select", { id: item.id, effect: drag.effect }))
-        .finally(() => this.actions.interact(false));
+      void drag.selecting.then(() => {
+        if (this.drag === drag) return this.actions.run("select", { id: item.id, effect: drag.effect });
+      }).catch(error => this.actions.status(String(error))).finally(() => this.finishDrag(drag));
       return;
     }
     const destination = this.targetAt(event.clientX, event.clientY);
     const effectTrack = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".v-track-effect")?.dataset.trackId;
     if (drag.effect && effectTrack) { destination.trackId = effectTrack; delete destination.layerIndex; }
+    const moveDelta = drag.trim ? 0 : this.moveDelta(drag, this.timeAt(event.clientX));
+    if (!drag.trim) this.showMove(drag, moveDelta);
     void drag.selecting.then(async () => {
+      if (this.drag !== drag) return;
+      drag.committing = true;
       if (drag.trim) {
         const editStart = drag.trim === "start" ? this.snapAt(item.start + delta, item.id) : item.start;
         const editEnd = drag.trim === "end" ? this.snapAt(item.end + delta, item.id) : item.end;
@@ -362,27 +400,35 @@ export class VideoTimeline {
         const end = asset ? Math.min(asset.duration, unboundedEnd) : unboundedEnd;
         await this.actions.run("trim", { id: item.id, effect: drag.effect, start, end, preserveTime: drag.effect });
       } else {
-        const at = this.snapAt(item.start + delta, item.id, true, true);
-        const selection = this.state?.selection;
-        const group = !!selection && selection.clipIds.length + selection.effectIds.length > 1;
+        const at = item.start + moveDelta;
+        const group = drag.items.length > 1;
         const sameType = drag.effect ? this.state?.effectTracks : this.state?.tracks;
         const offset = destination.trackId && sameType ? sameType.findIndex(track => track.id === destination.trackId) - sameType.findIndex(track => track.id === item.trackId) : 0;
         await this.actions.run("move", { ...destination, at, effect: drag.effect, id: item.id, group, delta: at - item.start, trackOffset: offset, preserveTime: true });
       }
-    }).finally(() => this.actions.interact(false));
+    }).catch(error => this.actions.status(String(error))).finally(() => this.finishDrag(drag));
   };
 
-  // 취소된 포인터에서는 모델을 바꾸지 않고 표시와 조작 보류를 정리합니다.
-  private cancel = (): void => {
-    if (this.drag?.element) { this.drag.element.style.transform = ""; this.drag.element.style.outlineWidth = ""; }
-    const pointer = this.drag?.pointer;
+  // 끝난 조작만 정리하여 뒤늦은 응답이 새 조작을 해제하지 않게 합니다.
+  private finishDrag(drag: Drag, redraw = true): void {
+    if (this.drag !== drag) return;
     this.drag = undefined;
     this.marquee = undefined;
     this.selectionBox.remove();
-    if (pointer !== undefined && this.root.hasPointerCapture(pointer)) this.root.releasePointerCapture(pointer);
-    if (this.state) this.render(this.state);
+    if (this.root.hasPointerCapture(drag.pointer)) this.root.releasePointerCapture(drag.pointer);
     this.actions.trim(null);
+    if (redraw && this.state) this.render(this.state);
     this.actions.interact(false);
+  }
+
+  // 취소된 포인터에서는 모델을 바꾸지 않고 이동 초안만 되돌립니다.
+  private cancel = (): void => {
+    if (this.drag) this.finishDrag(this.drag);
+  };
+
+  // 포인터를 잃었을 때만 초안을 취소하고 이미 놓은 확정 작업은 유지합니다.
+  private lostCapture = (event: PointerEvent): void => {
+    if (this.drag?.pointer === event.pointerId && !this.drag.released) this.cancel();
   };
 
   // 사각 선택은 화면에서만 미리 표시하고 놓을 때 한 번 확정하여 취소 시 기존 선택을 보존합니다.
@@ -453,11 +499,13 @@ export class VideoTimeline {
 
   // 타임라인에 묶인 관찰과 입력을 해제합니다.
   dispose(): void {
+    if (this.drag) this.finishDrag(this.drag, false);
     this.observer.disconnect();
     this.root.removeEventListener("pointerdown", this.down);
     this.root.removeEventListener("pointermove", this.move);
     this.root.removeEventListener("pointerup", this.up);
     this.root.removeEventListener("pointercancel", this.cancel);
+    this.root.removeEventListener("lostpointercapture", this.lostCapture);
     this.root.removeEventListener("keydown", this.keys);
     this.root.removeEventListener("dblclick", this.doubleClick);
     this.root.removeEventListener("dragover", this.dragOver);

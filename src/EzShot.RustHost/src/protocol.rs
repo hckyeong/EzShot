@@ -203,7 +203,7 @@ fn is_control(method: &str) -> bool {
 // 재사용 작업자가 큐에서 요청을 가져오고 프레임별 오류를 다른 요청과 분리합니다.
 fn work<W: Write>(
     requests: &Mutex<std::sync::mpsc::Receiver<Job>>,
-    active: &Mutex<HashMap<u64, Cancellation>>,
+    active: &Mutex<HashMap<u64, (String, Cancellation)>>,
     output: &Mutex<W>,
     handler: &(impl Fn(&str, &Value, &Cancellation) -> HostResult<HostResponse> + Sync),
 ) {
@@ -225,14 +225,14 @@ fn work<W: Write>(
     }
 }
 
-// 입력은 항상 취소를 읽으며, EOF에서 작업을 중단하고 재사용 작업자를 모두 회수합니다.
+// 입력에서 녹화 중지의 선행 시작을 취소하고 EOF에서는 모든 작업자를 회수합니다.
 pub fn serve<W: Write + Send>(
     mut input: impl Read,
     output: W,
     handler: impl Fn(&str, &Value, &Cancellation) -> HostResult<HostResponse> + Sync,
 ) -> HostResult<()> {
     let output = Mutex::new(output);
-    let active = Mutex::new(HashMap::<u64, Cancellation>::new());
+    let active = Mutex::new(HashMap::<u64, (String, Cancellation)>::new());
     let (general_sender, general_receiver) = std::sync::mpsc::channel();
     let (control_sender, control_receiver) = std::sync::mpsc::channel();
     let general_receiver = Mutex::new(general_receiver);
@@ -257,7 +257,7 @@ pub fn serve<W: Write + Send>(
                     .map_err(|_| "호스트 요청 상태가 손상되었습니다.")?;
                 if request.method == "__cancel" {
                     if let Some(job) = pending.get(&request.id) {
-                        job.cancel();
+                        job.1.cancel();
                     }
                     continue;
                 }
@@ -274,8 +274,14 @@ pub fn serve<W: Write + Send>(
                     )?;
                     continue;
                 }
+                // 중지가 먼저 처리돼도 앞서 대기 중인 녹화 시작은 나중에 실행하지 않습니다.
+                if request.method == "recording.stop" {
+                    for (method, token) in pending.values() {
+                        if method == "recording.start" { token.cancel(); }
+                    }
+                }
                 let token = Cancellation::new();
-                pending.insert(request.id, token.clone());
+                pending.insert(request.id, (request.method.clone(), token.clone()));
                 drop(pending);
                 let queue = if control {
                     &control_sender
@@ -289,7 +295,7 @@ pub fn serve<W: Write + Send>(
             Ok(())
         })();
         if let Ok(pending) = active.lock() {
-            for token in pending.values() {
+            for (_, token) in pending.values() {
                 token.cancel();
             }
         }
@@ -317,4 +323,71 @@ mod tests {
         assert_eq!(&bytes[4 + header_length..], &[2, 4, 6]);
         assert!(read_request(&mut (HEADER_MAX as u32 + 1).to_le_bytes().as_slice()).is_err());
     }
+    // 모든 일반 작업자가 바빠도 중지가 앞선 대기 녹화를 취소하는지 실제 큐로 검사합니다.
+    #[test]
+    fn stop_cancels_recording_start_waiting_in_general_queue() {
+        use std::sync::{mpsc, Condvar};
+        use std::time::Duration;
+        struct Input { chunks: mpsc::Receiver<Vec<u8>>, current: io::Cursor<Vec<u8>> }
+        impl Read for Input {
+            // 응답을 확인할 때까지 입력을 닫지 않아 EOF 취소와 중지 취소를 구분합니다.
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                loop {
+                    let count = self.current.read(out)?;
+                    if count > 0 { return Ok(count); }
+                    match self.chunks.recv_timeout(Duration::from_secs(5)) {
+                        Ok(bytes) => self.current = io::Cursor::new(bytes),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
+                        Err(_) => return Err(io::Error::new(io::ErrorKind::TimedOut, "검사 입력 대기 초과")),
+                    }
+                }
+            }
+        }
+        struct Output { bytes: Vec<u8>, replies: mpsc::Sender<u64> }
+        impl Write for Output {
+            // 검사 호스트의 응답 프레임을 누적합니다.
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> { self.bytes.extend_from_slice(bytes); Ok(bytes.len()) }
+            // 완성된 응답 식별자를 검사 스레드로 돌려줍니다.
+            fn flush(&mut self) -> io::Result<()> {
+                let length = u32::from_le_bytes(self.bytes[..4].try_into().unwrap()) as usize;
+                let reply: Value = serde_json::from_slice(&self.bytes[4..4+length]).unwrap();
+                let _ = self.replies.send(reply["id"].as_u64().unwrap());
+                self.bytes.clear(); Ok(())
+            }
+        }
+        let (input, chunks) = mpsc::channel();
+        let (replies, output) = mpsc::channel();
+        let (entered, busy) = mpsc::channel();
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let started = Arc::new(AtomicBool::new(false));
+        let (released, did_start) = (release.clone(), started.clone());
+        let worker = thread::spawn(move || serve(
+            Input { chunks, current: io::Cursor::new(Vec::new()) },
+            Output { bytes: Vec::new(), replies },
+            move |method, _, _| {
+                if method == "slow" {
+                    entered.send(()).unwrap();
+                    let (ready, cv) = &*released;
+                    let (_guard, wait) = cv.wait_timeout_while(ready.lock().unwrap(), Duration::from_secs(4), |v| !*v).unwrap();
+                    assert!(!wait.timed_out());
+                }
+                if method == "recording.start" { did_start.store(true, Ordering::SeqCst); }
+                Ok(HostResponse::empty())
+            }
+        ));
+        let send = |id, method| {
+            let bytes = serde_json::to_vec(&serde_json::json!({"id":id,"method":method,"args":{}})).unwrap();
+            let mut frame = (bytes.len() as u32).to_le_bytes().to_vec(); frame.extend(bytes); input.send(frame).unwrap();
+        };
+        for id in 1..=6 { send(id, "slow"); }
+        for _ in 0..6 { busy.recv_timeout(Duration::from_secs(2)).unwrap(); }
+        send(7, "recording.start"); send(8, "recording.stop");
+        assert_eq!(output.recv_timeout(Duration::from_secs(2)).unwrap(), 8);
+        *release.0.lock().unwrap() = true; release.1.notify_all();
+        while output.recv_timeout(Duration::from_secs(2)).unwrap() != 7 {}
+        drop(input);
+        worker.join().unwrap().unwrap();
+        assert!(!started.load(Ordering::SeqCst), "중지 후 대기 중이던 녹화 시작이 실행됐습니다.");
+    }
+
 }

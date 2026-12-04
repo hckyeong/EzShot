@@ -273,7 +273,7 @@ impl Workspace {
             "video.preferences" => self.preferences(&mut state, args)?,
             "video.interaction" => {
                 let active = flag(args, "active");
-                self.media.interaction(active);
+                self.media.interaction(active)?;
                 if !active {
                     state.snap = None;
                 }

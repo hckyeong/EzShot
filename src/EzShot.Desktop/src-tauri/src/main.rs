@@ -4,6 +4,8 @@ mod dialogs;
 mod editor_startup;
 mod host;
 mod print_screen;
+mod recording_border;
+mod recording_control;
 mod shortcuts;
 mod updates;
 mod windows;
@@ -12,7 +14,7 @@ use serde_json::Value;
 use tauri::{Manager, RunEvent, State, WebviewWindow, ipc::Response};
 use windows::Desktop;
 
-// 닫히는 편집기 요청을 차단하고 허용된 호스트 동작만 JSON으로 반환합니다.
+// 녹화 시작·중지는 네이티브 취소 경계를 통과시키고 허용된 호스트 동작만 반환합니다.
 #[tauri::command]
 async fn backend(
     window: WebviewWindow,
@@ -22,7 +24,16 @@ async fn backend(
 ) -> host::Result<Value> {
     windows::authorize(window.label(), &method)?;
     windows::ensure_editor_active(&state, window.label())?;
-    let result = state.host.call(window.label(), &method, args).await?;
+    let control = window.state::<recording_control::Control>();
+    let pending = if method == "recording.start" {
+        Some(control.start(&state.host, args)?)
+    } else if method == "recording.stop" {
+        control.stop(&state.host, args["session"].as_u64().unwrap_or(0))?
+    } else {
+        Some(state.host.begin(window.label(), &method, args)?)
+    };
+    let Some(pending) = pending else { return Ok(serde_json::json!({"state":"idle","message":"녹화 준비가 취소되었습니다."})) };
+    let result = pending.await.map_err(|_| "EzShot 엔진 응답이 끊겼습니다.")??;
     if !result.binary.is_empty() {
         return Err("이 응답은 바이너리 호출로 받아야 합니다.".into());
     }
@@ -43,7 +54,7 @@ async fn backend_binary(
     Ok(Response::new(result.binary))
 }
 
-// 앱의 로컬 창·단축키·트레이와 관리 엔진의 소유권을 시작합니다.
+// 앱의 창·단축키·녹화 테두리 감시와 엔진을 시작하고 종료 시 함께 정리합니다.
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
@@ -54,6 +65,7 @@ fn main() {
         .manage(Desktop::default())
         .manage(updates::Updates::default())
         .manage(shortcuts::Shortcuts::default())
+        .manage(recording_control::Control::default())
         .invoke_handler(tauri::generate_handler![
             backend,
             backend_binary,
@@ -91,6 +103,7 @@ fn main() {
         Ok(app) => app.run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 print_screen::clear();
+                recording_border::clear();
                 app.state::<Desktop>().host.shutdown();
             }
         }),

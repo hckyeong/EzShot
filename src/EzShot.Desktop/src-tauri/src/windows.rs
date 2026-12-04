@@ -513,7 +513,7 @@ fn window_snapshot(window: &Window) -> Option<Value> {
     }))
 }
 
-// 창 크기와 종료 순서를 보존하고 파괴된 편집기의 초기화 상태도 정리합니다.
+// 창 크기와 종료 순서를 보존하고 편집기 입력·녹화 테두리 감시를 함께 정리합니다.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let label = window.label();
     let state = window.state::<Desktop>();
@@ -546,6 +546,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             }
             end_editor_close(&state, label);
         }
+        WindowEvent::Destroyed if label == "recording" => crate::recording_border::clear(),
         WindowEvent::Destroyed if label.starts_with("selection-") => {
             if let Ok(mut state) = state.selection.lock() {
                 if let Some(reply) = state.as_mut().and_then(|selection| selection.reply.take()) {
@@ -912,7 +913,7 @@ pub struct RecordingRect {
     height: u32,
 }
 
-// 기존처럼 녹화 영역의 빨간 테두리만 표시하고 마우스 입력과 캡처에서 제외합니다.
+// 생성부터 웹뷰 포커스를 차단하고 녹화 테두리를 비활성 최상위 창으로 표시합니다.
 #[tauri::command]
 pub async fn recording_overlay(
     app: AppHandle,
@@ -926,6 +927,8 @@ pub async fn recording_overlay(
     if let Some(existing) = app.get_webview_window("recording") {
         if !show {
             existing.destroy().map_err(window_error)?;
+        } else {
+            crate::recording_border::attach(&app, &existing).await?;
         }
         return Ok(());
     }
@@ -943,20 +946,24 @@ pub async fn recording_overlay(
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
         .visible(false)
         .build()
         .map_err(window_error)?;
     let configure = || -> tauri::Result<()> {
-        border.set_focusable(false)?;
         border.set_ignore_cursor_events(true)?;
         border.set_content_protected(true)?;
         border.set_position(PhysicalPosition::new(rect.x, rect.y))?;
-        border.set_size(PhysicalSize::new(rect.width, rect.height))?;
-        border.show()
+        border.set_size(PhysicalSize::new(rect.width, rect.height))
     };
     if let Err(error) = configure() {
         let _ = border.destroy();
         return Err(window_error(error));
+    }
+    if let Err(error) = crate::recording_border::attach(&app, &border).await {
+        let _ = border.destroy();
+        return Err(error);
     }
     Ok(())
 }

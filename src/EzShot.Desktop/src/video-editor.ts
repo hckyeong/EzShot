@@ -804,7 +804,7 @@ class VideoEditor {
     void this.previewDraft();
   };
 
-  // 조작의 초안 좌표와 가이드를 기존 네이티브 스냅 세션에 요청합니다.
+  // 조작 타일은 실제 화면 픽셀 밀도까지만 요청하고 확정된 미리보기 설정은 유지합니다.
   private async previewDraft(): Promise<void> {
     if (this.draftBusy) return;
     this.draftBusy = true;
@@ -813,7 +813,7 @@ class VideoEditor {
         const args = this.draftWanted, generation = this.draftGeneration;
         this.draftWanted = undefined; await this.sketch?.selection; await this.queue;
         if (generation !== this.draftGeneration) continue;
-        const pixels = await this.context.api.bytes("video.draftTiles",args);
+        const pixels = await this.context.api.bytes("video.draftTiles",{...args, renderScale: (this.stage?.scale ?? 1) * (window.devicePixelRatio || 1)});
         if (generation === this.draftGeneration && (this.sketch||this.numericEffect) && this.stage && this.state) {
           this.draft=this.tileSurface.update(pixels,this.stage,this.state.canvas);
           this.viewport.classList.add("v-inspecting");

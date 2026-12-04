@@ -22,6 +22,16 @@ struct Draft {
     scene: Option<Scene>,
     snapshot: Option<Snapshot>,
 }
+impl Inspection {
+    // 조작 타일을 해제하면서 열린 원본 디코더만 일반 미리보기로 돌려줍니다.
+    pub(super) fn return_readers(&self, target: &Scene) -> HostResult<()> {
+        if let Some(scene) = self.draft.as_ref().and_then(|draft| draft.scene.as_ref()) {
+            target.reuse_readers(scene)?;
+        }
+        Ok(())
+    }
+}
+
 struct Trim {
     asset: Uuid,
     divisor: i32,
@@ -96,7 +106,11 @@ pub(super) fn draft(
         (identity, diff)
     };
     cancel.check()?;
-    let output = render_draft(engine, &input, basis, identity, &diff, cancel)?;
+    let display_scale = args.get("renderScale").and_then(Value::as_f64);
+    if display_scale.is_some_and(|value| !value.is_finite() || value <= 0.0) {
+        return Err("영상 조작의 표시 배율이 올바르지 않습니다.".into());
+    }
+    let output = render_draft(engine, &input, basis, identity, &diff, display_scale, cancel)?;
     if !engine.inspection_active() {
         return Err("영상 조작이 끝났습니다.".into());
     }
@@ -446,13 +460,14 @@ fn regions(
     result
 }
 
-// 고정 전역 격자의 실제 변경 타일만 합성하여 기존 조작 바이너리 계약으로 전달합니다.
+// 화면 표시 해상도를 넘는 조작 픽셀은 줄이고 고정 격자의 변경 타일만 전송합니다.
 fn render_draft(
     engine: &Engine,
     input: &MediaInput,
     basis: Rect,
     identity: (Uuid, u64),
     diff: &Value,
+    display_scale: Option<f64>,
     cancel: &Cancellation,
 ) -> HostResult<HostResponse> {
     let project = &input.project;
@@ -473,8 +488,8 @@ fn render_draft(
     let mut grid = composition::InteractionGrid {
         x: 0,
         y: 0,
-        sx: scale(preview.width),
-        sy: scale(preview.height),
+        sx: scale(preview.width).min(display_scale.unwrap_or(f64::INFINITY)),
+        sy: scale(preview.height).min(display_scale.unwrap_or(f64::INFINITY)),
     };
     let canvas = PixelsRect::project(bounds, grid)?;
     let left = canvas.left.div_euclid(TILE);
@@ -527,6 +542,8 @@ fn render_draft(
             Scene::create_interaction(input, nominal, world, grid, &|| engine.graphics(), cancel)?;
         if let Some(previous) = state.scene.as_ref() {
             candidate.reuse_readers(previous)?;
+        } else {
+            engine.reuse_preview_readers(&candidate)?;
         }
         let scene = state.scene.insert(candidate);
         for area in areas {
@@ -564,7 +581,7 @@ fn render_draft(
                     if state
                         .previous
                         .get(&key)
-                        .is_some_and(|old| rows.clone().flatten().eq(&old.bytes))
+                        .is_some_and(|old| rows.clone().zip(old.bytes.chunks_exact(TILE as usize * 4)).all(|(new, old)| new == old))
                     {
                         continue;
                     }

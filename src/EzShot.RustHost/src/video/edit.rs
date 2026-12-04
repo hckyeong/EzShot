@@ -971,7 +971,7 @@ fn move_group(
     Ok(())
 }
 
-// 단일 영상 또는 효과를 기존 행이나 새 공통 레이어에 옮깁니다.
+// 단일 영상·효과를 옮기며 드래그에서 확정한 시간은 대상 행에 관계없이 보존합니다.
 fn move_one(project: &mut Project, id: Uuid, at: i64, args: &Value) -> HostResult<()> {
     let explicit = optional_id(args, "trackId")?;
     let index = args["layerIndex"].as_i64().map(|n| n as usize);
@@ -1024,7 +1024,7 @@ fn move_one(project: &mut Project, id: Uuid, at: i64, args: &Value) -> HostResul
             return Ok(());
         };
         let original = project.clips[i].clone();
-        let start = position(project, at, !(preserve && index.is_some()))?;
+        let start = position(project, at, !preserve)?;
         let track = if let Some(index) = index {
             let solo = project
                 .clips

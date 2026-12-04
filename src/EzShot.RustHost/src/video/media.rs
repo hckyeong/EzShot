@@ -114,8 +114,8 @@ impl Engine {
         self.cancel_inspection();
     }
 
-    // 편집 중에는 진행 중 선행 렌더를 중단하고 필요한 조작과 현재 프레임만 우선합니다.
-    pub fn interaction(&self, active: bool) {
+    // 조작 중 선행 렌더를 멈추고 끝나면 열린 디코더를 미리보기에 반환합니다.
+    pub fn interaction(&self, active: bool) -> HostResult<()> {
         self.interacting.store(active, Ordering::Release);
         if let Ok(mut cache) = self.cache.lock() {
             cache.pause(active);
@@ -128,10 +128,23 @@ impl Engine {
             }
         } else {
             self.cancel_inspection();
-            if let Ok(mut inspection) = self.inspection.lock() {
-                *inspection = Default::default();
+            let inspection = std::mem::take(&mut *lock(&self.inspection)?);
+            let preview = lock(&self.preview)?.clone();
+            if let Some(preview) = preview {
+                inspection.return_readers(&preview.scene)?;
             }
         }
+        Ok(())
+    }
+
+    // 첫 드래그에서 이미 표시한 영상의 디코더와 표본을 빌려 재개방을 피합니다.
+    pub(super) fn reuse_preview_readers(&self, target: &Scene) -> HostResult<()> {
+        self.stop_warm()?;
+        let preview = lock(&self.preview)?.clone();
+        if let Some(preview) = preview {
+            target.reuse_readers(&preview.scene)?;
+        }
+        Ok(())
     }
 
     // 새 조작 요청만 남기고 이전 초안 또는 트림 요청을 취소합니다.

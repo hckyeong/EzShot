@@ -59,6 +59,8 @@ struct Reply {
     error: Option<String>,
 }
 
+pub type PendingResponse = oneshot::Receiver<Result<Response>>;
+
 pub struct Response {
     pub data: Value,
     pub binary: Vec<u8>,
@@ -78,8 +80,13 @@ impl Host {
 
     // 웹뷰의 보낸 요청만 해당 응답 채널로 돌려받습니다.
     pub async fn call(&self, window: &str, method: &str, args: Value) -> Result<Response> {
-        let connection = self.connection()?;
-        connection.call(window, method, args).await
+        self.begin(window, method, args)?.await
+            .map_err(|_| "EzShot 엔진 응답이 끊겼습니다.")?
+    }
+
+    // 제어 상태 잠금 안에서 요청 전송까지만 완료하고 응답 대기는 잠금 밖으로 분리합니다.
+    pub fn begin(&self, window: &str, method: &str, args: Value) -> Result<PendingResponse> {
+        self.connection()?.begin(window, method, args)
     }
 
     // 창 종료 시 그 창의 진행 중 요청에만 취소 신호를 보냅니다.
@@ -159,8 +166,8 @@ impl Connection {
         })
     }
 
-    // 병렬 요청 수를 제한하고 실패한 쓰기의 대기자를 제거합니다.
-    async fn call(&self, window: &str, method: &str, args: Value) -> Result<Response> {
+    // 일반 요청에는 제어 여유를 남기고 실패한 쓰기의 대기자를 제거합니다.
+    fn begin(&self, window: &str, method: &str, args: Value) -> Result<PendingResponse> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         if id == 0 {
             return Err("요청 식별자 범위를 초과했습니다.".into());
@@ -174,7 +181,7 @@ impl Connection {
             if let Some(failure) = pending.failure.as_ref() {
                 return Err(failure.clone());
             }
-            if pending.requests.len() >= REQUEST_MAX {
+            if pending.requests.len() >= request_limit(method) {
                 return Err("동시에 처리하는 작업이 너무 많습니다.".into());
             }
             pending.requests.insert(
@@ -195,9 +202,7 @@ impl Connection {
             }
             return Err(error);
         }
-        receive
-            .await
-            .map_err(|_| "EzShot 엔진 응답이 끊겼습니다.")?
+        Ok(receive)
     }
 
     // 표준 입력에 JSON 요청과 검증된 네 바이트 길이를 한 프레임으로 씁니다.
@@ -307,4 +312,9 @@ fn read_responses(mut output: impl Read, pending: &Pending) -> Result<()> {
 // 운영체제 파일·파이프 실패를 사용자 오류로 연결합니다.
 fn io_error(error: io::Error) -> String {
     format!("EzShot 엔진 연결에 실패했습니다. {error}")
+}
+
+// 미리보기 요청이 많아도 중지·취소용 두 자리는 남겨 둡니다.
+fn request_limit(method: &str) -> usize {
+    if matches!(method, "recording.stop" | "recording.status" | "capture.cancel") { REQUEST_MAX } else { REQUEST_MAX - 2 }
 }
