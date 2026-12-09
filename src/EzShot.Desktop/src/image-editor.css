@@ -198,6 +198,8 @@
 .ie-capture > span strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .ie-capture > span span, .ie-history-note, .ie-history-count { color: var(--ie-muted); font-size: 11px; white-space: normal; }
 .ie-history-actions { display: grid; gap: 8px; }
+.ie-history-actions .ie-row { flex-wrap: wrap; }
+.ie-history-actions .ie-row button { padding-inline: 8px; }
 .ie-effects {
   width: 280px;
   min-height: 0;

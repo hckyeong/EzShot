@@ -52,7 +52,7 @@ export const imageEditorView = `
       <div class="ie-history-actions">
         <div class="ie-history-count">0개 선택 · Ctrl 클릭 / Shift 범위 선택</div>
         <div class="ie-history-note">캔버스로 드래그해 합성 · 창 밖으로 드래그해 저장 · Ctrl+C 복사 · Delete 삭제</div>
-        <div class="ie-row"><button type="button" data-action="history-save">모두 저장</button><button type="button" data-action="history-clear">모두 삭제</button></div>
+        <div class="ie-row"><button type="button" data-action="history-delete" disabled>선택 삭제</button><button type="button" data-action="history-save">모두 저장</button><button type="button" data-action="history-clear">모두 삭제</button></div>
       </div>
     </aside>
   </div>

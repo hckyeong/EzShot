@@ -27,9 +27,10 @@ export function picture(width, height, color) {
     pngChunk("IDAT", deflateSync(raw)), pngChunk("IEND", Buffer.alloc(0))]);
 }
 
-// 실제 sidecar 바이너리 프로토콜을 사용하고 임시 앱 폴더 밖 설정에는 접근하지 않습니다.
-export function openHost(directory) {
-  const child = spawn(dotnet, [dll, "--app-dir", directory], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+// 지정한 Rust 호스트 또는 기존 비교 호스트를 격리 앱 폴더로 시작합니다.
+export function openHost(directory, executable) {
+  const args = executable ? [] : [dll];
+  const child = spawn(executable ?? dotnet, [...args, "--app-dir", directory], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", data => { stderr += data; });
   const pending = new Map();

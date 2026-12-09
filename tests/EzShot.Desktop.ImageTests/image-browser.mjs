@@ -6,22 +6,24 @@ import path from "node:path";
 import { openHost, picture, repo } from "./image-test-host.mjs";
 
 const out = path.join(repo, "artifacts", "tauri-rust", "image-ui-smoke");
-const web = process.env.EZSHOT_UI_DIST ?? path.join(out, "web");
+const deletionBuild = process.argv[2] === "--history-delete" ? await fs.realpath(process.argv[3]) : null;
+const web = process.env.EZSHOT_UI_DIST ?? (deletionBuild ? path.join(repo, "src", "EzShot.Desktop", "dist") : path.join(out, "web"));
 const chromium = process.env.EZSHOT_HEADLESS_CHROMIUM ??
   "C:/Users/gksru/AppData/Local/ms-playwright/chromium_headless_shell-1217/chrome-headless-shell-win64/chrome-headless-shell.exe";
 const artifacts = await fs.realpath(path.join(repo, "artifacts"));
 const scratch = await fs.mkdtemp(path.join(artifacts, "B-"));
-const host = openHost(scratch);
+const host = openHost(scratch, deletionBuild && path.join(deletionBuild, "host", "EzShot.DesktopHost.exe"));
 const passed = [];
 let browser, socket, server;
 
-// 시각 검사에만 사용하는 세 개의 작은 캡처를 같은 호스트 기록에 추가합니다.
+// 검사에 필요한 서로 다른 크기의 합성 이미지를 같은 호스트 기록에 추가합니다.
 async function fixtures() {
   const sides = [
     ["모니터 화면.png", 720, 400, [35, 85, 113, 240]],
     ["영역 캡처.png", 630, 350, [81, 51, 117, 255]],
     ["전체 화면 캡처.png", 700, 400, [40, 88, 72, 255]]
   ];
+  if (deletionBuild) sides.push(["선택 삭제.png", 610, 320, [12, 32, 54, 255]]);
   let active;
   for (const [name, width, height, color] of sides) {
     const file = path.join(scratch, name);
@@ -118,7 +120,63 @@ async function connect() {
 // 응답 처리와 DOM 반영을 제한 시간 안에서만 기다립니다.
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-try {
+// 실제 브라우저에서 선택 삭제 버튼·단축키와 기록 및 픽셀 자원의 수명을 확인합니다.
+async function checkDeletion({ click, key, evaluate, wait }) {
+  const button = "[data-action=history-delete]", confirm = ".ie-dialog [value=confirm]";
+  await wait("document.querySelectorAll('.ie-capture img[src]').length===4");
+  const ids = (await host.call("image.history")).map(item => item.id);
+  await click(".ie-capture:nth-child(2)");
+  await wait("document.querySelector('.ie-layer-0').width===700 && document.activeElement.matches('.ie-capture:nth-child(2)')");
+  await key("Delete", "Delete", 46);
+  await wait("document.querySelector('.ie-dialog').open");
+  await click(".ie-dialog [value=cancel]");
+  await wait("!document.querySelector('.ie-dialog').open");
+  assert.equal((await host.call("image.history")).length, 4);
+
+  await key("Delete", "Delete", 46);
+  await wait("document.querySelector('.ie-dialog').open");
+  await click(confirm);
+  await wait("document.querySelectorAll('.ie-capture').length===3 && document.activeElement.matches('.ie-capture:first-child')");
+  assert.deepEqual((await host.call("image.history")).map(item => item.id), [ids[0], ids[2], ids[3]]);
+  const { generation } = await host.call("image.status");
+  await host.call("image.expand", { generation, left: 10, top: 0, right: 0, bottom: 0 });
+  const edited = await host.call("image.status");
+  assert.ok(edited.canUndo);
+
+  await click(".ie-capture:first-child", 2);
+  await wait("document.querySelector('[data-action=history-delete]').disabled");
+  await click(".ie-capture:nth-child(2)", 2);
+  await click(".ie-capture:nth-child(3)", 8);
+  await wait("document.querySelectorAll('.ie-capture[aria-selected=true] img[src]').length===2");
+  const urls = await evaluate("[...document.querySelectorAll('.ie-capture img')].map(img=>img.src)");
+  await click(button);
+  await wait("document.querySelector('.ie-dialog').open");
+  assert.match(await evaluate("document.querySelector('.ie-dialog p').textContent"), /2개/);
+  await click(confirm);
+  await wait("document.querySelectorAll('.ie-capture').length===1");
+  assert.deepEqual((await host.call("image.history")).map(item => item.id), [ids[0]]);
+  assert.deepEqual(await host.call("image.status"), edited);
+  // 썸네일 주소가 계속 읽히는지 브라우저의 실제 저장소에서 검사합니다.
+  const readable = urls => evaluate("Promise.all(" + JSON.stringify(urls) + ".map(u=>fetch(u).then(r=>r.ok,()=>false)))");
+  assert.deepEqual(await readable(urls), [true, false, false]);
+  await click(button);
+  await wait("document.querySelector('.ie-dialog').open");
+  await click(confirm);
+  await wait("document.querySelectorAll('.ie-capture').length===0 && document.querySelector('[data-action=history-delete]').disabled && [...document.querySelectorAll('.ie-bitmap canvas')].every(c=>!c.width && !c.height)");
+  assert.deepEqual(await readable([urls[0]]), [false]);
+  assert.deepEqual(await host.call("image.history"), []);
+  assert.equal((await host.call("image.status")).width, 0);
+  const original = await fs.readFile(path.join(scratch, "선택 삭제.png"));
+  assert.deepEqual(original, picture(610, 320, [12, 32, 54, 255]));
+  console.log("선택 삭제 단축키·취소·복수 선택·편집 이력 보존·썸네일과 캔버스 해제·원본 보존 통과");
+}
+
+// 격리한 화면과 호스트에 일반 편집 검사 또는 선택 삭제 회귀 검사를 실행합니다.
+async function run() {
+  if (deletionBuild) {
+    for (const name of ["libSkiaSharp.dll", "libHarfBuzzSharp.dll"])
+      await fs.copyFile(path.join(deletionBuild, name), path.join(scratch, name));
+  }
   await fs.mkdir(out, { recursive: true });
   const active = await fixtures();
   server = serve(active);
@@ -173,6 +231,7 @@ try {
 
   await resize(1150, 760);
   await send("Page.navigate", { url: pageUrl });
+  if (deletionBuild) return checkDeletion({ click, key, evaluate, wait });
   await wait("document.querySelectorAll('.ie-capture').length===3 && document.querySelector('.ie-layer-0').width===700");
   assert.equal(await evaluate("document.querySelector('.ez-titlebar').innerText.includes('EzShot · 이미지 편집')"), true);
   assert.equal(await evaluate("document.querySelector('.ie-history').getBoundingClientRect().width"), 260);
@@ -241,7 +300,9 @@ try {
     screenshots: ["image-editor-1150x760.png", "image-editor-720x470.png"] };
   await fs.writeFile(path.join(out, "results.json"), JSON.stringify(report, null, 2) + "\n");
   console.log(JSON.stringify(report));
-} finally {
+}
+
+try { await run(); } finally {
   socket?.close();
   if (browser && browser.exitCode === null) {
     const exit = new Promise(resolve => browser.once("exit", resolve));

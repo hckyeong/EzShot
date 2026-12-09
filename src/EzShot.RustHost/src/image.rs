@@ -316,6 +316,12 @@ impl ImageBackend {
             return Ok(());
         }
         let item = self.find(id)?;
+        let document = self.capture_document(&item, cancel)?;
+        self.replace(session, document, cancel)
+    }
+
+    // 원본과 편집본을 모두 복원한 뒤에만 현재 문서를 교체할 수 있도록 준비합니다.
+    fn capture_document(&self, item: &CaptureRecord, cancel: &Cancellation) -> HostResult<Document> {
         let graphics = self.graphics()?;
         let original = graphics.decode(&item.png, false, cancel)?;
         let edited = item
@@ -323,16 +329,15 @@ impl ImageBackend {
             .as_deref()
             .map(|bytes| graphics.decode(bytes, false, cancel))
             .transpose()?;
-        let document = Document::new(
+        Ok(Document::new(
             graphics,
             original,
             edited,
-            item.id,
+            item.id.clone(),
             None,
             item.original_is_empty_canvas,
             self.preferences()?,
-        );
-        self.replace(session, document, cancel)
+        ))
     }
 
     // PNG 기록을 보존하면서 첫 이미지에만 자동 조정할 투명 캔버스를 만듭니다.
@@ -451,7 +456,7 @@ impl ImageBackend {
         graphics.encode(&bitmap, "png")
     }
 
-    // 삭제한 캡처가 열려 있으면 다음 최신 기록을 새 세대로 표시합니다.
+    // 대체 문서 준비에 성공하면 선택 기록과 삭제 대상 문서의 픽셀·편집 이력을 함께 해제합니다.
     fn delete_history(
         &self,
         session: &mut Session,
@@ -464,21 +469,18 @@ impl ImageBackend {
         } else {
             capture_ids(args)?
         };
-        let active = session
-            .document
-            .as_ref()
-            .is_some_and(|doc| all || ids.contains(doc.id.as_str()));
-        if active {
-            if let Some(item) = session.document.as_mut() {
-                self.commit_history(item, cancel)?;
-            }
-            session.document = None;
+        let selected = |id: &str| all || ids.contains(id);
+        let mut history = lock(&self.shared.history)?;
+        cancel.check()?;
+        if session.document.as_ref().is_some_and(|doc| selected(&doc.id)) {
+            let next = history.iter().find(|item| !selected(&item.id))
+                .map(|item| self.capture_document(item, cancel))
+                .transpose()?;
+            cancel.check()?;
+            session.document = next;
             session.generation += 1;
         }
-        lock(&self.shared.history)?.retain(|item| !all && !ids.contains(item.id.as_str()));
-        if active {
-            self.open(session, &Value::Null, cancel)?;
-        }
+        history.retain(|item| !selected(&item.id));
         Ok(())
     }
 

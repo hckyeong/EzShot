@@ -69,7 +69,7 @@ class ImageEditor {
   private readonly history: HTMLElement;
   private readonly status: HTMLElement;
   private readonly unsubscribers: (() => void)[] = [];
-  private readonly thumbUrls = new Map<string, string>();
+  private readonly thumbnails = new Map<string, { url: string; dirty: boolean }>();
   private readonly saved: Record<string, ImageValue> = {};
   private pendingPreferences: Record<string, ImageValue> = {};
   private preferencesTimer = 0;
@@ -107,7 +107,7 @@ class ImageEditor {
   private colorTarget: ColorTarget | null = null;
   private captures: Capture[] = [];
   private captureSelection = new Set<string>();
-  private captureAnchor = -1;
+  private captureAnchor: string | null = null;
   private capturePress: CapturePress | null = null;
   private draggingHistory = false;
   private ownDrag: { items: CaptureSize[]; ids: string[]; paths: string[]; hotSpot: ImagePoint; width: number; height: number; source: string } | null = null;
@@ -202,8 +202,8 @@ class ImageEditor {
     await this.open(this.context.initial, false);
   }
 
-  // 현재 편집을 보존해 캡처·파일을 열고 부분 캡처의 중단 이유도 상태줄에 표시합니다.
-  private async open(initial: unknown, external: boolean): Promise<void> {
+  // 현재 편집을 보존해 사진을 열고, 목록에서 이미 지정한 선택은 유지합니다.
+  private async open(initial: unknown, external: boolean, fromList = false): Promise<void> {
     const payload = initial && typeof initial === "object" ? initial as Record<string, unknown> : {};
     if (external && payload.path && this.state.id &&
         !await this.confirm("외부 이미지 열기", "현재 편집 상태를 기록에 저장하고 새 이미지를 열까요?")) return;
@@ -213,7 +213,10 @@ class ImageEditor {
       this.effectClosed = false;
       this.closeSample();
       this.setState(await this.context.api.call<State>("image.open", payload));
-      this.captureSelection = this.state.id ? new Set([this.state.id]) : new Set();
+      if (!fromList) {
+        this.captureSelection = this.state.id ? new Set([this.state.id]) : new Set();
+        this.captureAnchor = this.state.id ?? null;
+      }
       this.fit();
       this.requestFrame(true);
       this.notify(typeof payload.captureNote === "string" ? payload.captureNote : "");
@@ -231,8 +234,8 @@ class ImageEditor {
     if (this.scheduledSamples) cancelAnimationFrame(this.scheduledSamples);
     if (this.scheduledFrame) cancelAnimationFrame(this.scheduledFrame);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
-    for (const url of this.thumbUrls.values()) URL.revokeObjectURL(url);
-    this.thumbUrls.clear();
+    for (const { url } of this.thumbnails.values()) URL.revokeObjectURL(url);
+    this.thumbnails.clear();
     this.frame.clear();
     this.clearDropPreview();
     if (this.ownDrag) URL.revokeObjectURL(this.ownDrag.source);
@@ -985,7 +988,7 @@ class ImageEditor {
 
   // 픽셀 선택·단축키·편집기 닫기의 우선순위를 포커스와 함께 보존합니다.
   private key(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || event.isComposing || this.host.querySelector("dialog[open]")) return;
     if (this.draggingHistory) {
       if (event.key === "Escape" && !this.capturePress?.native) { event.preventDefault(); this.cancelCaptureDrag(); }
       return;
@@ -993,7 +996,7 @@ class ImageEditor {
     const key = event.key.toLowerCase();
     const history = this.history.contains(event.target as Node);
     if (key === "escape") {
-      if (event.repeat || this.host.querySelector("dialog[open]")) return;
+      if (event.repeat) return;
       if (this.popup) this.closePopup();
       else if (this.expansion) this.endExpansion(false);
       else if (this.sampling) { this.closeSample(); this.notify(""); }
@@ -1012,6 +1015,12 @@ class ImageEditor {
       event.preventDefault(); return;
     }
     if (imageEditorInput(event.target) || this.applyingEffect) return;
+    const row = history && (event.target as HTMLElement).closest<HTMLElement>("[data-capture]");
+    if (row && row.dataset.capture && (key === "enter" || key === " ")) {
+      event.preventDefault();
+      this.selectCapture(row.dataset.capture, event.ctrlKey, event.shiftKey, true);
+      return;
+    }
     let action: (() => void) | null = null;
     if (event.ctrlKey && !event.altKey) {
       switch (key) {
@@ -1054,6 +1063,7 @@ class ImageEditor {
       case "close": await this.close(); break;
       case "effect-close": this.hideEffect(); break;
       case "effect-apply": await this.applyEffect(); break;
+      case "history-delete": await this.deleteHistory(false); break;
       case "history-clear": await this.deleteHistory(true); break;
       case "history-save": await this.saveHistory(); break;
       case "color-close": this.get<HTMLDialogElement>(".ie-color-dialog").close(); break;
@@ -1140,68 +1150,89 @@ class ImageEditor {
     });
   }
 
-  // 같은 기록의 이미지 이름과 시각을 유지하고 바이너리로만 썸네일을 읽습니다.
-  private async refreshHistory(): Promise<void> {
+  // 남은 행의 포커스를 유지하고 삭제된 썸네일을 해제한 뒤 필요한 미리보기만 읽습니다.
+  private async refreshHistory(reuseThumbnails = false): Promise<void> {
     const generation = ++this.historyLoad;
+    if (!reuseThumbnails) for (const thumbnail of this.thumbnails.values()) thumbnail.dirty = true;
     try {
       const list = await this.context.api.call<Capture[]>("image.history");
       if (generation !== this.historyLoad || this.life.signal.aborted) return;
       this.captures = list;
       const current = new Set(list.map(item => item.id));
       this.captureSelection = new Set([...this.captureSelection].filter(id => current.has(id)));
-      if (!this.captureSelection.size && this.state.id) this.captureSelection.add(this.state.id);
-      for (const url of this.thumbUrls.values()) URL.revokeObjectURL(url);
-      this.thumbUrls.clear();
-      this.history.replaceChildren();
-      for (const capture of list) {
-        const row = this.button("", () => {});
-        row.className = "ie-capture"; row.dataset.capture = capture.id; row.role = "option";
-        const preview = document.createElement("img"); preview.alt = ""; preview.width = 72; preview.height = 48; preview.draggable = false;
-        const text = document.createElement("span");
-        const title = document.createElement("strong"); title.textContent = capture.title;
-        const time = document.createElement("span"); time.textContent = capture.date;
-        text.append(title, time); row.append(preview, text); this.history.append(row);
-        row.addEventListener("keydown", event => {
-          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.selectCapture(capture.id, event.ctrlKey, event.shiftKey, true); }
-        }, { signal: this.life.signal });
+      if (!this.captureAnchor || !current.has(this.captureAnchor)) {
+        this.captureAnchor = this.state.id ?? null;
+        if (!this.captureSelection.size && this.captureAnchor && current.has(this.captureAnchor))
+          this.captureSelection.add(this.captureAnchor);
       }
-      this.updateHistorySelection();
+      const rows = new Map<string, HTMLButtonElement>();
+      let lostFocus = false;
       for (const row of this.history.querySelectorAll<HTMLButtonElement>("[data-capture]")) {
         const id = row.dataset.capture!;
+        if (current.has(id)) { rows.set(id, row); continue; }
+        lostFocus ||= row === document.activeElement;
+        row.querySelector("img")!.removeAttribute("src");
+        row.remove();
+        const thumbnail = this.thumbnails.get(id);
+        if (thumbnail) URL.revokeObjectURL(thumbnail.url);
+        this.thumbnails.delete(id);
+      }
+      for (const [index, capture] of list.entries()) {
+        let row = rows.get(capture.id);
+        if (!row) {
+          row = document.createElement("button"); row.type = "button";
+          row.className = "ie-capture"; row.dataset.capture = capture.id; row.role = "option";
+          const preview = document.createElement("img"); preview.alt = ""; preview.width = 72; preview.height = 48; preview.draggable = false;
+          const text = document.createElement("span");
+          const title = document.createElement("strong"); title.textContent = capture.title;
+          const time = document.createElement("span"); time.textContent = capture.date;
+          text.append(title, time); row.append(preview, text); rows.set(capture.id, row);
+        }
+        const at = this.history.children.item(index);
+        if (at !== row) this.history.insertBefore(row, at);
+      }
+      this.updateHistorySelection();
+      if (lostFocus) (rows.get(this.state.id ?? "") ?? this.history).focus({ preventScroll: true });
+      for (const { id } of list) {
+        const old = this.thumbnails.get(id);
+        if (old && !old.dirty) continue;
         const bytes = await this.context.api.bytes("image.history.thumbnail", { id });
         if (generation !== this.historyLoad || this.life.signal.aborted) return;
         const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-        this.thumbUrls.set(id, url); row.querySelector("img")!.src = url;
+        rows.get(id)!.querySelector("img")!.src = url;
+        this.thumbnails.set(id, { url, dirty: false });
+        if (old) URL.revokeObjectURL(old.url);
       }
-    } catch (error) { this.notify(error); }
+    } catch (error) { if (generation === this.historyLoad) this.notify(error); }
   }
 
   // Ctrl 토글과 Shift 범위는 선택만 변경하고 일반 클릭만 현재 편집을 전환합니다.
   private selectCapture(id: string, control: boolean, shift: boolean, open: boolean): void {
     const index = this.captures.findIndex(item => item.id === id);
     if (index < 0) return;
-    if (shift && this.captureAnchor >= 0) {
-      const anchor = this.captureAnchor;
+    const anchor = this.captures.findIndex(item => item.id === this.captureAnchor);
+    if (shift && anchor >= 0) {
       const range = this.captures.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map(item => item.id);
       this.captureSelection = new Set(control ? [...this.captureSelection, ...range] : range);
     } else if (control) {
       if (this.captureSelection.has(id)) this.captureSelection.delete(id);
       else this.captureSelection.add(id);
-      this.captureAnchor = index;
+      this.captureAnchor = id;
     } else {
-      this.captureSelection = new Set([id]); this.captureAnchor = index;
-      if (open) void this.open({ id }, false);
+      this.captureSelection = new Set([id]); this.captureAnchor = id;
+      if (open) void this.open({ id }, false, true);
     }
     this.updateHistorySelection();
   }
 
-  // 선택된 기록 수와 항목 상태만 새로 표시합니다.
+  // 선택된 기록 수와 행 상태를 표시하고 선택이 있을 때만 선택 삭제를 허용합니다.
   private updateHistorySelection(): void {
     this.get(".ie-history-count").textContent = this.captureSelection.size + "개 선택 · Ctrl 클릭 / Shift 범위 선택";
     for (const row of this.history.querySelectorAll<HTMLElement>("[data-capture]"))
       row.setAttribute("aria-selected", String(this.captureSelection.has(row.dataset.capture ?? "")));
     for (const action of ["history-save", "history-clear"])
       this.get<HTMLButtonElement>('[data-action="' + action + '"]').disabled = !this.captures.length;
+    this.get<HTMLButtonElement>('[data-action="history-delete"]').disabled = !this.captureSelection.size;
   }
 
   // 클릭 시점의 선택 조합키를 보관해 드래그 전에 떼어도 선택 범위를 유지합니다.
@@ -1382,14 +1413,24 @@ class ImageEditor {
     });
   }
 
-  // 실제 선택을 한글로 확인한 다음에만 기록을 제거합니다.
+  // 확인창을 연 시점의 선택을 삭제하고 성공한 뒤에만 편집 문서와 목록을 갱신합니다.
   private async deleteHistory(all: boolean): Promise<void> {
-    const count = all ? this.captures.length : this.captureSelection.size;
+    const ids = [...this.captureSelection];
+    const count = all ? this.captures.length : ids.length;
     if (!count || !await this.confirm(all ? "캡처 기록 모두 삭제" : "선택한 캡처 삭제", count + "개 캡처 기록을 삭제할까요?")) return;
-    this.completeText();
-    await this.mutate("image.history.delete", { all, ids: [...this.captureSelection] });
-    this.captureSelection.clear();
-    await this.refreshHistory();
+    this.completeText(); this.flushPointer();
+    await this.enqueue(async () => {
+      const before = this.state.generation;
+      const state = await this.context.api.call<State>("image.history.delete", this.args({ all, ids }));
+      if (this.life.signal.aborted) return;
+      this.setState(state);
+      if (state.generation !== before) this.fit();
+      this.requestFrame();
+      if (all) this.captureSelection.clear();
+      else for (const id of ids) this.captureSelection.delete(id);
+      if (!this.captureSelection.size && state.id) this.captureSelection.add(state.id);
+      void this.refreshHistory(true);
+    });
   }
 
   // 전체 또는 선택한 기록을 선택한 폴더에 원래 캡처 순서로 저장합니다.
