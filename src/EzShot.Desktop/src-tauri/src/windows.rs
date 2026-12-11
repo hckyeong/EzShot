@@ -358,8 +358,11 @@ pub fn open_settings(app: AppHandle, window: WebviewWindow) -> Result<()> {
         .map_err(window_error)
 }
 
-// 첫 실행과 실행 중 전달 모두 기존 외부 편집 인수 검사로 확인합니다.
+// 로그인 자동 시작은 트레이에서 대기하고, 수동 재실행과 외부 편집 요청만 창을 엽니다.
 pub fn activate(app: &AppHandle, arguments: Vec<String>) {
+    if arguments == ["--tray"] {
+        return;
+    }
     if arguments.is_empty() {
         show_main(app);
         return;

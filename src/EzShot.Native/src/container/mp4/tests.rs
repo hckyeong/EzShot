@@ -203,7 +203,7 @@ fn adler_zero(bytes: &[u8]) -> u32 {
     (b << 16) | a
 }
 
-// 4비트 크기와 4GiB 밖 청크 주소를 읽고 데이터 밖 패킷·과도한 개수를 거절합니다.
+// 압축 크기·64비트 주소·원본 시간 합을 확인하고 데이터 밖 패킷과 과도한 개수를 거절합니다.
 #[test]
 fn compact_sizes_and_wide_chunks_stay_bounded() {
     let mut sizes = vec![0, 0, 0, 0, 0, 0, 0, 4];
@@ -232,7 +232,7 @@ fn compact_sizes_and_wide_chunks_stay_bounded() {
     stbl.extend(atom(b"stts", &times));
     stbl.extend(atom(b"stss", &sync));
     let cancel = AtomicBool::new(false);
-    let samples = tables::parse(
+    let (samples, duration_units) = tables::parse(
         &stbl,
         30_000,
         TimeOffset::default(),
@@ -241,6 +241,7 @@ fn compact_sizes_and_wide_chunks_stay_bounded() {
         &cancel,
     )
     .unwrap();
+    assert_eq!(duration_units, 3003);
     assert_eq!(
         samples
             .iter()

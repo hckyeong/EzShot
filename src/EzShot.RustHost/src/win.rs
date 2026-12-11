@@ -37,6 +37,8 @@ pub(crate) fn frontend_path(directory: &Path, owner: u32) -> PathBuf {
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_NAME: PCWSTR = w!("EzShot Desktop");
+const LEGACY_RUN_NAME: PCWSTR = w!("EzShot");
+const TRAY_ARGUMENT: &str = "--tray";
 
 struct Registry(HKEY);
 impl Drop for Registry {
@@ -50,45 +52,95 @@ impl Drop for Registry {
     }
 }
 
-// 등록 항목이 가리키는 실행 파일이 이 포터블 앱인지 확인합니다.
-pub fn startup_registered(executable: &Path) -> HostResult<bool> {
-    Ok(read_startup()?.is_some_and(|command| {
-        ezshot_native::library_files::same_path(
-            Path::new(command.trim().trim_matches('"')),
-            executable,
-        )
-    }))
+// 이전 실행 경로와 트레이 전용 명령에서 이 앱의 정확한 실행 경로를 확인합니다.
+fn matches_startup(command: Option<&str>, executable: &Path) -> bool {
+    let Some(command) = command.map(str::trim) else {
+        return false;
+    };
+    let path = if let Some(quoted) = command.strip_prefix('"') {
+        let Some((path, arguments)) = quoted.split_once('"') else {
+            return false;
+        };
+        if !arguments.is_empty()
+            && !(arguments.starts_with([' ', '\t']) && arguments.trim_start() == TRAY_ARGUMENT)
+        {
+            return false;
+        }
+        path
+    } else {
+        command
+    };
+    ezshot_native::library_files::same_path(Path::new(path), executable)
 }
 
-// 등록 성공을 다시 읽어 확인하고, 설정 저장이 실패하면 이전 명령을 복원합니다.
+// 공백이 있는 설치 경로도 하나의 인수로 전달되도록 자동 시작 명령을 만듭니다.
+fn tray_command(executable: &Path) -> HostResult<String> {
+    let path = executable
+        .to_str()
+        .ok_or("시작프로그램 경로를 확인할 수 없습니다.")?;
+    Ok(format!("\"{path}\" {TRAY_ARGUMENT}"))
+}
+
+// 이 실행 파일의 기존 등록만 같은 이름으로 갱신해 Windows의 사용 여부 설정을 보존합니다.
+pub fn upgrade_startup(executable: &Path) -> HostResult<()> {
+    let command = tray_command(executable)?;
+    for name in [RUN_NAME, LEGACY_RUN_NAME] {
+        let previous = read_startup(name)?;
+        if matches_startup(previous.as_deref(), executable) && previous.as_ref() != Some(&command) {
+            write_and_verify(name, Some(&command))?;
+        }
+    }
+    Ok(())
+}
+
+// 현재 또는 이전 이름으로 이 실행 파일이 등록되어 있는지 확인합니다.
+pub fn startup_registered(executable: &Path) -> HostResult<bool> {
+    for name in [RUN_NAME, LEGACY_RUN_NAME] {
+        if matches_startup(read_startup(name)?.as_deref(), executable) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// 트레이 시작 등록과 설정을 함께 저장하고 실패하면 이 앱에서 변경한 항목을 복원합니다.
 pub fn change_startup<T>(
     executable: &Path,
     enabled: bool,
     save: impl FnOnce() -> HostResult<T>,
 ) -> HostResult<T> {
-    let previous = read_startup()?;
-    let command = if enabled {
-        let name = executable
-            .to_str()
-            .ok_or("시작프로그램 경로를 확인할 수 없습니다.")?;
-        Some(format!("\"{name}\""))
-    } else {
-        None
-    };
-    let result = write_and_verify(command.as_deref()).and_then(|()| save());
-    match result {
-        Ok(value) => Ok(value),
-        Err(error) => match write_and_verify(previous.as_deref()) {
-            Ok(()) => Err(error),
-            Err(restore) => Err(format!(
-                "시작프로그램 변경과 이전 등록 복원에 실패했습니다. {error} / {restore}"
-            )),
-        },
+    let previous = read_startup(RUN_NAME)?;
+    let legacy = read_startup(LEGACY_RUN_NAME)?;
+    let command = enabled.then(|| tray_command(executable)).transpose()?;
+    let changes = [
+        (RUN_NAME, previous.as_deref(), command.as_deref()),
+        (LEGACY_RUN_NAME, legacy.as_deref(), None),
+    ];
+    let mut changed = Vec::with_capacity(changes.len());
+    let result = (|| {
+        for (name, before, after) in changes {
+            if before == after || (after.is_none() && !matches_startup(before, executable)) {
+                continue;
+            }
+            changed.push((name, before));
+            write_and_verify(name, after)?;
+        }
+        save()
+    })();
+    if let Err(error) = &result {
+        let mut restored = Ok(());
+        for (name, before) in changed.into_iter().rev() {
+            restored = restored.and(write_and_verify(name, before));
+        }
+        if let Err(restore) = restored {
+            return Err(format!("시작프로그램 변경과 이전 등록 복원에 실패했습니다. {error} / {restore}"));
+        }
     }
+    result
 }
 
-// 시작프로그램 전용 문자열을 최대 Windows 경로 길이 범위에서 읽습니다.
-fn read_startup() -> HostResult<Option<String>> {
+// 지정한 EzShot 시작프로그램 항목을 최대 Windows 경로 길이 범위에서 읽습니다.
+fn read_startup(name: PCWSTR) -> HostResult<Option<String>> {
     let mut key = Registry(HKEY::default());
     let opened = unsafe {
         RegOpenKeyExW(
@@ -110,7 +162,7 @@ fn read_startup() -> HostResult<Option<String>> {
     let query = unsafe {
         RegQueryValueExW(
             key.0,
-            RUN_NAME,
+            name,
             None,
             Some(&mut kind),
             None,
@@ -133,7 +185,7 @@ fn read_startup() -> HostResult<Option<String>> {
     let query = unsafe {
         RegQueryValueExW(
             key.0,
-            RUN_NAME,
+            name,
             None,
             Some(&mut kind),
             Some(units.as_mut_ptr().cast()),
@@ -158,8 +210,8 @@ fn read_startup() -> HostResult<Option<String>> {
         .map_err(|_| "시작프로그램 명령을 읽을 수 없습니다.".into())
 }
 
-// 현재 사용자 Run 키의 EzShot Desktop 항목 하나만 변경합니다.
-fn write_and_verify(command: Option<&str>) -> HostResult<()> {
+// 현재 사용자 Run 키의 지정한 EzShot 등록만 변경하고 결과를 확인합니다.
+fn write_and_verify(name: PCWSTR, command: Option<&str>) -> HostResult<()> {
     let mut key = Registry(HKEY::default());
     let code = unsafe {
         RegCreateKeyExW(
@@ -183,9 +235,9 @@ fn write_and_verify(command: Option<&str>) -> HostResult<()> {
             .chain([0])
             .flat_map(u16::to_le_bytes)
             .collect();
-        unsafe { RegSetValueExW(key.0, RUN_NAME, None, REG_SZ, Some(&bytes)) }
+        unsafe { RegSetValueExW(key.0, name, None, REG_SZ, Some(&bytes)) }
     } else {
-        let result = unsafe { RegDeleteValueW(key.0, RUN_NAME) };
+        let result = unsafe { RegDeleteValueW(key.0, name) };
         if result == ERROR_FILE_NOT_FOUND {
             ERROR_SUCCESS
         } else {
@@ -196,7 +248,7 @@ fn write_and_verify(command: Option<&str>) -> HostResult<()> {
         return Err(windows_error(code.into()));
     }
     drop(key);
-    if read_startup()?.as_deref() != command {
+    if read_startup(name)?.as_deref() != command {
         return Err("Windows 시작프로그램 변경을 확인하지 못했습니다.".into());
     }
     Ok(())
@@ -343,4 +395,25 @@ pub fn recording_name() -> String {
 pub fn ensure_directory(path: &Path) -> HostResult<()> {
     paths::reject_links(path)?;
     std::fs::create_dir_all(path).map_err(paths::io_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 이전 등록과 트레이 명령만 같은 설치본으로 판별하고 다른 인수나 경로는 보존합니다.
+    #[test]
+    fn startup_command_recognizes_owned_registrations() {
+        let executable = Path::new(r"C:\Program Files\EzShot\EzShot.App.exe");
+        let quoted = format!("\"{}\"", executable.display());
+        let command = tray_command(executable).unwrap();
+        assert_eq!(command, format!("{quoted} --tray"));
+        for entry in [executable.to_str(), Some(quoted.as_str()), Some(command.as_str())] {
+            assert!(matches_startup(entry, executable));
+        }
+        assert!(!matches_startup(None, executable));
+        assert!(!matches_startup(Some(&format!("{quoted}--tray")), executable));
+        assert!(!matches_startup(Some(&format!("{quoted} --edit-image")), executable));
+        assert!(!matches_startup(Some(&command), Path::new(r"D:\EzShot.App.exe")));
+    }
 }

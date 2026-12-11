@@ -1,6 +1,6 @@
 use super::*;
 
-// 파일 위치·시간·키프레임 표를 결합하고 부분 표를 정상 색인으로 받아들이지 않습니다.
+// 파일 위치·시간·키프레임 표를 검증하고 샘플과 원본 시간 단위의 총 길이를 반환합니다.
 pub(super) fn parse(
     stbl: &[u8],
     scale: u32,
@@ -8,10 +8,10 @@ pub(super) fn parse(
     descriptions: usize,
     media: &[Range<u64>],
     cancel: &AtomicBool,
-) -> Result<Vec<Sample>> {
+) -> Result<(Vec<Sample>, u64)> {
     let mut samples = sizes(stbl)?;
     locations(stbl, &mut samples, descriptions, media, cancel)?;
-    decode_times(
+    let duration_units = decode_times(
         required(stbl, *b"stts")?,
         &mut samples,
         scale,
@@ -35,7 +35,7 @@ pub(super) fn parse(
     } else {
         samples.iter_mut().for_each(|sample| sample.keyframe = true);
     }
-    Ok(samples)
+    Ok((samples, duration_units))
 }
 
 // 표의 버전·개수·실제 바이트 길이를 메모리 할당 전에 확인합니다.
@@ -208,14 +208,14 @@ fn next_run(c: &mut Cursor<'_>) -> Result<Option<(usize, usize, u32)>> {
     }
 }
 
-// 원본 시간축에서 누적한 뒤 각 시각을 변환하여 프레임마다 반올림 오차가 쌓이지 않게 합니다.
+// 각 시각은 틱으로 변환하고 평균 프레임률에 필요한 원본 시간 단위의 합은 그대로 반환합니다.
 pub(super) fn decode_times(
     bytes: &[u8],
     samples: &mut [Sample],
     scale: u32,
     shift: TimeOffset,
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> Result<u64> {
     let mut c = table(bytes, 8, &[0])?.1;
     let mut index = 0usize;
     let mut time = 0i128;
@@ -249,7 +249,7 @@ pub(super) fn decode_times(
     if index != samples.len() {
         return Err(Error::Invalid("시간 표와 프레임 수가 다릅니다."));
     }
-    Ok(())
+    u64::try_from(time).map_err(|_| Error::Limit)
 }
 
 // 표시 순서 오프셋의 부호 버전을 구분하여 B 프레임의 원래 표시 시각을 보존합니다.

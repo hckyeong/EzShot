@@ -71,6 +71,7 @@ impl TimeOffset {
 pub struct VideoTrack {
     pub id: u32,
     pub timescale: u32,
+    pub(crate) sample_duration_units: u64,
     pub duration_ticks: i64,
     pub rotation: u32,
     pub descriptions: Vec<Description>,
@@ -307,7 +308,7 @@ fn read_chunks(file: &mut impl Read, output: &mut [u8], cancel: &AtomicBool) -> 
     check_cancel(cancel)
 }
 
-// 트랙 메타데이터와 샘플 표를 결합하고 실제 미디어 바이트 범위를 검증합니다.
+// 트랙의 표시 길이와 샘플의 원본 시간 합을 구분해 읽고 실제 미디어 바이트 범위를 검증합니다.
 fn parse_video(
     track: &[u8],
     mdia: &[u8],
@@ -322,7 +323,8 @@ fn parse_video(
     let stbl = required(minf, *b"stbl")?;
     let descriptions = metadata::descriptions(required(stbl, *b"stsd")?)?;
     let (shift, edited_duration) = metadata::edit_shift(track, movie_scale, timescale)?;
-    let samples = tables::parse(stbl, timescale, shift, descriptions.len(), media, cancel)?;
+    let (samples, sample_duration_units) =
+        tables::parse(stbl, timescale, shift, descriptions.len(), media, cancel)?;
     let mut keyframes = Vec::new();
     keyframes
         .try_reserve_exact(samples.iter().filter(|sample| sample.keyframe).count())
@@ -338,6 +340,7 @@ fn parse_video(
     Ok(VideoTrack {
         id,
         timescale,
+        sample_duration_units,
         rotation,
         duration_ticks: edited_duration.unwrap_or(ticks(duration as i128, timescale)?),
         descriptions,

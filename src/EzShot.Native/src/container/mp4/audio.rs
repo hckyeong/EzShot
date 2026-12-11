@@ -67,14 +67,15 @@ impl AudioReader {
             }
             let descriptions = description::parse(required(stbl, *b"stsd")?)?;
             let samples = if fragments.is_empty() {
-                tables::parse(
+                let (samples, _) = tables::parse(
                     stbl,
                     timescale,
                     TimeOffset::default(),
                     descriptions.len(),
                     &media,
                     cancel,
-                )?
+                )?;
+                samples
             } else {
                 fragments::validate_empty_tables(stbl)?;
                 fragments::parse(

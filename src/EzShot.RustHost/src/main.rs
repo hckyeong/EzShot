@@ -41,9 +41,12 @@ struct Backend {
 }
 
 impl Backend {
-    // 설정·부팅 상태를 한 번 확인한 뒤 편집기와 공용 플랫폼의 소유권을 연결합니다.
+    // 기존 자동 시작 명령을 갱신하고 설정·부팅 상태와 편집기를 초기화합니다.
     fn new(directory: PathBuf, owner: u32) -> HostResult<Self> {
         let frontend = win::frontend_path(&directory, owner);
+        if let Err(error) = win::upgrade_startup(&frontend) {
+            eprintln!("EzShot 자동 시작 등록을 갱신할 수 없습니다. {error}");
+        }
         let shared = Arc::new(Shared::new(directory, frontend)?);
         let video = VideoBackend::new(shared.clone());
         session::initialize(&shared, || video.clear_windows_session())?;
