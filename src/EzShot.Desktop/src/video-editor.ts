@@ -1177,7 +1177,7 @@ class VideoEditor {
     if (result) await this.command("resize",{width:Number(result.get("width")),height:Number(result.get("height"))});
   }
 
-  // 기존 Rust 출력 형식과 진행·취소를 독립 저장 경로에 연결합니다.
+  // 저장 창에 현지 날짜와 시·분을 기본 파일명으로 제안하고 선택한 경로로 내보냅니다.
   private async exportVideo(): Promise<void> {
     if (!this.state?.duration||this.exportTimer) return;
     this.stop();
@@ -1219,7 +1219,11 @@ class VideoEditor {
     },"내보내기");
     if (!options) return;
     const format=String(options.get("format")), extension=format==="gif"?"gif":"mp4";
-    const path=await this.context.api.saveFile([{name:extension.toUpperCase(),extensions:[extension]}],`EzShot.${extension}`,saved.exportDirectory ?? undefined);
+    const now = new Date();
+    const [month, day, hour, minute] = [now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes()]
+      .map(value => String(value).padStart(2, "0"));
+    const defaultName = `${now.getFullYear()}-${month}-${day}_${hour}-${minute}.${extension}`;
+    const path=await this.context.api.saveFile([{name:extension.toUpperCase(),extensions:[extension]}],defaultName,saved.exportDirectory ?? undefined);
     if (!path) return;
     await this.update("video.preferences",{
       exportPreset:format==="proxy"?1:0,exportFormat:format==="gif"?1:0,exportScale:scaleIndex,

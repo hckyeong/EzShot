@@ -182,7 +182,7 @@ Windows x64에서 Node.js 24, Rust 1.100.1, MSVC C++ 빌드 도구·Windows SDK,
 
 ```powershell
 ./scripts/Get-ReleaseNativeAssets.ps1
-./scripts/Build-TauriRustInstaller.ps1 -Version 0.2.10 -OutputName EzShot-0-2-10 -UseSystemToolchain -NativeAssetsRoot "$PWD/artifacts/native-packages"
+./scripts/Build-TauriRustInstaller.ps1 -Version 0.2.11 -OutputName EzShot-0-2-11 -UseSystemToolchain -NativeAssetsRoot "$PWD/artifacts/native-packages"
 ```
 
 앱 내부 업데이트 버전, Windows 실행파일 버전, 설치파일, 대응 소스의 `source-build.json`은 같은 버전을 사용한다. Git 작업 폴더에서 생성한 소스에는 커밋과 변경 여부도 기록한다. 정식 릴리스는 깨끗한 main의 동일 커밋을 푸시한 뒤 `Publish-SignedUpdate.ps1`로 게시한다. 일반 재빌드에는 정식 업데이트 서명용 개인키가 필요하지 않다.
