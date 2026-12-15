@@ -21,7 +21,7 @@ export type VideoState = {
   snap?: boolean; timelineHeight?: number; preserveAspect?: boolean; effectStyle?: EffectStyle;
 };
 export type CachedRange = { start: number; end: number };
-export type CacheState = { revision: number; ranges: CachedRange[]; bytes: number };
+export type CacheState = { revision: number; ranges: CachedRange[]; bytes: number; limit: number };
 export type WaveBins = { bins: { minimum: number; maximum: number; rms: number }[]; failed: boolean };
 export type DrawTool = EffectKind | null;
 

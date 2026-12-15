@@ -242,7 +242,11 @@ impl Engine {
         let plan = &session.plan;
         let frame = profile.time(0, at)?.clamp(0, plan.total - 1);
         let time = profile.time(1, frame)?;
-        let cached = lock(&self.cache)?.get(plan, frame, true)?;
+        let cached = {
+            let mut cache = lock(&self.cache)?;
+            cache.focus(frame);
+            cache.get(plan, frame, true)?
+        };
         if let Some(pixels) = cached {
             self.check_generation(generation, cancel)?;
             let result = pack_frame(profile, time, &pixels.bytes)?;
@@ -282,7 +286,7 @@ impl Engine {
         }
         if warm
             .as_ref()
-            .is_none_or(|worker| worker.cancel.is_cancelled())
+            .is_none_or(|worker| worker.cancel.is_cancelled() || worker.resumable(frame))
         {
             *warm = Some(Worker::start(session, self.cache.clone(), frame)?);
         }
@@ -330,7 +334,7 @@ impl Engine {
     // 프레임과 타일이 같은 미리보기 RAM 한도를 사용합니다.
     pub(super) fn allocate(&self, bytes: usize) -> HostResult<super::preview::Pixels> {
         lock(&self.cache)?
-            .allocate(bytes, false)?
+            .allocate(bytes, None)?
             .ok_or_else(|| "현재 영상 프레임에 사용할 메모리가 부족합니다.".into())
     }
 

@@ -4,7 +4,13 @@ use ezshot_native::{
     frame_cache as native, memory_budget as budget, preview_plan as plan,
     preview_schedule as schedule,
 };
-use std::{collections::BTreeSet, os::windows::fs::MetadataExt, ptr, thread::JoinHandle};
+use std::{
+    collections::BTreeSet,
+    os::windows::fs::MetadataExt,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
+    thread::JoinHandle,
+};
 
 const MAX_PREFETCH_FRAMES: u32 = 128;
 const MIN_RAM_HEADROOM: u64 = 256 * 1024 * 1024;
@@ -266,6 +272,7 @@ pub(super) struct Cache {
     limit: i64,
     used: i64,
     paused: bool,
+    focus: i64,
 }
 
 // 프레임 키·예산 핸들은 호스트의 단일 캐시 잠금 아래에서 접근합니다.
@@ -302,7 +309,13 @@ impl Cache {
             limit,
             used: 0,
             paused: false,
+            focus: 0,
         })
+    }
+
+    // 한도가 찼을 때 어느 쪽을 비울지 정하는 현재 재생 위치의 프레임을 기록합니다.
+    pub fn focus(&mut self, frame: i64) {
+        self.focus = frame.max(0);
     }
 
     // 하드웨어의 현재 여유와 사용자 비율에 맞춰 캐시 예산을 조정합니다.
@@ -312,7 +325,7 @@ impl Cache {
             unsafe { budget::ezshot_budget_update(self.budget.0, 0, self.limit) },
             "영상 캐시 메모리 한도 변경",
         )?;
-        while self.used > self.limit && self.reclaim()? {}
+        while self.used > self.limit && self.reclaim(None)? {}
         Ok(())
     }
 
@@ -426,8 +439,10 @@ impl Cache {
         }
     }
 
-    // 실사용 픽셀의 크기만 한도에 예약하고 필수 프레임에 필요하면 기존 후보를 회수합니다.
-    pub fn allocate(&mut self, length: usize, optional: bool) -> HostResult<Option<Pixels>> {
+    // 실사용 픽셀의 크기만 한도에 예약하고 한도가 차면 재생 위치 기준으로 기존 프레임을 회수합니다.
+    // ahead는 선행 렌더가 만들 프레임 번호이며 필수 프레임은 None으로 요청합니다.
+    pub fn allocate(&mut self, length: usize, ahead: Option<i64>) -> HostResult<Option<Pixels>> {
+        let optional = ahead.is_some();
         if optional && self.paused {
             return Ok(None);
         }
@@ -442,7 +457,7 @@ impl Cache {
             if !handle.is_null() {
                 break;
             }
-            if optional || !self.reclaim()? {
+            if !self.reclaim(ahead)? {
                 return Ok(None);
             }
         }
@@ -458,13 +473,11 @@ impl Cache {
         }))
     }
 
-    // 기존 LRU·현재 시각 보호 정책으로 다음 회수 후보를 선택합니다.
-    fn reclaim(&mut self) -> HostResult<bool> {
-        let candidate = self.command(10, 0, 0, 0, None)?;
-        if candidate.flags & 1 == 0 {
-            return Ok(false);
-        }
-        Ok(self.command(11, 0, candidate.value, 0, None)?.flags & 1 != 0)
+    // 재생 위치보다 앞선 시간의 가장 이른 프레임부터 하나를 회수하며 필수 프레임만 남은 후보까지 씁니다.
+    fn reclaim(&mut self, ahead: Option<i64>) -> HostResult<bool> {
+        let target = ahead.unwrap_or(self.focus).max(0);
+        let released = self.command(20, u32::from(ahead.is_none()), self.focus, target, None)?;
+        Ok(released.flags & 1 != 0)
     }
 
     // 현재 요청 프레임을 캐시에서 참조 카운트와 함께 빌립니다.
@@ -537,7 +550,7 @@ impl Cache {
                 ranges.push(frame_range(profile, first, end)?);
             }
         }
-        Ok(json!({"revision":status.revision,"ranges":ranges,"bytes":self.used}))
+        Ok(json!({"revision":status.revision,"ranges":ranges,"bytes":self.used,"limit":self.limit}))
     }
 
     // 선행 프레임 정책에 읽기 시점의 실제 사용량과 필요한 현재 작업 여유를 전달합니다.
@@ -629,6 +642,8 @@ pub(super) struct Session {
 
 pub(super) struct Worker {
     pub cancel: Cancellation,
+    frame: i64,
+    starved: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 impl Worker {
@@ -636,16 +651,27 @@ impl Worker {
     pub fn start(session: Arc<Session>, cache: Arc<Mutex<Cache>>, frame: i64) -> HostResult<Self> {
         let cancel = Cancellation::new();
         let worker = cancel.clone();
+        let starved = Arc::new(AtomicBool::new(false));
+        let flag = starved.clone();
         let thread = std::thread::Builder::new()
             .name("EzShot 영상 선행 렌더".into())
             .spawn(move || {
-                let _ = prefetch(&session, &cache, frame, &worker);
+                if let Ok(true) = prefetch(&session, &cache, frame, &worker) {
+                    flag.store(true, Ordering::Release);
+                }
             })
             .map_err(|error| format!("영상 선행 작업을 시작할 수 없습니다. {error}"))?;
         Ok(Self {
             cancel,
+            frame,
+            starved,
             thread: Some(thread),
         })
+    }
+
+    // 메모리가 없어 멈춘 작업은 재생 위치가 옮겨져 비울 과거 프레임이 생기면 다시 시작합니다.
+    pub fn resumable(&self, frame: i64) -> bool {
+        self.frame != frame && self.starved.load(Ordering::Acquire)
     }
 }
 impl Drop for Worker {
@@ -659,12 +685,13 @@ impl Drop for Worker {
 }
 
 // 빈 캐시 범위는 네이티브 일정 우선 순서대로 채우고 어느 취소 지점에서도 게시하지 않습니다.
+// 채울 프레임이 남았는데 메모리를 얻지 못해 멈췄을 때만 true를 반환합니다.
 fn prefetch(
     session: &Session,
     cache: &Mutex<Cache>,
     frame: i64,
     cancel: &Cancellation,
-) -> HostResult<()> {
+) -> HostResult<bool> {
     let plan = &session.plan;
     let bytes = plan.profile.bytes();
     let schedule = Schedule::new(plan.total, bytes)?;
@@ -675,12 +702,12 @@ fn prefetch(
         cancel.check()?;
         let env = lock(cache)?.environment(bytes)?;
         if schedule.execute(5, 0, env)?.flags & 4 == 0 {
-            return Ok(());
+            return Ok(false);
         }
         let mut next = schedule.execute(6, 0, env)?;
         let found = loop {
             if next.flags & 8 == 0 {
-                return Ok(());
+                return Ok(false);
             }
             let missing = {
                 let cache = lock(cache)?;
@@ -698,8 +725,8 @@ fn prefetch(
                 break next.frame;
             }
         };
-        let Some(mut pixels) = lock(cache)?.allocate(bytes, true)? else {
-            return Ok(());
+        let Some(mut pixels) = lock(cache)?.allocate(bytes, Some(found))? else {
+            return Ok(true);
         };
         session.scene.render(found, &mut pixels.bytes, cancel)?;
         cancel.check()?;
@@ -744,5 +771,60 @@ mod parity_tests {
         changed.strength += 1.0;
         assert_ne!(pixel_style(5,&original),pixel_style(5,&changed));
         assert_ne!(pixel_style(4,&original),pixel_style(4,&changed));
+    }
+
+    // 선행 렌더처럼 빈 프레임을 순서대로 채우다가 메모리를 얻지 못하면 멈춥니다.
+    fn fill(cache: &mut Cache, plan: &Plan, from: i64) {
+        for frame in from..plan.total {
+            if cache.frames.contains(&frame) {
+                continue;
+            }
+            let Some(pixels) = cache.allocate(plan.profile.bytes(), Some(frame)).unwrap() else {
+                return;
+            };
+            cache.publish(plan, frame, Arc::new(pixels)).unwrap();
+        }
+    }
+
+    // 한도가 찬 캐시는 재생 위치를 따라 가장 이른 과거 프레임을 비우며 앞쪽을 계속 채웁니다.
+    #[test]
+    fn full_cache_slides_with_timeline_position() {
+        let profile = Profile { width: 4, height: 4, numerator: 30, denominator: 1, divisor: 1 };
+        let plan = Plan {
+            identity: native::Identity { project: [1; 16], profile: [4, 4, 30, 1, 1], reserved: 0 },
+            segments: vec![Segment { start: 0, end: 100, token: vec![7], sources: Vec::new() }],
+            total: 100,
+            profile,
+        };
+        let bytes = profile.bytes() as i64;
+        let mut cache = Cache::new(50).unwrap();
+        cache.limit = bytes * 10;
+        check(unsafe { budget::ezshot_budget_update(cache.budget.0, 0, cache.limit) }, "검사용 한도").unwrap();
+        cache.apply(&plan).unwrap();
+        let held = |cache: &Cache| cache.frames.iter().copied().collect::<Vec<_>>();
+
+        // 필수 프레임 두 장의 여유를 남기고 여덟 장에서 멈춥니다.
+        fill(&mut cache, &plan, 0);
+        assert_eq!(held(&cache), (0..8).collect::<Vec<_>>());
+
+        // 재생 위치가 4로 가면 0~3을 이른 순서로 비우고 같은 수만큼 앞쪽을 채웁니다.
+        cache.focus(4);
+        fill(&mut cache, &plan, 4);
+        assert_eq!(held(&cache), (4..12).collect::<Vec<_>>());
+        assert_eq!(cache.used, bytes * 8);
+
+        // 처음으로 되돌아가면 과거가 없으므로 가장 먼 뒤쪽을 비워 재생 위치 바로 뒤를 채웁니다.
+        cache.focus(0);
+        let current = cache.allocate(profile.bytes(), None).unwrap().unwrap();
+        cache.publish(&plan, 0, Arc::new(current)).unwrap();
+        fill(&mut cache, &plan, 1);
+        assert_eq!(held(&cache), (0..8).collect::<Vec<_>>());
+        assert_eq!(cache.used, bytes * 8);
+
+        // 조작 중에는 선행 프레임이 아무것도 밀어내지 않습니다.
+        cache.focus(6);
+        cache.pause(true);
+        fill(&mut cache, &plan, 6);
+        assert_eq!(held(&cache), (0..8).collect::<Vec<_>>());
     }
 }

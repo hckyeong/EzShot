@@ -526,13 +526,16 @@ impl ImageBackend {
             if !folder.is_absolute() || !folder.is_dir() {
                 return Err("캡처 저장 폴더를 찾을 수 없습니다.".into());
             }
-            for item in &snapshots {
+            // 오래된 캡처부터 날짜·시간 이름을 쓰고 같은 분의 사진과 기존 파일은 번호로 구분합니다.
+            for item in snapshots.iter().rev() {
                 cancel.check()?;
-                let file = folder.join(format!(
-                    "EzShot_{}_{}.png",
-                    transfer::stamp(item),
-                    item.id.replace('-', "")
-                ));
+                let name = transfer::save_name(item);
+                let mut file = folder.join(format!("{name}.png"));
+                let mut copy = 2u32;
+                while file.exists() {
+                    file = folder.join(format!("{name}_{copy}.png"));
+                    copy += 1;
+                }
                 transfer::save(&file, transfer::display(item), false, cancel)?;
             }
             return Ok(HostResponse::json(json!({"count":snapshots.len()})));

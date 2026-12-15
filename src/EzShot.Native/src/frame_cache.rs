@@ -121,6 +121,8 @@ struct Cache {
     entries: BTreeMap<u64, Entry>,
     slots: HashMap<Slot, Vec<u64>>,
     lru: BTreeSet<(i64, u64)>,
+    timeline: BTreeSet<(i64, u64)>,
+    stale: bool,
     pages: HashMap<i64, usize>,
     pool: Vec<(u64, i64)>,
     events: VecDeque<Event>,
@@ -298,6 +300,7 @@ impl Cache {
                 }
             }
             self.lru.remove(&(entry.rank, id));
+            self.timeline.remove(&(entry.slot.frame, id));
             if entry.active {
                 self.remove_index(entry.slot.frame);
             }
@@ -351,6 +354,55 @@ impl Cache {
         })
     }
 
+    // 버려진 편집본, 재생 위치보다 앞선 시간의 가장 이른 프레임, 대상보다 먼 뒤쪽 프레임 순으로 하나를 회수합니다.
+    fn reclaim_timeline(&mut self, focus: i64, target: i64, required: bool) -> bool {
+        if !self.pool.is_empty() {
+            self.clear_pool();
+            return true;
+        }
+        let mut found = None;
+        if self.stale {
+            let mut remaining = false;
+            for &(_, id) in &self.lru {
+                let entry = &self.entries[&id];
+                if !entry.active {
+                    remaining = true;
+                    if entry.references == 0 {
+                        found = Some(id);
+                        break;
+                    }
+                }
+            }
+            self.stale = remaining;
+        }
+        // 재생 위치 뒤쪽을 채우는 선행 프레임은 이미 준비된 앞쪽 구간을 밀어내지 않습니다.
+        if found.is_none() && target >= focus {
+            let free = |&&(_, id): &&(i64, u64)| {
+                self.entries
+                    .get(&id)
+                    .is_some_and(|entry| entry.active && entry.references == 0)
+            };
+            found = self
+                .timeline
+                .range(..(focus, 0))
+                .find(free)
+                .or_else(|| {
+                    self.timeline
+                        .range((target.saturating_add(1), 0)..)
+                        .rev()
+                        .find(free)
+                })
+                .map(|&(_, id)| id);
+        }
+        if found.is_none() && required {
+            found = self.candidate(false).or_else(|| self.candidate(true));
+        }
+        if let Some(id) = found {
+            self.remove(id, false);
+        }
+        found.is_some()
+    }
+
     // 사용하지 않는 풀의 실제 픽셀 소유권을 모두 반환합니다.
     fn clear_pool(&mut self) {
         while let Some((buffer, _)) = self.pool.pop() {
@@ -369,6 +421,7 @@ impl Cache {
         self.pages = HashMap::new();
         self.event(4, 0, 0);
         self.stats.revision += 1;
+        self.stale = true;
         let ids: Vec<_> = self
             .entries
             .iter()
@@ -445,6 +498,7 @@ impl Cache {
             ids.try_reserve(1).map_err(|_| ALLOCATION)?;
             ids.push(id);
             self.lru.insert((rank, id));
+            self.timeline.insert((slot.frame, id));
             self.add_index(slot.frame);
             self.stats.count += 1;
             self.stats.revision += 1;
@@ -487,6 +541,7 @@ impl Cache {
                 self.plan = None;
                 self.pages.clear();
                 self.stats.revision += 1;
+                self.stale = true;
                 self.event(4, 0, 0);
                 for entry in self.entries.values_mut() {
                     entry.active = false;
@@ -666,6 +721,13 @@ impl Cache {
                 }
             }
             19 => self.pool.retain(|value| value.0 != command.a as u64),
+            20 => {
+                if command.a < 0 || command.b < 0 || command.flags > 1 {
+                    return Err(INVALID);
+                }
+                result.flags =
+                    u32::from(self.reclaim_timeline(command.a, command.b, command.flags != 0));
+            }
             _ => return Err(INVALID),
         }
         result.stats = self.snapshot();
@@ -797,4 +859,126 @@ pub unsafe extern "C" fn ezshot_cache_drain(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: [u16; 1] = [7];
+
+    // 한 구간짜리 계획을 적용해 같은 키의 프레임이 활성 상태로 남게 합니다.
+    fn plan(cache: &mut Cache, token: u16) -> Identity {
+        let identity = Identity {
+            project: [1; 16],
+            profile: [2, 2, 30, 1, 1],
+            reserved: 0,
+        };
+        let content = Arc::new(Content {
+            token: vec![token],
+            sources: Vec::new(),
+        });
+        cache
+            .apply(Plan {
+                identity,
+                total: 100,
+                bytes: 16,
+                segments: vec![Segment {
+                    start: 0,
+                    end: 100,
+                    content,
+                }],
+            })
+            .unwrap();
+        identity
+    }
+
+    // 호스트처럼 게시 직후 임대를 반환해 회수할 수 있는 완성 프레임만 남깁니다.
+    fn publish(cache: &mut Cache, identity: Identity, token: u16, frames: &[i64]) {
+        for &frame in frames {
+            let buffer = cache.next_id + 1;
+            let entry = cache
+                .publish(Slot { identity, frame }, &[token], buffer)
+                .unwrap()
+                .entry;
+            command(cache, 8, 0, entry as i64, 0);
+        }
+    }
+
+    // 키가 필요 없는 캐시 명령을 실행하고 결과 플래그만 돌려줍니다.
+    fn command(cache: &mut Cache, kind: u32, flags: u32, a: i64, b: i64) -> u32 {
+        let input = Command {
+            kind,
+            flags,
+            a,
+            b,
+            c: 0,
+            d: 0,
+        };
+        unsafe { cache.execute(&input, None) }.unwrap().flags
+    }
+
+    // 남아 있는 완성 프레임을 타임라인 순서로 읽습니다.
+    fn frames(cache: &Cache) -> Vec<i64> {
+        cache.timeline.iter().map(|value| value.0).collect()
+    }
+
+    // 선행 프레임은 재생 위치보다 앞선 시간의 가장 이른 프레임부터 밀어내고 앞쪽은 지킵니다.
+    #[test]
+    fn prefetch_releases_earliest_past_frame_first() {
+        let mut cache = Cache::default();
+        let identity = plan(&mut cache, TOKEN[0]);
+        publish(&mut cache, identity, TOKEN[0], &[12, 10, 50, 11, 51]);
+        assert_eq!(command(&mut cache, 20, 0, 50, 52), 1);
+        assert_eq!(frames(&cache), [11, 12, 50, 51]);
+        assert_eq!(command(&mut cache, 20, 0, 50, 52), 1);
+        assert_eq!(command(&mut cache, 20, 0, 50, 52), 1);
+        assert_eq!(frames(&cache), [50, 51]);
+        assert_eq!(command(&mut cache, 20, 0, 50, 52), 0);
+        assert_eq!(frames(&cache), [50, 51]);
+    }
+
+    // 과거 프레임이 없으면 만들 프레임보다 먼 뒤쪽부터 비워 재생 위치 바로 뒤를 채웁니다.
+    #[test]
+    fn prefetch_without_past_releases_farthest_later_frame() {
+        let mut cache = Cache::default();
+        let identity = plan(&mut cache, TOKEN[0]);
+        publish(&mut cache, identity, TOKEN[0], &[60, 61, 90, 91]);
+        assert_eq!(command(&mut cache, 20, 0, 60, 62), 1);
+        assert_eq!(frames(&cache), [60, 61, 90]);
+        assert_eq!(command(&mut cache, 20, 0, 60, 62), 1);
+        assert_eq!(command(&mut cache, 20, 0, 60, 62), 0);
+        assert_eq!(frames(&cache), [60, 61]);
+    }
+
+    // 재생 위치 뒤쪽을 채우는 선행 프레임은 아무것도 밀어내지 않고 필수 프레임만 끝까지 회수합니다.
+    #[test]
+    fn only_required_frames_release_outside_the_sliding_window() {
+        let mut cache = Cache::default();
+        let identity = plan(&mut cache, TOKEN[0]);
+        publish(&mut cache, identity, TOKEN[0], &[10, 50]);
+        assert_eq!(command(&mut cache, 20, 0, 50, 5), 0);
+        assert_eq!(frames(&cache), [10, 50]);
+        assert_eq!(command(&mut cache, 20, 1, 50, 50), 1);
+        assert_eq!(frames(&cache), [50]);
+        assert_eq!(command(&mut cache, 20, 1, 50, 50), 1);
+        assert_eq!(command(&mut cache, 20, 1, 50, 50), 0);
+        assert!(frames(&cache).is_empty());
+    }
+
+    // 편집으로 쓸 수 없게 된 프레임을 현재 편집본의 과거 프레임보다 먼저 버립니다.
+    #[test]
+    fn stale_edits_release_before_current_frames() {
+        let mut cache = Cache::default();
+        let identity = plan(&mut cache, TOKEN[0]);
+        publish(&mut cache, identity, TOKEN[0], &[70, 71]);
+        plan(&mut cache, 8);
+        publish(&mut cache, identity, 8, &[5]);
+        assert_eq!(command(&mut cache, 20, 0, 50, 60), 1);
+        assert_eq!(command(&mut cache, 20, 0, 50, 60), 1);
+        assert_eq!(frames(&cache), [5]);
+        assert_eq!(command(&mut cache, 20, 0, 50, 60), 1);
+        assert!(frames(&cache).is_empty());
+        assert!(!cache.stale);
+    }
 }

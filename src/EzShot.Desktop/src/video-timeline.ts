@@ -35,6 +35,8 @@ export class VideoTimeline {
   private ranges: CachedRange[] = [];
   private marquee?: { x: number; y: number; additive: boolean; clips: string[]; effects: string[] };
   private readonly selectionBox = node("div", "v-selection-marquee");
+  private zoom?: { scale: number; seconds: number; offset: number };
+  private zooming = false;
   private readonly header = 110;
   snap = true;
   razor = false;
@@ -63,6 +65,7 @@ export class VideoTimeline {
     root.addEventListener("dblclick", this.doubleClick);
     root.addEventListener("dragover", this.dragOver);
     root.addEventListener("drop", this.drop);
+    root.addEventListener("wheel", this.wheel, { passive: false });
   }
 
   // 조작 중에는 기존 막대를 유지하고 확정 응답을 받은 뒤 행을 다시 배치합니다.
@@ -83,7 +86,9 @@ export class VideoTimeline {
     this.body.style.width = `${width + this.header}px`;
     this.root.style.setProperty("--video-row-header", `${this.header}px`);
     this.root.classList.toggle("v-razor-mode", this.razor);
-    this.body.append(this.ruler(width));
+    const ruler = this.ruler(width);
+    ruler.append(this.cacheLine);
+    this.body.append(ruler);
     const tracks = new Map(state.tracks.map(track => [track.id, track]));
     const effects = new Map(state.effectTracks.map(track => [track.id, track]));
     for (const id of [...state.layerOrder].reverse()) {
@@ -120,10 +125,37 @@ export class VideoTimeline {
       }
     }
     if (!state.layerOrder.length) this.body.append(this.row("", "영상", "video", width));
-    this.body.append(this.playhead, this.razorLine, this.cacheLine);
+    this.body.append(this.playhead, this.razorLine);
     this.razorLine.hidden = true;
     this.setPosition(this.position);
     this.setCached(this.ranges);
+    if (this.zoom) this.root.scrollLeft = this.header + this.zoom.seconds * state.pixelsPerSecond - this.zoom.offset;
+  }
+
+  // Ctrl+휠은 포인터 아래 시간을 고정한 채 시간 눈금 배율만 바꿉니다.
+  private wheel = (event: WheelEvent): void => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const state = this.state;
+    if (!state || this.drag || !event.deltaY) return;
+    const delta = Math.max(-300, Math.min(300, event.deltaY * (event.deltaMode === 1 ? 33 : 1)));
+    const scale = Math.max(2, Math.min(800, (this.zoom?.scale ?? state.pixelsPerSecond) * Math.exp(-delta * .0015)));
+    const offset = Math.max(this.header, event.clientX - this.root.getBoundingClientRect().left);
+    const seconds = (offset - this.header + this.root.scrollLeft) / state.pixelsPerSecond;
+    this.zoom = { scale, seconds, offset };
+    void this.applyZoom();
+  };
+
+  // 연속 휠 입력은 진행 중인 요청이 끝난 뒤 마지막 배율만 다시 보냅니다.
+  private async applyZoom(): Promise<void> {
+    if (this.zooming) return;
+    this.zooming = true;
+    try {
+      for (let sent = NaN; this.zoom && this.zoom.scale !== sent && this.state;) {
+        sent = this.zoom.scale;
+        if (sent !== this.state.pixelsPerSecond) await this.actions.run("timelineZoom", { pixelsPerSecond: sent });
+      }
+    } finally { this.zoom = undefined; this.zooming = false; }
   }
 
   // 시간눈금 폭에 맞는 1·2·5 단위 표시 간격을 선택합니다.
@@ -226,13 +258,14 @@ export class VideoTimeline {
     this.playhead.style.left = `${this.header + position * (this.state?.pixelsPerSecond ?? 80)}px`;
   }
 
-  // 동일한 렌더 계획에서 완성된 캐시 구간만 녹색으로 표시합니다.
+  // 시간 눈금 아래 띠에 편집본 전체 길이를 회색으로 깔고 가렌더가 끝난 구간만 녹색으로 덮습니다.
   setCached(ranges: CachedRange[]): void {
     this.ranges = ranges;
     const scale = this.state?.pixelsPerSecond ?? 80;
+    this.cacheLine.style.width = `${(this.state?.duration ?? 0) * scale}px`;
     this.cacheLine.replaceChildren(...ranges.map(range => {
       const span = node("i");
-      span.style.left = `${this.header + range.start * scale}px`;
+      span.style.left = `${range.start * scale}px`;
       span.style.width = `${Math.max(1, (range.end - range.start) * scale)}px`;
       return span;
     }));
@@ -510,6 +543,8 @@ export class VideoTimeline {
     this.root.removeEventListener("dblclick", this.doubleClick);
     this.root.removeEventListener("dragover", this.dragOver);
     this.root.removeEventListener("drop", this.drop);
+    this.root.removeEventListener("wheel", this.wheel);
+    this.zoom = undefined;
     this.waveforms.clear();
   }
 }

@@ -1,10 +1,11 @@
+import { dateFileName } from "./api";
 import type { EditorContext } from "./api";
 import { VideoFrameReader, type PreviewFrame } from "./video-frame-reader";
 import { VideoSurface, VideoAudio } from "./video-preview";
 import { VideoTimeline } from "./video-timeline";
 import type { TimelineTarget, TrimRequest } from "./video-timeline";
 import { bounds, clock, effectKind, effectNames, node } from "./video-types";
-import type { Asset, CacheState, DrawTool, EffectStyle, Rect, VideoState, View } from "./video-types";
+import type { Asset, CachedRange, CacheState, DrawTool, EffectStyle, Rect, VideoState, View } from "./video-types";
 import { bindVideoNumberDrag, createVideoPalette, videoColorHex } from "./video-controls";
 import { imageTextKey } from "./image-editor-controls";
 import { VideoDraftSurface } from "./video-inspection";
@@ -46,7 +47,7 @@ const template = `
 <span class="v-time">00:00:00.000 / 00:00:00.000</span></div>
 <div class="v-timeline-panel"><div class="v-timeline-tools"><button data-act="select" title="선택 도구 (V)">선택</button><button data-act="cut-tool" title="타임라인 컷 도구 (C)">컷</button>
 <details class="v-menu"><summary>편집</summary><div><button data-act="copy">복사 <kbd>Ctrl+C</kbd></button><button data-act="cut">잘라내기 <kbd>Ctrl+X</kbd></button><button data-act="paste">붙여넣기 <kbd>Ctrl+V</kbd></button></div></details>
-<button data-act="undo" title="실행 취소 (Ctrl+Z)">↶</button><button data-act="redo" title="다시 실행 (Ctrl+Shift+Z)">↷</button><button data-act="snap">스냅</button><button data-act="time-out">−</button><button data-act="time-in">+</button><button data-act="time-fit">전체 맞춤</button></div>
+<button data-act="undo" title="실행 취소 (Ctrl+Z)">↶</button><button data-act="redo" title="다시 실행 (Ctrl+Shift+Z)">↷</button><button data-act="snap">스냅</button><button data-act="time-out">−</button><button data-act="time-in">+</button><button data-act="time-fit">전체 맞춤</button><span class="v-cache-status" role="status" hidden title="녹색: RAM에 미리 렌더되어 바로 재생되는 구간 · 회색: 아직 렌더되지 않은 구간"><i><b></b></i><span></span></span></div>
 <div class="v-timeline-root" aria-label="다중 트랙 타임라인"></div><div class="v-timeline-foot"><label>선택 클립 배속 <input data-act="speed" type="number" min=".01" step=".1" value="1"></label><label>목표 길이 (초) <input data-act="duration" type="number" min=".01" step=".1" value="0"></label></div></div></section>
 <aside class="v-library"><h2>영상 캡처 목록</h2><div class="v-assets" role="listbox" aria-label="영상 캡처 목록" aria-multiselectable="true" tabindex="0"></div><div class="v-library-tools"><button data-act="insert">추가</button><button data-act="import">가져오기</button><details class="v-menu v-menu-up"><summary>⋯</summary><div><button data-act="deleteAssets">선택 원본 삭제 <kbd>Delete</kbd></button></div></details></div></aside></main>
 <footer class="v-footer"><div><span class="v-status" role="status">영상 목록을 불러오는 중입니다.</span><progress class="v-progress" max="100" hidden></progress></div><button data-act="cancelExport" hidden>출력 취소</button><button data-act="export">내보내기</button><button data-act="close">닫기</button></footer><dialog class="v-dialog"></dialog>`;
@@ -93,6 +94,7 @@ class VideoEditor {
   private raf = 0;
   private cacheTimer = 0;
   private cachedRevision = -1;
+  private cacheMemory: [number, number] = [0, 0];
   private cacheReadBusy = false;
   private exportTimer = 0;
   private anchor?: string;
@@ -373,7 +375,7 @@ class VideoEditor {
     if (!this.playing) this.localTime = next.position;
     const changed = !old || old.projectId !== next.projectId || old.revision !== next.revision ||
       old.sourceMode !== next.sourceMode || old.sourceAsset !== next.sourceAsset || old.divisor !== next.divisor || old.fps !== next.fps;
-    if (changed) { this.generation++; this.timeline.setCached([]); this.cachedRevision = -1; }
+    if (changed) { this.generation++; this.timeline.setCached([]); this.showCache([]); this.cachedRevision = -1; }
     this.root.style.setProperty("--video-timeline-height", `${this.height}px`);
     this.timeline.setPosition(next.sourceMode ? 0 : this.localTime);
     this.timeline.render(next);
@@ -1084,6 +1086,18 @@ class VideoEditor {
     if (!this.disposed) this.controls();
   }
 
+  // 가렌더가 끝난 비율과 RAM 캐시 사용량을 타임라인 도구 줄에 표시합니다.
+  private showCache(ranges: CachedRange[]): void {
+    const label=this.find(".v-cache-status"), duration=this.state?.duration??0;
+    label.hidden=!duration||!!this.state?.sourceMode;
+    const done=ranges.reduce((sum,range)=>sum+Math.max(0,Math.min(duration,range.end)-Math.max(0,range.start)),0);
+    const percent=duration?Math.min(100,Math.round(done/duration*100)):0;
+    const size=(bytes:number)=>bytes>=2**30?`${(bytes/2**30).toFixed(1)}GB`:`${Math.round(bytes/2**20)}MB`;
+    const [bytes,limit]=this.cacheMemory;
+    label.querySelector<HTMLElement>("b")!.style.width=`${percent}%`;
+    label.querySelector("span")!.textContent=`가렌더 ${percent}%`+(limit?` · RAM ${size(bytes)} / ${size(limit)}`:"");
+  }
+
   // 현재 편집본의 완성 캐시 구간만 녹색 막대로 나타냅니다.
   private async refreshCache(): Promise<void> {
     if (this.disposed||this.cacheReadBusy||this.state?.sourceMode) return;
@@ -1091,7 +1105,10 @@ class VideoEditor {
     const generation=this.generation;
     try {
       const data=await this.context.api.call<CacheState|null>("video.cache",{revision:this.cachedRevision});
-      if (data&&!this.disposed&&generation===this.generation) { this.cachedRevision=data.revision; this.timeline.setCached(data.ranges); }
+      if (data&&!this.disposed&&generation===this.generation) {
+        this.cachedRevision=data.revision; this.cacheMemory=[data.bytes,data.limit];
+        this.timeline.setCached(data.ranges); this.showCache(data.ranges);
+      }
     } catch { /* 다음 상태 조회에서 다시 읽습니다. */ }
     finally { this.cacheReadBusy=false; }
   }
@@ -1219,11 +1236,7 @@ class VideoEditor {
     },"내보내기");
     if (!options) return;
     const format=String(options.get("format")), extension=format==="gif"?"gif":"mp4";
-    const now = new Date();
-    const [month, day, hour, minute] = [now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes()]
-      .map(value => String(value).padStart(2, "0"));
-    const defaultName = `${now.getFullYear()}-${month}-${day}_${hour}-${minute}.${extension}`;
-    const path=await this.context.api.saveFile([{name:extension.toUpperCase(),extensions:[extension]}],defaultName,saved.exportDirectory ?? undefined);
+    const path=await this.context.api.saveFile([{name:extension.toUpperCase(),extensions:[extension]}],dateFileName(extension),saved.exportDirectory ?? undefined);
     if (!path) return;
     await this.update("video.preferences",{
       exportPreset:format==="proxy"?1:0,exportFormat:format==="gif"?1:0,exportScale:scaleIndex,

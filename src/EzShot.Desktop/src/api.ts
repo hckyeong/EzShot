@@ -47,6 +47,13 @@ export const api: DesktopApi = {
   closeEditor: () => invoke<void>("close_editor"),
 };
 
+// 사진과 영상 저장 창이 같은 지역 날짜·시·분 기본 파일명을 제안합니다.
+export function dateFileName(extension: string, at = new Date()): string {
+  const [month, day, hour, minute] = [at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes()]
+    .map(value => String(value).padStart(2, "0"));
+  return `${at.getFullYear()}-${month}-${day}_${hour}-${minute}.${extension}`;
+}
+
 // 이미 열린 편집기에서 다시 받은 파일 요청을 구독합니다.
 export function createEditorContext(initial: unknown): EditorContext {
   return {

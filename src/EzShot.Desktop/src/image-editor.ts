@@ -1,4 +1,5 @@
 import "./image-editor.css";
+import { dateFileName } from "./api";
 import type { EditorContext, FileDrag } from "./api";
 import { imageEditorInput, imageNumber, imageTextKey, imageToolKey } from "./image-editor-controls";
 import type { ImageBox, ImageParameter, ImagePoint, ImageValue } from "./image-editor-controls";
@@ -1102,7 +1103,7 @@ class ImageEditor {
   private async save(): Promise<void> {
     if (!this.state.width) return;
     this.completeText();
-    const path = await this.context.api.saveFile(saveFilters, "EzShot.png").catch(error => { this.notify(error); return null; });
+    const path = await this.context.api.saveFile(saveFilters, dateFileName("png")).catch(error => { this.notify(error); return null; });
     if (!path) return;
     await this.mutate("image.save", { path, reveal: true });
     await this.refreshHistory();

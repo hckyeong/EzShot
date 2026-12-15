@@ -598,12 +598,22 @@ pub fn root_window(window: HWND) -> HWND {
 
 // 투명·최소화·가려진 가상 데스크톱 창을 탐색에서 제외합니다.
 fn selectable(window: HWND) -> bool {
-    if unsafe {
-        !IsWindowVisible(window).as_bool()
-            || IsIconic(window).as_bool()
-            || GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0
-    } {
+    let style = unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32;
+    if unsafe { !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() }
+        || style & WS_EX_TRANSPARENT.0 != 0
+    {
         return false;
+    }
+    // 다른 앱이 화면 전체에 펼쳐 둔 불투명도 0의 오버레이는 보이지 않으므로 후보에서 뺍니다.
+    if style & WS_EX_LAYERED.0 != 0 {
+        let mut alpha = 0u8;
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        let read = unsafe {
+            GetLayeredWindowAttributes(window, None, Some(&mut alpha), Some(&mut flags))
+        };
+        if read.is_ok() && flags.contains(LWA_ALPHA) && alpha == 0 {
+            return false;
+        }
     }
     let mut hidden = 0u32;
     let query = unsafe {

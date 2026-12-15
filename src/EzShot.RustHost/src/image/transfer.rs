@@ -13,9 +13,13 @@ use std::{
     ptr::null_mut,
 };
 use windows::{
-    Win32::Security::Cryptography::{
-        BCRYPT_ALG_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS, BCRYPT_SHA256_ALGORITHM,
-        BCryptCloseAlgorithmProvider, BCryptHash, BCryptOpenAlgorithmProvider,
+    Win32::{
+        Foundation::SYSTEMTIME,
+        Security::Cryptography::{
+            BCRYPT_ALG_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS, BCRYPT_SHA256_ALGORITHM,
+            BCryptCloseAlgorithmProvider, BCryptHash, BCryptOpenAlgorithmProvider,
+        },
+        System::Time::SystemTimeToTzSpecificLocalTime,
     },
     core::PCWSTR,
 };
@@ -138,6 +142,41 @@ pub(super) fn stamp(record: &CaptureRecord) -> String {
     } else {
         "00000000_000000".into()
     }
+}
+
+// 폴더 저장 파일명은 영상 내보내기와 같은 지역 날짜·시·분 형식을 사용합니다.
+pub(super) fn save_name(record: &CaptureRecord) -> String {
+    let digits: Vec<u16> = record
+        .captured_at
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .take(14)
+        .map(|digit| u16::from(digit - b'0'))
+        .collect();
+    if digits.len() != 14 {
+        return "0000-00-00_00-00".into();
+    }
+    let part = |from: usize, to: usize| digits[from..to].iter().fold(0, |value, digit| value * 10 + digit);
+    let mut time = SYSTEMTIME {
+        wYear: part(0, 4),
+        wMonth: part(4, 6),
+        wDay: part(6, 8),
+        wHour: part(8, 10),
+        wMinute: part(10, 12),
+        wSecond: part(12, 14),
+        ..Default::default()
+    };
+    // UTC로 기록한 캡처 시각만 지역 시간으로 바꾸고 변환할 수 없으면 기록값을 유지합니다.
+    if record.captured_at.ends_with('Z') {
+        let mut local = SYSTEMTIME::default();
+        if unsafe { SystemTimeToTzSpecificLocalTime(None, &time, &mut local) }.is_ok() {
+            time = local;
+        }
+    }
+    format!(
+        "{:04}-{:02}-{:02}_{:02}-{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute
+    )
 }
 
 // 같은 사용자·부팅의 전송 파일을 재사용하고 오래된 프로그램 소유 파일만 정리합니다.

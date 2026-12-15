@@ -163,8 +163,11 @@
 .v-playhead::before { position: absolute; content: ""; left: -4px; top: 0; border: 4px solid transparent; border-top-color: #62ccff; }
 .v-razor-line { background: #ffd664; width: 2px; }
 .v-razor-mode .v-span, .v-razor-mode .v-trim { cursor: crosshair; }
-.v-cache-line { position: absolute; z-index: 4; top: 24px; width: 100%; left: 0; right: 0; height: 2px; pointer-events: none; }
-.v-cache-line > i { display: block; position: absolute; top: 0; height: 2px; background: #56dc89; }
+.v-cache-line { position: absolute; left: var(--video-row-header, 110px); bottom: 0; height: 5px; overflow: hidden; pointer-events: none; background: #55555d; }
+.v-cache-line > i { display: block; position: absolute; top: 0; height: 100%; background: #56dc89; }
+.v-cache-status { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--v-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.v-cache-status > i { flex: none; position: relative; width: 64px; height: 6px; border-radius: 3px; overflow: hidden; background: #55555d; }
+.v-cache-status > i > b { position: absolute; left: 0; top: 0; height: 100%; background: #56dc89; }
 .v-library { display: grid; grid-template-rows: min-content minmax(0, 1fr) min-content; row-gap: 10px; min-height: 0; border-left: 1px solid var(--v-line); padding-left: 12px; }
 .v-library > h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .v-assets { overflow: auto; min-height: 0; }
