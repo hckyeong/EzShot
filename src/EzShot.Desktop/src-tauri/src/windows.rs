@@ -808,9 +808,11 @@ pub async fn select_region(
             {
                 selection.windows.push(label.clone());
             }
+            // 테두리 없는 창의 가장자리 크기 조절을 꺼서 화면 끝에서 시작한 드래그도 영역 선택으로 받습니다.
             let overlay = builder(&app, &label)
                 .title("EzShot - 영역 선택")
                 .decorations(false)
+                .resizable(false)
                 .shadow(false)
                 .always_on_top(true)
                 .skip_taskbar(true)
