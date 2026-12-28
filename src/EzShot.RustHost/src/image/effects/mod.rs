@@ -1,6 +1,5 @@
 use super::{
     input::{catalog, validate},
-    scene,
     skia::{Bitmap, Graphics, Surface, zeroes},
 };
 use crate::protocol::{Cancellation, HostResult};
@@ -83,66 +82,20 @@ pub(super) fn shadow(
     opacity: f64,
     cancel: &Cancellation,
 ) -> HostResult<Bitmap> {
-    shadow_options(
-        graphics,
-        image,
-        radius,
-        opacity,
-        5,
-        5,
-        0xff00_0000,
-        true,
-        cancel,
-    )
-}
-
-// 그림자 크기·오프셋·색상과 캔버스 자동 확장을 같은 원본 알파에서 만듭니다.
-pub(super) fn shadow_options(
-    graphics: &Arc<Graphics>,
-    image: &Bitmap,
-    radius: u32,
-    opacity: f64,
-    dx: i32,
-    dy: i32,
-    color: u32,
-    expand: bool,
-    cancel: &Cancellation,
-) -> HostResult<Bitmap> {
-    let pad = if expand { radius as i32 * 2 } else { 0 };
-    let left = if expand { pad.max(pad - dx) } else { 0 };
-    let top = if expand { pad.max(pad - dy) } else { 0 };
-    let right = if expand { pad.max(pad + dx) } else { 0 };
-    let bottom = if expand { pad.max(pad + dy) } else { 0 };
-    let w = image.width + left as u32 + right as u32;
-    let h = image.height + top as u32 + bottom as u32;
-    let mut mask = Surface::bgra(graphics.clone(), w, h, None)?;
+    // 그림자는 오른쪽 아래로 5픽셀 옮기고 흐려진 가장자리가 잘리지 않게 여백을 둡니다.
+    const OFFSET: u32 = 5;
+    let pad = radius * 2;
+    let (w, h) = (
+        image.width + pad * 2 + OFFSET,
+        image.height + pad * 2 + OFFSET,
+    );
+    let mut canvas = Surface::bgra(graphics.clone(), w, h, None)?;
     let from = image.bounds();
-    mask.image(
-        image,
-        from,
-        from.offset((left + dx) as f32, (top + dy) as f32),
-        255,
-    )?;
-    let mask = mask.into_bitmap()?;
-    let mut pixels = zeroes(mask.bytes.len())?;
-    let argb = color.to_le_bytes();
-    for (source, target) in mask.bytes.chunks_exact(4).zip(pixels.chunks_exact_mut(4)) {
-        let a = ((source[3] as f64 * argb[3] as f64 / 255.) * opacity.clamp(0., 1.)).round() as u8;
-        target.copy_from_slice(&[
-            premul(argb[0], a),
-            premul(argb[1], a),
-            premul(argb[2], a),
-            a,
-        ]);
-    }
-    let painted = Bitmap::new(w, h, pixels)?;
-    let shaded = if radius > 0 {
-        scene::filter(&painted, 1, 1, radius as f64 / 2., cancel)?
-    } else {
-        painted
-    };
-    let mut canvas = Surface::bgra(graphics.clone(), w, h, Some(&shaded.bytes))?;
-    canvas.image(image, from, from.offset(left as f32, top as f32), 255)?;
+    let shift = (pad + OFFSET) as f32;
+    let tint = ((opacity.clamp(0., 1.) * 255.).round() as u32) << 24;
+    canvas.draw_color_blur(image, from.offset(shift, shift), tint, radius as f32 / 2.)?;
+    cancel.check()?;
+    canvas.image(image, from, from.offset(pad as f32, pad as f32), 255)?;
     canvas.into_bitmap()
 }
 

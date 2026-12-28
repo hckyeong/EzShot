@@ -1,4 +1,7 @@
 import type { DesktopApi } from "./api";
+import { icon } from "./editor-icons";
+import type { IconName } from "./editor-icons";
+import type { VideoThumbnails } from "./video-thumbnails";
 import { clock, effectKind, effectNames, node } from "./video-types";
 import type { Clip, Effect, VideoState, CachedRange, WaveBins } from "./video-types";
 
@@ -25,6 +28,7 @@ export class VideoTimeline {
   private state: VideoState | undefined;
   private readonly body = node("div", "v-timeline-body");
   private readonly playhead = node("div", "v-playhead");
+  private readonly mark = node("i", "v-playhead-mark");
   private readonly razorLine = node("div", "v-razor-line");
   private readonly cacheLine = node("div", "v-cache-line");
   private readonly collapsed = new Set<string>();
@@ -37,13 +41,14 @@ export class VideoTimeline {
   private readonly selectionBox = node("div", "v-selection-marquee");
   private zoom?: { scale: number; seconds: number; offset: number };
   private zooming = false;
-  private readonly header = 110;
+  private readonly header = 132;
   snap = true;
   razor = false;
   position = 0;
 
   // 기존 행의 콘텐츠만 필요 시 파형을 준비하도록 화면 교차를 추적합니다.
-  constructor(readonly root: HTMLElement, private readonly api: DesktopApi, private readonly actions: Commands) {
+  constructor(readonly root: HTMLElement, private readonly api: DesktopApi, private readonly actions: Commands,
+    private readonly thumbnails?: VideoThumbnails) {
     root.classList.add("v-timeline");
     root.tabIndex = 0;
     root.append(this.body);
@@ -81,13 +86,14 @@ export class VideoTimeline {
       return;
     }
     this.observer.disconnect();
+    const focused = this.focusedToggle();
     this.body.replaceChildren();
     const width = Math.max(this.root.clientWidth - this.header - 2, (state.duration + 1) * state.pixelsPerSecond, 280);
     this.body.style.width = `${width + this.header}px`;
     this.root.style.setProperty("--video-row-header", `${this.header}px`);
     this.root.classList.toggle("v-razor-mode", this.razor);
     const ruler = this.ruler(width);
-    ruler.append(this.cacheLine);
+    ruler.append(this.cacheLine, this.mark);
     this.body.append(ruler);
     const tracks = new Map(state.tracks.map(track => [track.id, track]));
     const effects = new Map(state.effectTracks.map(track => [track.id, track]));
@@ -96,29 +102,32 @@ export class VideoTimeline {
       const effect = effects.get(id);
       if (track) {
         const clips = state.clips.filter(clip => clip.trackId === id);
+        const visible = track.isVisible !== false;
         const video = this.row(id, track.name, "video", width);
-        for (const clip of clips) video.append(this.clip(clip, false));
+        this.toggle(video, visible, ["eye", "eyeOff"], `${track.name} ${visible ? "영상 끄기 (소리는 그대로)" : "영상 켜기"}`,
+          () => { void this.actions.run("visibility", { id, value: !visible }); });
+        for (const clip of clips) video.append(this.clip(clip, false, !visible));
         this.body.append(video);
-        const audio = this.row(id, "오디오", "audio", width);
-        const mute = node("button", "v-row-toggle", track.isMuted ? "음소거 해제" : "음소거");
-        mute.type = "button"; mute.title = mute.textContent ?? "";
-        mute.addEventListener("click", () => { void this.actions.run("mute", { id, value: !track.isMuted }); });
-        audio.firstElementChild?.append(mute);
-        for (const clip of clips) if (state.assets.find(asset => asset.id === clip.assetId)?.hasAudio) audio.append(this.clip(clip, true));
-        this.body.append(audio);
+        // 소리가 있는 클립이 하나도 없으면 빈 오디오 줄을 만들지 않습니다.
+        const sounds = clips.filter(clip => state.assets.find(asset => asset.id === clip.assetId)?.hasAudio);
+        if (sounds.length) {
+          const audio = this.row(id, "오디오", "audio", width);
+          this.toggle(audio, !track.isMuted, ["speaker", "muted"], `${track.name} ${track.isMuted ? "소리 켜기" : "소리 끄기"}`,
+            () => { void this.actions.run("mute", { id, value: !track.isMuted }); });
+          for (const clip of sounds) audio.append(this.clip(clip, true, track.isMuted));
+          this.body.append(audio);
+        }
       } else if (effect) {
         const row = this.row(id, effect.name, "effect", width);
         row.classList.toggle("v-collapsed-effect", this.collapsed.has(id));
-        const visibility = node("button", "v-row-toggle", effect.isVisible ? "숨기기" : "표시");
-        visibility.type = "button"; visibility.title = "효과 트랙 표시";
-        visibility.addEventListener("click", () => { void this.actions.run("visibility", { id, value: !effect.isVisible }); });
-        row.firstElementChild?.append(visibility);
+        this.toggle(row, effect.isVisible, ["eye", "eyeOff"], `${effect.name} ${effect.isVisible ? "숨기기" : "보이기"}`,
+          () => { void this.actions.run("visibility", { id, value: !effect.isVisible }); });
         for (const item of state.effects.filter(value => value.trackId === id)) {
           const bar = this.timeSpan(item, true, false);
           const kind = effectKind(item);
           bar.append(node("span", "", kind === "Text" ? item.style.text || "텍스트" : effectNames[kind]));
-          bar.style.backgroundColor = kind === "Mosaic" ? "#55534d" : kind === "Blur" ? "#554b66" : "#594463";
-          if (!effect.isVisible || !item.isVisible) bar.style.opacity = ".5";
+          bar.classList.toggle("v-mask-span", kind === "Mosaic" || kind === "Blur");
+          bar.classList.toggle("v-off", !effect.isVisible || !item.isVisible);
           row.append(bar);
         }
         this.body.append(row);
@@ -130,7 +139,52 @@ export class VideoTimeline {
     this.setPosition(this.position);
     this.setCached(this.ranges);
     if (this.zoom) this.root.scrollLeft = this.header + this.zoom.seconds * state.pixelsPerSecond - this.zoom.offset;
+    if (focused) (this.body.querySelector<HTMLElement>(focused) ?? this.root).focus({ preventScroll: true });
   }
+
+  // 켜고 끈 뒤 줄을 다시 만들어도 같은 단추에 키보드 초점을 돌려줄 선택자를 만듭니다.
+  private focusedToggle(): string {
+    const active = document.activeElement;
+    if (!active || !this.body.contains(active)) return "";
+    const row = active.closest<HTMLElement>(".v-track");
+    return `[data-track-id="${CSS.escape(row?.dataset.trackId ?? "")}"][data-track-kind="${row?.dataset.trackKind}"] .v-row-toggle`;
+  }
+
+  // 아직 응답을 받지 못한 확대까지 포함한 현재 시간 눈금 배율입니다.
+  get scale(): number { return this.zoom?.scale ?? this.state?.pixelsPerSecond ?? 80; }
+
+  // 전체 길이가 한 화면에 들어가는 시간 눈금 배율을 구합니다.
+  fitScale(): number {
+    const duration = this.state?.duration ?? 0;
+    return duration > 0 ? this.limit((this.root.clientWidth - this.header - 14) / (duration * 1.04)) : 80;
+  }
+
+  // 단추·막대·키로 확대할 때는 재생 위치를, 보이지 않으면 화면 가운데를 고정합니다.
+  zoomTo(scale: number): void {
+    const state = this.state;
+    if (!state || this.drag) return;
+    const at = this.header + this.position * state.pixelsPerSecond - this.root.scrollLeft;
+    const offset = at >= this.header && at <= this.root.clientWidth ? at : (this.header + this.root.clientWidth) / 2;
+    this.zoomAt(this.limit(scale), offset);
+  }
+
+  // 클립과 효과가 시작하거나 끝나는 시각 중 재생 위치 앞이나 뒤의 가장 가까운 곳을 찾습니다.
+  editPoint(direction: 1 | -1): number | undefined {
+    const state = this.state;
+    if (!state) return undefined;
+    const points = [0, state.duration, ...[...state.clips, ...state.effects].flatMap(item => [item.start, item.end])]
+      .filter(at => at <= state.duration && (at - this.position) * direction > .0005);
+    return points.length ? direction > 0 ? Math.min(...points) : Math.max(...points) : undefined;
+  }
+
+  // 키로 옮긴 재생 위치가 화면 밖이면 가운데로 스크롤합니다.
+  reveal(): void {
+    const x = this.position * (this.state?.pixelsPerSecond ?? 80), view = this.root.clientWidth - this.header;
+    if (x < this.root.scrollLeft || x > this.root.scrollLeft + view - 2) this.root.scrollLeft = x - view / 2;
+  }
+
+  // 시간 눈금의 배율을 호스트가 받는 범위로 제한합니다.
+  private limit(scale: number): number { return Math.max(2, Math.min(800, scale)); }
 
   // Ctrl+휠은 포인터 아래 시간을 고정한 채 시간 눈금 배율만 바꿉니다.
   private wheel = (event: WheelEvent): void => {
@@ -139,12 +193,16 @@ export class VideoTimeline {
     const state = this.state;
     if (!state || this.drag || !event.deltaY) return;
     const delta = Math.max(-300, Math.min(300, event.deltaY * (event.deltaMode === 1 ? 33 : 1)));
-    const scale = Math.max(2, Math.min(800, (this.zoom?.scale ?? state.pixelsPerSecond) * Math.exp(-delta * .0015)));
-    const offset = Math.max(this.header, event.clientX - this.root.getBoundingClientRect().left);
-    const seconds = (offset - this.header + this.root.scrollLeft) / state.pixelsPerSecond;
-    this.zoom = { scale, seconds, offset };
-    void this.applyZoom();
+    const scale = this.limit((this.zoom?.scale ?? state.pixelsPerSecond) * Math.exp(-delta * .0015));
+    this.zoomAt(scale, Math.max(this.header, event.clientX - this.root.getBoundingClientRect().left));
   };
+
+  // 화면의 한 지점에 보이던 시각을 그 자리에 둔 채 배율을 바꿉니다.
+  private zoomAt(scale: number, offset: number): void {
+    if (!this.state) return;
+    this.zoom = { scale, seconds: (offset - this.header + this.root.scrollLeft) / this.state.pixelsPerSecond, offset };
+    void this.applyZoom();
+  }
 
   // 연속 휠 입력은 진행 중인 요청이 끝난 뒤 마지막 배율만 다시 보냅니다.
   private async applyZoom(): Promise<void> {
@@ -161,14 +219,17 @@ export class VideoTimeline {
   // 시간눈금 폭에 맞는 1·2·5 단위 표시 간격을 선택합니다.
   private ruler(width: number): HTMLElement {
     const bar = node("div", "v-ruler");
-    bar.append(node("span", "v-header", "시간"));
+    const title = node("div", "v-header");
+    title.append(node("span", "", "시간"));
+    bar.append(title);
     const scale = this.state?.pixelsPerSecond ?? 80;
     const unit = 70 / scale;
     const base = 10 ** Math.floor(Math.log10(unit));
     const step = [1, 2, 5, 10].map(value => value * base).find(value => value >= unit) ?? unit;
     const count = Math.min(12000, Math.floor(width / scale / step));
     for (let i = 0; i <= count; i++) {
-      const mark = node("span", "v-tick", clock(i * step).replace(/^00:/, ""));
+      const time = clock(i * step).replace(/^00:/, "");
+      const mark = node("span", "v-tick", step >= 1 ? time.replace(/\.000$/, "") : time);
       mark.style.left = `${this.header + i * step * scale}px`;
       bar.append(mark);
     }
@@ -179,7 +240,8 @@ export class VideoTimeline {
   private row(id: string, label: string, kind: string, width: number): HTMLElement {
     const row = node("div", `v-track v-track-${kind}`);
     row.dataset.trackId = id; row.dataset.trackKind = kind; row.style.width = `${width + this.header}px`;
-    const title = node("div", "v-header", label);
+    const title = node("div", "v-header");
+    title.append(node("span", "", label));
     title.title = label;
     if (id) {
       title.draggable = kind !== "audio";
@@ -192,12 +254,21 @@ export class VideoTimeline {
     return row;
   }
 
-  // 영상과 오디오의 연결을 같은 원본 색과 선택 테두리로 나타냅니다.
-  private clip(clip: Clip, audio: boolean): HTMLElement {
+  // 줄 이름 옆의 눈·소리 단추는 지금 상태와 누르면 할 일을 모양과 이름으로 함께 알립니다.
+  private toggle(row: HTMLElement, on: boolean, icons: readonly [IconName, IconName], label: string, run: () => void): void {
+    const button = node("button", "v-row-toggle");
+    button.type = "button"; button.title = label; button.setAttribute("aria-label", label);
+    button.classList.toggle("v-off", !on);
+    button.append(icon(icons[on ? 0 : 1], 16));
+    button.addEventListener("click", run);
+    row.firstElementChild?.append(button);
+  }
+
+  // 영상 막대에는 원본 장면과 이름을, 연결된 소리 막대에는 파형을 보이고 꺼진 줄은 흐리게 합니다.
+  private clip(clip: Clip, audio: boolean, off: boolean): HTMLElement {
     const asset = this.state?.assets.find(value => value.id === clip.assetId);
     const bar = this.timeSpan(clip, false, audio);
-    const hue = parseInt(clip.assetId.slice(0, 6), 16) % 360;
-    bar.style.backgroundColor = `hsl(${hue} ${audio ? 34 : 43}% ${audio ? 31 : 37}%)`;
+    bar.classList.toggle("v-off", off);
     if (audio) {
       const wave = node("canvas", "v-wave");
       wave.setAttribute("aria-label", "원본 오디오 파형");
@@ -205,9 +276,29 @@ export class VideoTimeline {
       this.observedWaves.set(wave, { clip, width });
       this.observer.observe(wave);
       bar.append(wave);
-    } else bar.append(node("span", "", asset?.name ?? "원본 없음"));
+    } else {
+      const speed = clip.playbackSpeed ?? 1;
+      if (this.thumbnails) bar.append(this.thumbnail(this.thumbnails, clip.assetId));
+      bar.append(node("span", "", (asset?.name ?? "원본 없음") + (speed === 1 ? "" : ` · ${Math.round(speed * 100) / 100}×`)));
+    }
     bar.title = `${asset?.name ?? "원본 없음"} · ${clock(clip.start)} – ${clock(clip.end)}`;
     return bar;
+  }
+
+  // 받은 장면은 바로 넣고 아직 없으면 자리만 잡아 둔 뒤 도착할 때 채웁니다.
+  private thumbnail(thumbnails: VideoThumbnails, id: string): HTMLElement {
+    const box = node("div", "v-span-thumb");
+    // 준비된 주소만 그림으로 만들어 빈 그림 표시가 나타나지 않게 합니다.
+    const show = (url: string | undefined): void => {
+      if (!url) return;
+      const image = node("img");
+      image.alt = ""; image.draggable = false; image.src = url;
+      box.replaceChildren(image);
+    };
+    const ready = thumbnails.get(id);
+    if (ready) show(ready);
+    else void thumbnails.load(id).then(url => { if (box.isConnected) show(url); });
+    return box;
   }
 
   // 표본 집계는 호스트에 맡기고 반환된 최소·최대 열만 그립니다.
@@ -225,7 +316,7 @@ export class VideoTimeline {
       canvas.width = width; canvas.height = 22;
       const context = canvas.getContext("2d");
       if (!context) return;
-      context.strokeStyle = "rgba(236,245,255,.75)";
+      context.strokeStyle = "#d6efe6";
       context.beginPath();
       for (let index = 0; index < wave.bins.length; index++) {
         const x = index * width / wave.bins.length + .5;
@@ -255,7 +346,7 @@ export class VideoTimeline {
   // 재생 위치와 프레임 표시를 독립적으로 갱신합니다.
   setPosition(position: number): void {
     this.position = position;
-    this.playhead.style.left = `${this.header + position * (this.state?.pixelsPerSecond ?? 80)}px`;
+    this.playhead.style.left = this.mark.style.left = `${this.header + position * (this.state?.pixelsPerSecond ?? 80)}px`;
   }
 
   // 시간 눈금 아래 띠에 편집본 전체 길이를 회색으로 깔고 가렌더가 끝난 구간만 녹색으로 덮습니다.
@@ -357,7 +448,7 @@ export class VideoTimeline {
     else if (!drag.item) this.actions.seek(Math.min(state.duration, this.snapAt(at, undefined, false)), false);
     else if (drag.moved && drag.element) {
       if (drag.trim) {
-        drag.element.style.outlineWidth = "2px";
+        drag.element.classList.add("v-trimming");
         if (!drag.effect) {
           const clip = drag.item as Clip;
           const end = drag.trim === "end";
@@ -499,11 +590,13 @@ export class VideoTimeline {
 
   // 텍스트 막대와 효과 라벨에 서로 다른 더블 클릭 동작을 연결합니다.
   private doubleClick = (event: MouseEvent): void => {
-    if (!(event.target instanceof HTMLElement) || !this.state) return;
-    const span = event.target.closest<HTMLElement>(".v-span[data-effect='true']");
+    // 누르는 동안 포인터를 고정한 막대의 입력은 타임라인 전체로 전달되므로 실제로 눌린 요소를 다시 찾습니다.
+    const target = event.target === this.root ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
+    if (!(target instanceof Element) || !this.state) return;
+    const span = target.closest<HTMLElement>(".v-span[data-effect='true']");
     const effect = this.state.effects.find(item => item.id === span?.dataset.id);
     if (effect && effectKind(effect) === "Text") this.actions.textEffect(effect.id);
-    const row = event.target.closest<HTMLElement>(".v-header")?.closest<HTMLElement>(".v-track-effect");
+    const row = target.closest<HTMLElement>(".v-header")?.closest<HTMLElement>(".v-track-effect");
     const id = row?.dataset.trackId;
     if (id) {
       if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);

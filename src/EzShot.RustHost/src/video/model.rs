@@ -214,6 +214,9 @@ pub(super) struct Track {
     pub name: String,
     #[serde(default)]
     pub is_muted: bool,
+    // 끄면 소리는 그대로 두고 화면에서만 뺍니다. 값이 없는 이전 편집본은 켜진 것으로 읽습니다.
+    #[serde(default = "yes")]
+    pub is_visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -480,6 +483,7 @@ impl Project {
                 id: track,
                 name: "영상 1".into(),
                 is_muted: false,
+                is_visible: true,
             }];
             self.placements.clear();
             for (clip, start) in self.clips.iter_mut().zip(starts) {
@@ -578,6 +582,14 @@ impl Project {
             "영상 길이 계산",
         )?;
         Ok(duration)
+    }
+
+    // 영상 트랙이 화면에 표시되는지 확인합니다.
+    pub fn track_visible(&self, id: Uuid) -> bool {
+        self.tracks
+            .iter()
+            .find(|track| track.id == id)
+            .is_none_or(|track| track.is_visible)
     }
 
     // 현재 프레임과 합성 레이어 순서에서 활성 요소의 인덱스를 얻습니다.

@@ -1,19 +1,34 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { dragImageNumber, imageTextKey, imageToolKey } from "../../src/EzShot.Desktop/src/image-editor-controls.ts";
-import { parseImageFrame } from "../../src/EzShot.Desktop/src/image-editor-frame.ts";
-import { imageEditorView } from "../../src/EzShot.Desktop/src/image-editor-view.ts";
 
-test("제목 아래 명령·도구·편집 화면·최근 캡처와 출력 순서를 유지한다", () => {
-  const choices = ["ie-command", "ie-groups", "ie-options", "ie-surface", "ie-effects", "ie-zoom", "최근 캡처", "파일 저장", "닫기"];
+// 화면 코드는 확장자 없이 서로를 불러오므로 Node에서도 같은 TypeScript 파일을 찾게 합니다.
+registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith(".") && !/\.\w+$/.test(specifier) ? specifier + ".ts" : specifier, context) });
+const source = "../../src/EzShot.Desktop/src/";
+const { dragImageNumber, imageTextKey } = await import(source + "image-editor-controls.ts");
+const { parseImageFrame } = await import(source + "image-editor-frame.ts");
+const { imageEditorView } = await import(source + "image-editor-view.ts");
+const { findShortcuts, shortcutTitle, ShortcutTools } = await import(source + "shortcuts.ts");
+
+test("명령·왼쪽 도구·속성·편집 화면·최근 캡처·효과·배율 순서를 유지한다", () => {
+  const view = imageEditorView();
+  const choices = ["ie-command", "copyAll", '"save"', "eu-tools", "ie-options", "ie-surface", "ie-side", "ie-panel-history", "ie-panel-effects", "ie-footer", "ie-zoom"];
   let offset = 0;
   for (const name of choices) {
-    const next = imageEditorView.indexOf(name, offset);
+    const next = view.indexOf(name, offset);
     assert.ok(next >= offset, name);
     offset = next + name.length;
   }
-  assert.match(imageEditorView, /aria-multiselectable="true"/);
-  assert.match(imageEditorView, /role="status"/);
+  assert.match(view, /class="eu-tools"[^>]*aria-orientation="vertical"/);
+  assert.match(view, /role="status"/);
+});
+
+test("단추 설명은 단축키 표와 같은 키를 보인다", () => {
+  const view = imageEditorView();
+  for (const id of ["undo", "redo", "help", "copyAll", "save", "duplicate", "forward", "backward", "list.copy", "list.save", "list.delete", "zoomOut", "fit", "actual"]) {
+    const [tag] = view.slice(view.indexOf(`data-action="${id}"`)).split(">");
+    assert.ok(tag.includes(`title="${shortcutTitle("image", id)}"`), `${id}: ${tag}`);
+  }
 });
 
 // 텍스트 조합을 보존하면서 지우개 E를 기존 도구 단축키에 함께 연결합니다.
@@ -22,10 +37,11 @@ test("한글 조합 Enter와 Shift+Enter는 확정하지 않고 원래 도구 �
   assert.equal(imageTextKey("Enter", true, false), null);
   assert.equal(imageTextKey("Enter", false, false), "apply");
   assert.equal(imageTextKey("Escape", false, false), "cancel");
-  assert.equal(imageToolKey("M"), "MarqueeSelection");
-  assert.equal(imageToolKey("L"), "LassoSelection");
-  assert.equal(imageToolKey("G"), "BucketFill");
-  assert.equal(imageToolKey("E"), "Eraser");
+  const tools = new ShortcutTools("image");
+  for (const [key, id] of [["m", "MarqueeSelection"], ["l", "LassoSelection"], ["g", "BucketFill"], ["e", "Eraser"]]) {
+    const [item] = findShortcuts("image", { key, code: "Key" + key.toUpperCase(), ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }, "canvas");
+    assert.equal(tools.pick(item), id);
+  }
 });
 
 test("숫자 끌기는 6 DIP 이후 첫 이동 축을 고정하고 원래 단계만 사용한다", () => {

@@ -68,6 +68,7 @@ impl ImageBackend {
         cancel.check()?;
         match method {
             "image.catalog" => return Ok(HostResponse::json(catalog().clone())),
+            "image.fonts" => return Ok(HostResponse::json(json!(self.graphics()?.families()?))),
             "image.preferences.get" => return Ok(HostResponse::json(self.preferences()?)),
             "image.preferences.save" => {
                 return Ok(HostResponse::json(self.remember_preferences(args, cancel)?));
@@ -145,6 +146,7 @@ impl ImageBackend {
             }
             "image.tool" => document.select_tool(string(args, "tool", 48)?, cancel)?,
             "image.option" => document.option(string(args, "key", 128)?, &args["value"])?,
+            "image.option.interaction" if flag(args, "cancel") => document.cancel_options(),
             "image.option.interaction" => document.option_interaction(flag(args, "begin")),
             "image.zoom" => document.zoom(
                 args["zoom"]
@@ -157,7 +159,7 @@ impl ImageBackend {
             }
             "image.command" => document.command(string(args, "action", 48)?, cancel)?,
             "image.text" => document.accept_text(args)?,
-            "image.nudge" => document.nudge(point(args)?, cancel)?,
+            "image.nudge" => document.nudge(point(args)?, flag(args, "repeat"), cancel)?,
             "image.expand" => document.expand(margins(args)?, cancel)?,
             "image.drop.preview" => {
                 return Ok(HostResponse::json(document.drop_preview(args)?));
@@ -418,10 +420,10 @@ impl ImageBackend {
         Ok(())
     }
 
-    // 앞쪽 최신의 원래 기록 순서로 화면에서 필요한 이름과 날짜만 보냅니다.
+    // 앞쪽 최신의 원래 기록 순서로 화면에서 필요한 이름과 지역 시각만 보냅니다.
     fn history(&self) -> HostResult<Value> {
         Ok(Value::Array(lock(&self.shared.history)?.iter().map(|item|json!({
-            "id":item.id,"title":item.capture_mode,"date":item.captured_at.get(..19).unwrap_or(&item.captured_at).replace('T'," "),
+            "id":item.id,"title":item.capture_mode,"date":transfer::date(item),
             "edited":item.edited_png.is_some(),"originalIsEmptyCanvas":item.original_is_empty_canvas
         })).collect()))
     }

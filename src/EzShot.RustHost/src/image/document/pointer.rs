@@ -61,6 +61,7 @@ impl Document {
         if self.inline.is_some() {
             return Ok(());
         }
+        self.nudged = None;
         if let Some(transform) = &mut self.transform {
             transform.drag = hit_grip(transform.bounds, transform.angle, self.zoom, at, true)
                 .map(|grip| (grip, at, transform.bounds, transform.angle));
@@ -119,12 +120,17 @@ impl Document {
                 }
             });
             if let Some((index, grip)) = picked {
-                let shape = self.scene.shapes[index].clone();
+                let mut shape = self.scene.shapes[index].clone();
                 self.selected = Some(index);
                 let movement =
                     (shape.tool == "Image" && matches!(grip, Grip::Move)).then(ImageMove::default);
+                // Alt를 누른 채 본문을 끌면 원래 개체는 두고 복제본을 옮깁니다.
+                let copy = alt && self.tool == "Select" && matches!(grip, Grip::Move);
+                if copy {
+                    shape.id = self.next_id();
+                }
                 self.draft = Some(Draft::Edit {
-                    index,
+                    index: (!copy).then_some(index),
                     origin: shape.clone(),
                     shape,
                     pressed: at,
@@ -276,11 +282,16 @@ impl Document {
                 movement,
                 ..
             } => {
+                // 누르기만 한 손떨림으로 옮겨지거나 크기가 바뀌거나 복제되지 않게 합니다.
+                let near = ((at.x - pressed.x).abs() + (at.y - pressed.y).abs()) * self.zoom < 6.;
+                let started = movement.as_ref().map_or(
+                    shape.bounds() != origin.bounds() || shape.rotation != origin.rotation,
+                    |movement| movement.active,
+                );
+                if near && !started {
+                    return Ok(());
+                }
                 if let Some(movement) = movement {
-                    let travel = (at.x - pressed.x).abs() + (at.y - pressed.y).abs();
-                    if !movement.active && travel * self.zoom < 6. {
-                        return Ok(());
-                    }
                     movement.active = true;
                 }
                 let (mut bounds, angle) = geometry(
@@ -372,11 +383,18 @@ impl Document {
                 }
                 let mut scene = self.scene.clone();
                 let photo = shape.tool == "Image";
-                scene.shapes[index] = shape;
+                let copied = index.is_none();
+                match index {
+                    Some(index) => scene.shapes[index] = shape,
+                    None => scene.shapes.push(shape),
+                }
                 if photo {
                     self.fit_composition(&mut scene, cancel)?;
                 }
                 self.install(scene);
+                if copied {
+                    self.selected = Some(self.scene.shapes.len() - 1);
+                }
             }
         }
         Ok(())
@@ -423,21 +441,21 @@ impl Document {
             return Ok(());
         }
         input.text = text;
-        if input.tool == "Text" {
-            input.fit_text(&self.graphics)?;
-        } else if replace.is_none() {
+        if input.tool == "SpeechBalloon" && replace.is_none() {
             let width = number(args, "width", 120.).clamp(1., self.scene.base.width as f64) as f32;
             let height =
                 number(args, "height", 36.).clamp(1., self.scene.base.height as f64) as f32;
             input.to = Point::new(input.from.x + width, input.from.y + height);
         }
+        input.fit_text(&self.graphics)?;
         let mut scene = self.scene.clone();
-        if let Some(index) = replace {
-            if let Some(old) = scene.shapes.get_mut(index) {
-                *old = input;
+        match replace.filter(|index| *index < scene.shapes.len()) {
+            // 글을 모두 지운 텍스트는 보이지 않는 항목으로 남기지 않습니다.
+            Some(index) if input.tool == "Text" && input.text.is_empty() => {
+                scene.shapes.remove(index);
             }
-        } else {
-            scene.shapes.push(input);
+            Some(index) => scene.shapes[index] = input,
+            None => scene.shapes.push(input),
         }
         self.install(scene);
         self.selected = None;
@@ -547,7 +565,10 @@ fn geometry(
             (bounds, next.rem_euclid(360.))
         }
         Grip::Corner(index) => {
+            // 손잡이를 조금 벗어난 곳을 잡아도 가장자리가 튀지 않게 움직인 거리만 더합니다.
+            let from = rotate(start, center, -angle);
             let p = rotate(to, center, -angle);
+            let (x, y) = (p.x - from.x, p.y - from.y);
             let (left, right, top, bottom) = (
                 matches!(index, 0 | 6 | 7),
                 matches!(index, 2 | 3 | 4),
@@ -556,16 +577,16 @@ fn geometry(
             );
             let mut rect = bounds;
             if left {
-                rect.left = p.x.min(bounds.right - 1.);
+                rect.left = (bounds.left + x).min(bounds.right - 1.);
             }
             if right {
-                rect.right = p.x.max(bounds.left + 1.);
+                rect.right = (bounds.right + x).max(bounds.left + 1.);
             }
             if top {
-                rect.top = p.y.min(bounds.bottom - 1.);
+                rect.top = (bounds.top + y).min(bounds.bottom - 1.);
             }
             if bottom {
-                rect.bottom = p.y.max(bounds.top + 1.);
+                rect.bottom = (bounds.bottom + y).max(bounds.top + 1.);
             }
             if alt {
                 if left {

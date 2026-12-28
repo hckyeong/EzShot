@@ -309,7 +309,7 @@ impl Surface {
         canvas.into_bitmap()
     }
 
-    // 광채의 원본 알파에 고정 색을 채우고 같은 스키아 가우시안으로 외곽을 흐립니다.
+    // 원본 알파에 고정 색을 채우고 흐림 값이 있으면 같은 스키아 가우시안으로 외곽을 흐립니다.
     pub(crate) fn draw_color_blur(
         &mut self,
         bitmap: &Bitmap,
@@ -323,11 +323,17 @@ impl Surface {
             s.sk_colorfilter_unref,
             "Skia 광채 색",
         )?;
-        let filter = Handle::new(
-            unsafe { (s.sk_imagefilter_new_blur)(sigma, sigma, 3, std::ptr::null_mut(), null()) },
-            s.sk_imagefilter_unref,
-            "Skia 광채 흐림",
-        )?;
+        let filter = if sigma > 0. {
+            Some(Handle::new(
+                unsafe {
+                    (s.sk_imagefilter_new_blur)(sigma, sigma, 3, std::ptr::null_mut(), null())
+                },
+                s.sk_imagefilter_unref,
+                "Skia 광채 흐림",
+            )?)
+        } else {
+            None
+        };
         self.draw_filtered_image(
             bitmap,
             bitmap.bounds(),
@@ -336,7 +342,9 @@ impl Surface {
             4,
             3,
             color.ptr,
-            filter.ptr,
+            filter
+                .as_ref()
+                .map_or(std::ptr::null_mut(), |filter| filter.ptr),
         )
     }
 

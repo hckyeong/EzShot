@@ -70,6 +70,7 @@ export function imageNumber(
       if (cancel) set(oldValue);
       input.classList.remove("ie-dragging");
       end();
+      input.blur();
     }
   };
 
@@ -114,6 +115,9 @@ export function imageNumber(
     window.addEventListener("keydown", cancelKey, true);
   });
 
+  // 막대처럼 옆의 입력이 바꾼 숫자를 확정된 값으로 받아 그대로 나가거나 되돌릴 때 값이 달라지지 않게 합니다.
+  input.addEventListener("focus", () => { if (Number.isFinite(Number(input.value))) committed = Number(input.value); });
+
   // 키보드에서 Enter는 직접 값을 적용하고 화살표는 원래 단계를 사용합니다.
   input.addEventListener("keydown", event => {
     if (event.isComposing) return;
@@ -154,15 +158,4 @@ export function imageTextKey(key: string, shift: boolean, composing: boolean): "
   if (composing) return null;
   if (key === "Escape") return "cancel";
   return key === "Enter" && !shift ? "apply" : null;
-}
-
-// 영역·채우기·지우개 단축키를 고정된 이미지 도구 식별자로 변환합니다.
-export function imageToolKey(key: string): string | null {
-  switch (key.toLowerCase()) {
-    case "m": return "MarqueeSelection";
-    case "l": return "LassoSelection";
-    case "g": return "BucketFill";
-    case "e": return "Eraser";
-    default: return null;
-  }
 }

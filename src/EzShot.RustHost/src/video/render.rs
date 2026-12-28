@@ -196,6 +196,9 @@ impl Scene {
                 }
                 continue;
             }
+            if !project.track_visible(*id) {
+                continue;
+            }
             for clip in normalized.iter().filter(|c| c.track_id == *id) {
                 let speed = project.settings.playback_speed;
                 let start = profile.time(0, clip.at(0, speed, 0)?.ticks)?;

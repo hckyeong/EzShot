@@ -52,7 +52,10 @@ impl Document {
         let super::Draft::Edit { index, shape, .. } = self.draft.as_ref()? else { return None; };
         if shape.tool != "Image" { return None; }
         let mut next = self.scene.clone();
-        next.shapes[*index] = shape.clone();
+        match index {
+            Some(index) => next.shapes[*index] = shape.clone(),
+            None => next.shapes.push(shape.clone()),
+        }
         Some(composition_bounds(&next))
     }
 
@@ -73,6 +76,9 @@ impl Document {
                     let previous = HistoryEntry {
                         scene: std::mem::replace(&mut self.scene, next.scene),
                         selected: self.selected,
+                        number: next
+                            .number
+                            .map(|number| std::mem::replace(&mut self.next_number, number)),
                     };
                     self.selected = next.selected;
                     if action == "undo" {
@@ -87,25 +93,48 @@ impl Document {
                 self.cancel_draft();
                 self.polygon.clear();
                 self.transform = None;
+                if self.has_changes() {
+                    self.install(Scene {
+                        base: self.original.clone(),
+                        source_bounds: self.original.bounds(),
+                        origin: Point::default(),
+                        shapes: Vec::new(),
+                    });
+                    let number = std::mem::replace(&mut self.next_number, 1);
+                    if let Some(entry) = self.undo.back_mut() {
+                        entry.number = Some(number);
+                    }
+                    self.cleared = Some(self.undo.len());
+                }
                 self.selected = None;
-                self.undo.clear();
-                self.redo.clear();
-                self.restored = false;
-                self.next_number = 1;
-                self.scene = Scene {
-                    base: self.original.clone(),
-                    source_bounds: self.original.bounds(),
-                    shapes: Vec::new(),
-                };
-                self.changed();
             }
             "cancel" => {
                 self.cancel_draft();
                 self.polygon.clear();
                 self.transform = None;
             }
+            "selectAll" => {
+                self.commit_pixels(false, cancel)?;
+                self.cancel_draft();
+                self.selected = None;
+                if !matches!(
+                    self.tool.as_str(),
+                    "Select" | "MarqueeSelection" | "LassoSelection" | "BucketFill"
+                ) {
+                    self.tool = "Select".into();
+                }
+                let area = self.scene.base.bounds();
+                self.polygon = vec![
+                    Point::new(area.left, area.top),
+                    Point::new(area.right, area.top),
+                    Point::new(area.right, area.bottom),
+                    Point::new(area.left, area.bottom),
+                ];
+            }
             "deselect" => {
                 self.selected = None;
+                self.transform = None;
+                self.polygon.clear();
                 self.revision += 1;
             }
             "duplicate" => {
@@ -134,8 +163,8 @@ impl Document {
             }
             "Crop" | "CutOut" | "Rotate" | "Flip" | "Resize" | "CanvasSize" | "AutoCrop" => {
                 self.finish_interaction(cancel)?;
-                let output = self.transform_bitmap(action, cancel)?;
-                self.flatten(output);
+                let (output, shift) = self.transform_bitmap(action, cancel)?;
+                self.flatten(output, shift);
             }
             _ => return Err("알 수 없는 이미지 편집 명령입니다.".into()),
         }
@@ -143,7 +172,8 @@ impl Document {
     }
 
     // 픽셀이나 사진이 움직이면 원본 좌표와 기존 캔버스 맞춤 경계를 유지합니다.
-    pub fn nudge(&mut self, delta: Point, cancel: &Cancellation) -> HostResult<()> {
+    // 키를 누르고 있는 동안의 이동은 첫 이동과 같은 실행 취소 단계로 합칩니다.
+    pub fn nudge(&mut self, delta: Point, repeat: bool, cancel: &Cancellation) -> HostResult<()> {
         if let Some(transform) = &mut self.transform {
             transform.bounds = transform.bounds.offset(delta.x, delta.y);
             self.revision += 1;
@@ -157,7 +187,13 @@ impl Document {
             if shape.tool == "Image" {
                 self.fit_composition(&mut next, cancel)?;
             }
-            self.install(next);
+            if repeat && self.nudged == Some((self.content_version, index)) {
+                self.scene = next;
+                self.changed();
+            } else {
+                self.install(next);
+            }
+            self.nudged = Some((self.content_version, index));
         }
         Ok(())
     }
@@ -203,7 +239,7 @@ impl Document {
             surface.erase_polygon(&self.polygon)?;
             cancel.check()?;
             self.polygon.clear();
-            self.flatten(surface.into_bitmap()?);
+            self.flatten(surface.into_bitmap()?, Point::default());
             return Ok(());
         }
         if let Some(index) = self.selected {
@@ -308,6 +344,7 @@ impl Document {
         if !next.source_bounds.empty() {
             next.source_bounds = next.source_bounds.offset(-left, -top);
         }
+        next.origin = Point::new(next.origin.x - left, next.origin.y - top);
         Ok(())
     }
 
@@ -375,7 +412,10 @@ impl Document {
             return Err(format!("채우기에 실패했습니다. ({status})"));
         }
         if changed > 0 {
-            self.flatten(Bitmap::new(bitmap.width, bitmap.height, pixels)?);
+            self.flatten(
+                Bitmap::new(bitmap.width, bitmap.height, pixels)?,
+                Point::default(),
+            );
         }
         Ok(())
     }
@@ -505,7 +545,7 @@ impl Document {
         cancel.check()?;
         self.transform = None;
         self.polygon.clear();
-        self.flatten(output);
+        self.flatten(output, Point::default());
         Ok(())
     }
 
@@ -517,7 +557,7 @@ impl Document {
         self.finish_interaction(cancel)?;
         let bitmap = self.bitmap(cancel)?;
         let output = self.padding(&bitmap, margins, 0)?;
-        self.flatten(output);
+        self.flatten(output, Point::new(margins[0] as f32, margins[1] as f32));
         Ok(())
     }
 
@@ -533,30 +573,35 @@ impl Document {
             self.finish_interaction(cancel)?;
         }
         let output = if id.is_empty() {
-            self.transform_bitmap(&self.tool.clone(), cancel)?
+            self.transform_bitmap(&self.tool.clone(), cancel)?.0
         } else {
             let bitmap = self.bitmap(cancel)?;
             effects::apply(&self.graphics, &bitmap, id, values, cancel)?
         };
         if apply {
-            self.flatten(output.clone());
+            self.flatten(output.clone(), Point::default());
             self.select_tool("Select", cancel)?;
         }
         Ok(output)
     }
 
-    // 기존 변형 명령을 실제 캔버스의 배경 또는 픽셀 계산에 연결합니다.
-    fn transform_bitmap(&mut self, action: &str, cancel: &Cancellation) -> HostResult<Bitmap> {
+    // 기존 변형 명령을 실제 캔버스의 배경 또는 픽셀 계산에 연결하고, 잘라 낸 만큼 그림이 옮겨진 거리를 함께 돌려줍니다.
+    fn transform_bitmap(
+        &mut self,
+        action: &str,
+        cancel: &Cancellation,
+    ) -> HostResult<(Bitmap, Point)> {
         let image = self.bitmap(cancel)?;
         let options = &self.options;
         let w = image.width;
         let h = image.height;
-        match action {
-            "Crop" => scene::crop(
-                &image,
-                self.region.ok_or("자르기 영역을 선택하세요.")?,
-                cancel,
-            ),
+        let mut shift = Point::default();
+        let output = match action {
+            "Crop" => {
+                let region = self.region.ok_or("자르기 영역을 선택하세요.")?;
+                shift = Point::new(-region.left.floor().max(0.), -region.top.floor().max(0.));
+                scene::crop(&image, region, cancel)
+            }
             "CutOut" => cut(
                 &image,
                 self.region.ok_or("제거 영역을 선택하세요.")?,
@@ -601,7 +646,10 @@ impl Document {
             "AutoCrop" => {
                 let bounds = auto_crop(&image, number(options, "AutoCrop.tolerance", 10.), cancel)?;
                 match bounds {
-                    Some(bounds) => scene::crop(&image, bounds, cancel),
+                    Some(bounds) => {
+                        shift = Point::new(-bounds.left, -bounds.top);
+                        scene::crop(&image, bounds, cancel)
+                    }
                     None => Bitmap::new(1, 1, vec![0; 4]),
                 }
             }
@@ -624,13 +672,16 @@ impl Document {
                 cancel,
             ),
             _ => Err("현재 이미지에 적용할 효과를 선택하세요.".into()),
-        }
+        }?;
+        Ok((output, shift))
     }
 
-    // 합성한 전체 결과가 새 원본 편집면이 되며 복원용 원본은 공유 상태로 남습니다.
-    fn flatten(&mut self, bitmap: Bitmap) {
+    // 합성한 전체 결과가 새 원본 편집면이 되며 복원용 원본은 공유 상태로 남습니다. shift는 기존 그림이 새 캔버스에서 옮겨진 거리입니다.
+    fn flatten(&mut self, bitmap: Bitmap, shift: Point) {
+        let origin = self.scene.origin;
         let scene = Scene {
             source_bounds: bitmap.bounds(),
+            origin: Point::new(origin.x + shift.x, origin.y + shift.y),
             base: bitmap,
             shapes: Vec::new(),
         };

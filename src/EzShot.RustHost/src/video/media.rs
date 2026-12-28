@@ -68,6 +68,10 @@ impl Engine {
                 super::inspection::trim(self, workspace, args, cancel)
             }),
             "video.cache" => self.cache_status(args),
+            "video.fonts" => self
+                .graphics()
+                .and_then(|graphics| graphics.families())
+                .map(|names| HostResponse::json(json!(names))),
             "video.thumbnail" => super::inspection::thumbnail(&self.disk, workspace, args, cancel),
             "video.waveform" => super::sound::waveform(&self.root, workspace, args, cancel),
             "video.prepareAudio" => self.prepare_audio(workspace, cancel),
@@ -473,6 +477,10 @@ fn same_pixels(a: &Project, b: &Project) -> bool {
         && a.settings == b.settings
         && a.background_color == b.background_color
         && a.retained_canvas_bounds == b.retained_canvas_bounds
+        && a.tracks
+            .iter()
+            .map(|t| (t.id, t.is_visible))
+            .eq(b.tracks.iter().map(|t| (t.id, t.is_visible)))
         && a.clips == b.clips
         && a.placements == b.placements
         && a.effects == b.effects

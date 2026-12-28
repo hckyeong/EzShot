@@ -1,7 +1,7 @@
 use super::{Document, Draft};
 use crate::image::{
     input::{choice, number},
-    scene::{self, Scene, Shape},
+    scene::{self, Scene},
     skia::{Bitmap, Graphics, Point, Rect, Surface},
 };
 use crate::protocol::{Cancellation, HostResult};
@@ -71,7 +71,7 @@ impl EraserDraft {
             cancel.check()?;
             let shape = &self.scene.shapes[index];
             let photo = shape.tool == "Image";
-            if photo && !self.background || raster_bounds(shape, canvas).intersect(sweep).empty() {
+            if photo && !self.background || shape.extent(canvas).intersect(sweep).empty() {
                 index += 1;
                 continue;
             }
@@ -89,7 +89,7 @@ impl EraserDraft {
                 continue;
             }
             if !self.cached.contains_key(&id) {
-                let raster = rasterize(graphics, &self.scene.base, shape, cancel)?;
+                let raster = rasterize(graphics, &self.scene, index, cancel)?;
                 self.cached.insert(id, raster);
             }
             let raster = self.cached.get_mut(&id).ok_or("지우개 판정 픽셀이 없습니다.")?;
@@ -120,27 +120,31 @@ impl EraserDraft {
     }
 }
 
-// 사진의 테두리 여백은 늘리지 않고 전역 효과는 전체 캔버스를 판정 범위로 사용합니다.
-fn raster_bounds(shape: &Shape, canvas: Rect) -> Rect {
-    let rect = if shape.rasterized || matches!(shape.tool.as_str(), "Image" | "Raster") {
-        scene::rotate_bounds(shape.bounds(), shape.rotation)
-    } else if shape.tool == "Spotlight" {
-        canvas
-    } else {
-        shape.visual()
-    };
-    Rect::new(rect.left.floor(), rect.top.floor(), rect.right.ceil(), rect.bottom.ceil())
-}
-
 // 도형의 실제 렌더 픽셀을 한 번 보관해 빈 사각 경계에서 획이 삭제되지 않게 합니다.
-fn rasterize(graphics: &Arc<Graphics>, base: &Bitmap, shape: &Shape, cancel: &Cancellation) -> HostResult<Raster> {
-    let bounds = raster_bounds(shape, base.bounds());
+fn rasterize(
+    graphics: &Arc<Graphics>,
+    scene: &Scene,
+    index: usize,
+    cancel: &Cancellation,
+) -> HostResult<Raster> {
+    let shape = &scene.shapes[index];
+    let canvas = scene.base.bounds();
+    let bounds = shape.extent(canvas);
     if bounds.empty() || bounds.width() > 32768. || bounds.height() > 32768. {
         return Err("지우개 대상의 크기가 올바르지 않습니다.".into());
     }
+    // 가리기 도구의 픽셀은 확정 결과처럼 바로 아래까지 합성한 그림에서 만듭니다.
+    let (below, _) = scene.around(Some(index), shape);
+    let region = scene::reach(&below, bounds.intersect(canvas), canvas);
+    let patch = if shape.samples() && !region.empty() {
+        let surface = scene::compose(graphics, &scene.base, region, below, cancel)?;
+        scene::sample(&surface, region, canvas, shape, cancel)?
+    } else {
+        None
+    };
     let mut surface = Surface::bgra(graphics.clone(), bounds.width() as u32, bounds.height() as u32, None)?;
     surface.transform(Point::new(-bounds.left, -bounds.top), Point::default(), 0., Point::new(1., 1.),
-        |target| scene::draw(target, base, shape, cancel))?;
+        |target| scene::draw(target, canvas, shape, patch.as_ref()))?;
     Ok(Raster { bounds, bitmap: surface.into_bitmap()? })
 }
 

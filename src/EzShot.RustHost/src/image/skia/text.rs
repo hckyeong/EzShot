@@ -5,6 +5,7 @@ use super::{
 };
 use crate::protocol::HostResult;
 use std::{
+    collections::BTreeSet,
     ffi::{CStr, CString},
     ptr::{null, null_mut},
     sync::Arc,
@@ -66,6 +67,39 @@ struct Layout {
     height: f32,
     baseline: f32,
     step: f32,
+}
+
+impl Graphics {
+    // 텍스트 도구에서 고를 수 있도록 설치된 글꼴 이름을 Windows 표시 언어로 읽습니다.
+    pub(crate) fn families(&self) -> HostResult<Vec<String>> {
+        let s = &self.sk;
+        let manager = Handle::new(
+            unsafe { (s.sk_fontmgr_ref_default)() },
+            s.sk_fontmgr_unref,
+            "시스템 글꼴 관리자",
+        )?;
+        let mut names = BTreeSet::new();
+        for index in 0..unsafe { (s.sk_fontmgr_count_families)(manager.ptr) } {
+            let name = Handle::new(
+                unsafe { (s.sk_string_new_empty)() },
+                s.sk_string_destructor,
+                "글꼴 이름",
+            )?;
+            let text = unsafe {
+                (s.sk_fontmgr_get_family_name)(manager.ptr, index, name.ptr);
+                (s.sk_string_get_c_str)(name.ptr)
+            };
+            if !text.is_null() {
+                names.insert(
+                    unsafe { CStr::from_ptr(text) }
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+        names.remove("");
+        Ok(names.into_iter().collect())
+    }
 }
 
 struct FontSet<'a> {

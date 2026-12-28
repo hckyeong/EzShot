@@ -316,6 +316,8 @@ async fn open_editor_kind(
         .inner_size(1150.0, 760.0)
         .min_inner_size(720.0, 470.0)
         .decorations(false)
+        // F5·Ctrl+R 같은 브라우저 기본 키가 편집 화면을 새로 고치지 않게 하고 입력은 화면에 그대로 전달합니다.
+        .browser_accelerator_keys(false)
         .visible(false)
         .build();
     let opened = match opened {

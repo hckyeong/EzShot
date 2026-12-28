@@ -341,6 +341,9 @@ impl Snapshot {
                 }
                 continue;
             }
+            if !project.track_visible(*id) {
+                continue;
+            }
             for clip in normalized.iter().filter(|clip| clip.track_id == *id) {
                 let start = profile.time(0, clip.at(0, speed, 0)?.ticks)?;
                 let end = profile.time(0, clip.at(1, speed, 0)?.ticks)?;

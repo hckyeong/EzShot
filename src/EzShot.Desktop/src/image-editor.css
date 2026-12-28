@@ -1,139 +1,64 @@
+/* 이미지 편집 창의 배치입니다. 색과 단추의 기본 모양은 editor-ui.css가 정합니다. */
 .ie-root {
-  --ie-background: #202020;
-  --ie-panel: #282828;
-  --ie-control: #303030;
-  --ie-border: #484848;
-  --ie-muted: #a1a1aa;
-  --ie-accent: #38bdf8;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  background: var(--ie-background);
-  color: #f4f4f5;
-  font: 14px/1.4 "Noto Sans", "Segoe UI", "Malgun Gothic", sans-serif;
-  color-scheme: dark;
-  overflow: hidden;
-  outline: none;
+  position: relative; display: grid; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden;
+  grid-template:
+    "command command command" 46px
+    "tools options options" 44px
+    "tools work side" minmax(0, 1fr)
+    "status status status" 30px / 58px minmax(0, 1fr) 236px;
 }
-.ie-root *, .ie-root *::before, .ie-root *::after { box-sizing: border-box; }
-.ie-root [hidden] { display: none !important; }
-.ie-root button, .ie-root input, .ie-root select, .ie-root textarea { font: inherit; color: inherit; }
-.ie-root button, .ie-root input:not([type=range]):not([type=checkbox]), .ie-root select, .ie-root textarea {
-  background: var(--ie-control);
-  border: 1px solid var(--ie-border);
-  border-radius: 4px;
+.ie-root .eu-button.ie-narrow { display: none; }
+
+/* 위쪽 명령 줄 */
+.ie-command { grid-area: command; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 12px; border-bottom: 1px solid var(--eu-line); }
+.ie-command .eu-divider { margin: 0 7px; }
+
+/* 왼쪽 도구 줄은 비슷한 도구를 한 칸에 묶고 칸 모서리의 화살표로 나머지를 펼칩니다. */
+.ie-slot { position: relative; flex: 0 1 45px; display: flex; min-height: 26px; }
+.ie-root .ie-slot > .eu-tool { flex: 1; min-height: 0; }
+.ie-root .ie-more { position: absolute; top: 0; right: 0; width: 15px; min-width: 0; height: 24px; min-height: 0; padding: 0; color: var(--eu-muted); }
+.ie-more > .eu-icon { width: 12px; height: 12px; transform: rotate(-90deg); }
+@container eu-tools (max-height: 586px) {
+  .ie-slot { flex-basis: 34px; }
+  .ie-root .eu-tool > span { display: none; }
+  .ie-root .ie-more { height: 100%; }
 }
-.ie-root button { min-height: 32px; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
-.ie-root button:hover:not(:disabled), .ie-root select:hover:not(:disabled) { background-color: #3a3a3a; }
-.ie-root button:active:not(:disabled) { background-color: #454545; }
-.ie-root button:disabled, .ie-root input:disabled, .ie-root select:disabled { cursor: default; opacity: .5; }
-.ie-root button:focus-visible, .ie-root input:focus-visible, .ie-root select:focus-visible, .ie-root textarea:focus-visible {
-  outline: 2px solid var(--ie-accent);
-  outline-offset: -2px;
-}
-.ie-root input:not([type=range]):not([type=checkbox]), .ie-root select { min-height: 32px; padding: 4px 8px; }
-.ie-root input[type=range], .ie-root input[type=checkbox] { accent-color: var(--ie-accent); }
-.ie-tools { padding: 10px 16px; border-bottom: 1px solid #343434; display: grid; min-width: 0; gap: 8px; }
-.ie-command { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.ie-row { display: flex; align-items: center; gap: 8px; }
-.ie-groups { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
-.ie-group { flex: 0 0 auto; }
-.ie-group-break { margin-left: 8px; padding-left: 12px; position: relative; }
-.ie-group-break::before { content: ""; position: absolute; left: 0; top: 3px; bottom: 3px; border-left: 1px solid var(--ie-border); }
-.ie-group-toggle::after { content: "\E70D"; font: 11px "Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif; margin-left: 8px; }
-.ie-root .ie-active, .ie-root [aria-pressed=true], .ie-root [aria-selected=true] {
-  background-color: #075985;
-  border-color: var(--ie-accent);
-}
-.ie-icon, .ie-zoom [data-action^=zoom], .ie-panel-title button[data-action$=close] {
-  font: 16px "Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif;
-}
-.ie-pinned, .ie-menu button { display: inline-flex; gap: 6px; align-items: center; }
-.ie-menu {
-  position: fixed;
-  z-index: 70;
-  width: 220px;
-  max-height: min(320px, 55vh);
-  overflow: auto;
-  padding: 4px;
-  background: #2b2b2b;
-  border: 1px solid var(--ie-border);
-  border-radius: 6px;
-  box-shadow: 0 5px 18px #0007;
-}
-.ie-root .ie-menu button {
-  width: 100%;
-  min-height: 32px;
-  border-color: transparent;
-  text-align: left;
-  white-space: normal;
-  background: transparent;
-}
-.ie-root .ie-menu button[aria-checked=true] { background: #075985; }
-.ie-tool-information, .ie-tool-hint {
-  min-width: 0;
-  font-size: 12px;
-  color: var(--ie-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ie-options { flex-wrap: wrap; min-width: 0; }
-.ie-options > strong { font-weight: 600; }
-.ie-field { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ie-field > span { white-space: nowrap; }
-.ie-field .ie-number { width: 112px; min-width: 50px; }
-.ie-field .ie-number.ie-dragging { cursor: ew-resize; user-select: none; }
-.ie-field select { max-width: 210px; min-width: 90px; }
-.ie-field .ie-color-select { min-width: 104px; }
-.ie-field input[type=text]:not(.ie-number) { min-width: 80px; max-width: min(200px, 25vw); }
-.ie-root .ie-swatch {
-  padding-left: 34px;
-  position: relative;
-}
-.ie-swatch::before {
-  content: "";
-  position: absolute;
-  inset: 7px auto 7px 9px;
-  width: 17px;
-  border: 1px solid #777;
-  border-radius: 2px;
-  background: var(--sample-color, #fff);
-}
-.ie-workspace { min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 260px; }
-.ie-work { min-height: 0; min-width: 0; margin: 10px 16px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; }
-.ie-info { color: #c8c8c8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ie-preview {
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  border: 1px solid #3a3a3a;
-  background: var(--ie-background);
-}
-.ie-preview-body { position: relative; min-height: 0; min-width: 0; overflow: hidden; }
-.ie-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: #777 var(--ie-background); }
-.ie-scroll-content {
-  display: grid;
-  place-items: center;
-  padding: 12px;
-  min-width: 100%;
-  min-height: 100%;
-  width: max-content;
-  height: max-content;
-}
+
+/* 속성 줄은 한 줄만 쓰므로 항목을 골라도 이미지의 자리가 바뀌지 않습니다. */
+.ie-options { grid-area: options; display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; padding: 0 12px; border-bottom: 1px solid var(--eu-line); }
+.ie-options > * { flex: none; }
+.ie-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap; }
+.ie-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.ie-label { color: var(--eu-muted); white-space: nowrap; }
+.ie-options .eu-number { width: 78px; }
+.ie-root .ie-dragging { cursor: ew-resize !important; user-select: none; }
+.ie-options.ie-tight { gap: 8px; }
+.ie-tight .ie-name > span, .ie-tight .ie-field[title] > .ie-label { display: none; }
+.ie-tight .eu-number { width: 68px; }
+.ie-root .ie-font { width: 150px; }
+.ie-color { display: inline-flex; align-items: center; gap: 4px; }
+.ie-check { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; cursor: pointer; }
+.ie-check input { width: 15px; height: 15px; margin: 0; accent-color: var(--eu-accent); cursor: pointer; }
+.ie-actions { display: inline-flex; align-items: center; gap: 5px; }
+.ie-options > .ie-hint { flex: 1 1 0; min-width: 0; container: ie-hint / inline-size; }
+.ie-hint > span { display: block; overflow: hidden; color: var(--eu-muted); white-space: nowrap; text-overflow: ellipsis; }
+@container ie-hint (max-width: 89px) { .ie-hint > span { visibility: hidden; } }
+
+/* 이미지 영역 */
+.ie-work { grid-area: work; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--eu-stage); }
+.ie-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; touch-action: none; scrollbar-color: #5c5c63 transparent; }
+.ie-root .ie-scroll:focus-visible { outline: 1px solid #59cfff66; }
+.ie-scroll-content { display: grid; place-items: center; width: max-content; min-width: 100%; height: max-content; min-height: 100%; padding: 12px; }
+/* 캔버스 밖으로 끌고 있는 그림이 스크롤 막대를 만들어 화면을 밀지 않게 합니다. 글자를 적는 동안에는 상자를 따라 스크롤합니다. */
+.ie-scroll-content:not(:has(.ie-inline:not([hidden]))) { overflow: clip; }
+.ie-drawing { cursor: crosshair; }
+.ie-grab { cursor: grab; }
+.ie-panning { cursor: grabbing; }
+.ie-sizing { cursor: ew-resize; }
 .ie-surface {
-  isolation: isolate;
-  position: relative;
-  user-select: none;
-  touch-action: none;
-  background-color: #323232;
-  background-image: conic-gradient(#444 25%, #323232 25% 50%, #444 50% 75%, #323232 75%);
-  background-size: 16px 16px;
+  position: relative; isolation: isolate; user-select: none; touch-action: none;
+  background: #323232 conic-gradient(#444 25%, #323232 25% 50%, #444 50% 75%, #323232 75%) 0 / 16px 16px;
 }
-.ie-surface.ie-sampling { cursor: crosshair; }
 .ie-bitmap { position: absolute; inset: 0; pointer-events: none; }
 .ie-bitmap.ie-pixel-clip { overflow: hidden; }
 .ie-layer { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
@@ -142,30 +67,18 @@
 .ie-layer-3 { z-index: 3; }
 .ie-layer-4 { z-index: 4; transform-origin: center center; }
 .ie-image-moving .ie-layer-4 { z-index: 2; }
-.ie-placeholder {
-  position: absolute;
-  z-index: 3;
-  width: 100%;
-  inset: 50% 0 auto;
-  transform: translateY(-50%);
-  pointer-events: none;
-  text-align: center;
-  font-size: 18px;
-  color: var(--ie-muted);
-}
-.ie-overlay { position: absolute; z-index: 5; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ie-placeholder { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: 0 24px; color: var(--eu-muted); font-size: 16px; text-align: center; pointer-events: none; }
+.ie-overlay { position: absolute; inset: 0; z-index: 5; width: 100%; height: 100%; pointer-events: none; }
+/* 글자 입력 상자는 글에 맞춰 커집니다. 말풍선은 이미지의 오른쪽 끝에서 줄을 바꿉니다. */
 .ie-root .ie-inline {
-  position: absolute; z-index: 9; min-width: 180px; min-height: 32px; padding: 4px 8px;
-  resize: both; border-color: #38bdf8; background: #202020f2; line-height: 1.25;
+  position: absolute; z-index: 9; field-sizing: content; min-width: 80px; min-height: 30px; padding: 4px 8px; border: 1px solid var(--eu-accent); border-radius: 4px;
+  background: #202020; line-height: normal; white-space: pre; resize: both;
 }
-.ie-expansion { position: absolute; z-index: 6; inset: 0; pointer-events: none; }
-.ie-expansion-outline { position: absolute; border: 1px dashed #38bdf8; background: #38bdf819; }
-.ie-root .ie-expansion button {
-  position: absolute; pointer-events: auto; border: 1px solid #0284c7; border-radius: 0;
-  width: 10px; height: 10px; min-height: 0; padding: 0;
-  transform: translate(-50%, -50%);
-  background: #fff;
-}
+.ie-root .ie-inline.ie-balloon { border-radius: 8px; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.ie-expansion { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.ie-expansion-outline { position: absolute; border: 1px dashed var(--eu-accent); background: #59cfff19; }
+.ie-expansion button { position: absolute; width: 10px; height: 10px; padding: 0; border: 1px solid #0284c7; background: #fff; transform: translate(-50%, -50%); pointer-events: auto; }
+.ie-expansion button::after { content: ""; position: absolute; inset: -6px; }
 .ie-expansion [data-axis=left] { left: 0; top: 50%; cursor: ew-resize; }
 .ie-expansion [data-axis=right] { left: 100%; top: 50%; cursor: ew-resize; }
 .ie-expansion [data-axis=top] { left: 50%; top: 0; cursor: ns-resize; }
@@ -174,98 +87,136 @@
 .ie-expansion [data-axis=bottom-right] { left: 100%; top: 100%; cursor: nwse-resize; }
 .ie-expansion [data-axis=top-right] { left: 100%; top: 0; cursor: nesw-resize; }
 .ie-expansion [data-axis=bottom-left] { left: 0; top: 100%; cursor: nesw-resize; }
-.ie-zoom { justify-content: center; }
-.ie-zoom output { min-width: 64px; text-align: center; color: #c8c8c8; }
-.ie-history {
-  min-height: 0;
-  min-width: 0;
-  border-left: 1px solid #343434;
-  padding: 14px;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 10px;
+/* 내부 캡처를 놓기 전에 원본 크기와 잡은 위치를 보입니다. */
+.ie-drop-ghost { position: absolute; z-index: 4; border: 1px solid var(--eu-accent); opacity: .55; pointer-events: none; }
+/* 복제·삭제·순서는 고른 항목 바로 옆에 둡니다. */
+.ie-object {
+  position: absolute; z-index: 10; display: flex; align-items: center; gap: 1px; padding: 3px;
+  border: 1px solid var(--eu-raised-line); border-radius: 8px; background: var(--eu-raised); box-shadow: 0 8px 20px #0007;
 }
-.ie-history > strong, .ie-panel-title strong { font-weight: 600; font-size: 16px; }
-.ie-history-list { overflow: auto; min-width: 0; min-height: 0; padding-right: 2px; }
-.ie-root .ie-capture {
-  display: grid; grid-template-columns: 72px minmax(0, 1fr); width: 100%; gap: 8px;
-  align-items: center; text-align: left; padding: 8px 5px; border-color: transparent;
-  background-color: transparent;
+.ie-root .ie-object .eu-button { min-width: 28px; min-height: 28px; padding: 0 7px; }
+.ie-object .eu-divider { margin: 0 3px; }
+
+/* 오른쪽 패널 */
+.ie-side { grid-area: side; display: grid; grid-template-rows: 43px minmax(0, 1fr); min-width: 0; min-height: 0; border-left: 1px solid var(--eu-line); background: var(--eu-background); }
+.ie-history { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.ie-history-list { display: grid; align-content: start; gap: 4px; padding: 8px; }
+.ie-root .ie-history-list:focus-visible { outline: none; }
+.ie-history-list:empty::before { content: "화면을 캡처하면 여기에 모입니다."; padding: 4px 6px; color: var(--eu-muted); }
+/* 캡처를 끄는 동안 브라우저의 글자 선택과 터치 스크롤이 끼어들지 않게 합니다. */
+.ie-capture { position: relative; touch-action: none; user-select: none; }
+.ie-capture > button {
+  display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 10px; align-items: center; width: 100%; padding: 5px;
+  border: 1px solid transparent; border-radius: 8px; background: none; text-align: left; cursor: pointer;
 }
-.ie-root .ie-capture[aria-selected=true] { background-color: #075985; border-color: var(--ie-accent); }
-.ie-capture img { background: #202020; border: 1px solid #343434; object-fit: contain; }
-.ie-capture > span { display: grid; gap: 2px; min-width: 0; }
-.ie-capture > span strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.ie-capture > span span, .ie-history-note, .ie-history-count { color: var(--ie-muted); font-size: 11px; white-space: normal; }
-.ie-history-actions { display: grid; gap: 8px; }
-.ie-history-actions .ie-row { flex-wrap: wrap; }
-.ie-history-actions .ie-row button { padding-inline: 8px; }
-.ie-effects {
-  width: 280px;
-  min-height: 0;
-  max-width: 280px;
-  margin: 12px;
-  padding: 14px;
-  border: 1px solid var(--ie-border);
-  border-radius: 8px;
-  background: var(--ie-panel);
-  display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-  gap: 12px;
+.ie-capture > button:hover { background: var(--eu-panel); }
+.ie-capture > button[aria-current="true"] { border-color: var(--eu-accent); background: var(--eu-selected); }
+.ie-capture img { display: block; width: 86px; height: 54px; border-radius: 5px; background: #0f0f11; object-fit: contain; }
+.ie-capture-text { display: grid; min-width: 0; color: var(--eu-muted); font-size: 12px; }
+.ie-capture-text > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ie-capture-text > strong { color: var(--eu-text); font-size: 13px; font-weight: 600; }
+.ie-capture-text em { color: var(--eu-accent); font-style: normal; }
+.ie-capture > input {
+  position: absolute; top: 10px; left: 10px; width: 20px; height: 20px; margin: 0; appearance: none; opacity: 0; cursor: pointer;
+  border: 1.5px solid #fff; border-radius: 5px; background: #0009 center / 14px no-repeat;
 }
-.ie-panel-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ie-panel-title button { min-width: 32px; padding: 4px 8px; }
-.ie-effect-list { display: grid; overflow: auto; max-height: 185px; gap: 2px; align-content: start; }
-.ie-effect-list button { white-space: normal; text-align: left; }
-.ie-effect-properties { display: grid; align-content: start; gap: 12px; overflow: auto; }
-.ie-effect-properties p { color: var(--ie-muted); font-size: 12px; margin: 0; }
-.ie-effect-properties label { flex-wrap: wrap; }
-.ie-effect-properties label > span { width: 100%; }
-.ie-effect-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.ie-output {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(104px, auto));
-  align-items: center;
-  gap: 8px;
-  padding: 24px;
+.ie-capture:hover > input, .ie-capture > input:focus-visible, .ie-picking .ie-capture > input { opacity: 1; }
+.ie-capture > input:checked {
+  border-color: var(--eu-accent); opacity: 1;
+  background-color: var(--eu-accent); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M4 10.5l4 4 8-9' fill='none' stroke='%2306202b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
-.ie-status { color: #c8c8c8; overflow-wrap: anywhere; max-height: 60px; overflow: auto; }
-.ie-dialog, .ie-color-dialog {
-  border: 1px solid var(--ie-border);
-  border-radius: 8px;
-  background: var(--ie-panel);
-  color: inherit;
-  padding: 20px;
-  max-width: min(420px, 90vw);
-  box-shadow: 0 12px 38px #000b;
-}
-.ie-dialog::backdrop, .ie-color-dialog::backdrop { background: #0008; }
-.ie-dialog strong { font-size: 18px; font-weight: 600; }
-.ie-dialog .ie-row, .ie-color-dialog .ie-row { justify-content: flex-end; }
-.ie-color-dialog[open] { display: grid; min-width: 260px; gap: 12px; }
-.ie-color-dialog label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ie-color-dialog input[type=color] { width: 72px; }
-@media (max-width: 820px) {
-  .ie-workspace { grid-template-columns: minmax(0, 1fr) 210px; }
-  .ie-effects { width: 220px; margin: 8px; padding: 10px; }
-}
-@media (max-height: 560px) {
-  .ie-effects { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
-  .ie-effects > * { flex: none; }
-  .ie-effect-list { max-height: 76px; }
-  .ie-effect-properties { overflow: visible; }
-  .ie-effect-actions { position: sticky; bottom: 0; padding-block: 2px; background: var(--ie-panel); }
-}
-@media (max-width: 640px) {
-  .ie-workspace { grid-template-columns: minmax(0, 1fr) 175px; }
-  .ie-work { margin-inline: 8px; }
-  .ie-history { padding-inline: 8px; }
-  .ie-output { padding: 14px 10px; grid-template-columns: minmax(0, 1fr) repeat(3, minmax(74px, auto)); }
-  .ie-effects { width: 168px; margin: 4px; padding: 6px; gap: 8px; }
+.ie-empty { margin: 0; padding: 8px 9px; color: var(--eu-muted); }
+.ie-picked { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 8px 10px 10px; border-top: 1px solid var(--eu-line); background: var(--eu-panel); }
+.ie-picked > div { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+
+/* 효과 탭은 종류, 목록, 고른 효과의 설정을 위에서 아래로 두고 이미지를 가리지 않습니다. */
+.ie-effects { container: ie-effects / size; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.ie-effect-kinds { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 8px 8px 9px; }
+.ie-root .ie-effect-kinds .eu-button { flex-direction: column; gap: 3px; min-width: 0; min-height: 46px; padding: 0; font-size: 11.5px; line-height: 1.2; }
+.ie-root .ie-effect-kinds .eu-button[aria-checked="true"] { background: var(--eu-selected); color: var(--eu-accent); }
+.ie-effect-browser { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 9px; min-height: 0; }
+.ie-search { display: flex; align-items: center; gap: 7px; height: 32px; margin: 0 10px; padding: 0 9px; border-radius: 6px; background: var(--eu-control); color: var(--eu-muted); cursor: text; }
+.ie-search:focus-within { outline: 2px solid var(--eu-accent); outline-offset: -1px; }
+.ie-root .ie-search input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--eu-text); outline: none; }
+.ie-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px; }
+.ie-root .ie-chips button { height: 25px; padding: 0 9px; border: 0; border-radius: 13px; background: var(--eu-control); color: var(--eu-muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.ie-root .ie-chips button:hover { color: var(--eu-text); }
+.ie-root .ie-chips button[aria-checked="true"] { background: var(--eu-selected); color: var(--eu-accent); }
+.ie-effect-list { display: grid; align-content: start; padding: 0 6px 8px 8px; }
+.ie-effect-row { display: flex; align-items: center; min-width: 0; border-radius: 6px; }
+.ie-effect-row:hover { background: var(--eu-panel); }
+.ie-effect-row:has(.ie-effect[aria-pressed="true"]) { background: var(--eu-selected); }
+.ie-root .ie-effect { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: none; overflow: hidden; text-align: left; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.ie-root .ie-star { flex: none; display: grid; place-items: center; width: 30px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: #77777f; cursor: pointer; }
+.ie-root .ie-star:hover { color: var(--eu-text); }
+.ie-root .ie-star[aria-pressed="true"] { color: #ffcf5c; }
+.ie-star[aria-pressed="true"] > .eu-icon { fill: currentColor; }
+.ie-effect-settings { display: flex; flex-direction: column; gap: 10px; align-self: start; min-height: 0; max-height: 100%; padding: 11px 12px 12px; border-top: 1px solid var(--eu-line); background: var(--eu-panel); }
+.ie-chosen .ie-effect-settings { max-height: 60cqh; }
+.ie-effect-settings > header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
+.ie-effect-settings strong { flex: 1; overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.ie-effect-settings p { flex: 0 0 100%; margin: 0; color: var(--eu-muted); font-size: 12px; }
+.ie-chosen .ie-effect-settings p { flex: none; }
+.ie-root .ie-effect-back { display: none; min-width: 26px; min-height: 26px; padding: 0; }
+.ie-effect-back > .eu-icon { transform: rotate(90deg); }
+.ie-effect-properties { display: grid; grid-auto-rows: max-content; align-content: start; gap: 9px; margin: 0 -12px; padding: 1px 12px; }
+.ie-effect-properties .ie-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; min-height: 25px; }
+.ie-effect-properties .ie-field[data-kind="slider"] { row-gap: 1px; }
+.ie-effect-properties .ie-label { white-space: normal; }
+.ie-effect-properties .ie-field > :not(.ie-label, .eu-number) { grid-column: 1 / -1; min-width: 0; }
+.ie-effect-properties .eu-number { width: 76px; height: 25px; }
+.ie-effect-properties input[type="range"] { width: 100%; height: 15px; margin: 0; accent-color: var(--eu-accent); cursor: pointer; }
+.ie-effect-properties .eu-segmented { display: flex; }
+.ie-root .ie-effect-properties .eu-segmented button { flex: 1; min-width: 0; padding: 0 4px; }
+.ie-effect-properties .ie-color { justify-content: space-between; }
+.ie-root .ie-text { width: 100%; min-width: 0; height: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--eu-control); }
+.ie-file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+.ie-effect-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+/* 낮은 창에서는 효과를 고르는 동안 목록 대신 설정만 보이고 화살표로 목록에 돌아갑니다. */
+@container ie-effects (max-height: 420px) {
+  .ie-chosen .ie-effect-browser { display: none; }
+  .ie-chosen .ie-effect-settings { max-height: 100%; }
+  .ie-root .ie-chosen .ie-effect-back { display: inline-flex; }
 }
 
-/* 내부 캡처를 놓기 전 원본 크기와 잡은 위치를 표시합니다. */
-.ie-drop-ghost { position: absolute; pointer-events: none; opacity: .55; border: 1px solid #38bdf8; box-sizing: border-box; z-index: 8; }
+/* 상태 줄 */
+.ie-footer { grid-area: status; position: relative; display: flex; align-items: center; gap: 14px; min-width: 0; padding: 0 8px 0 14px; border-top: 1px solid var(--eu-line); color: var(--eu-muted); font-size: 12px; }
+.ie-info { flex: none; font-variant-numeric: tabular-nums; }
+.ie-zoom { flex: none; display: flex; align-items: center; gap: 2px; }
+.ie-zoom output { min-width: 42px; color: var(--eu-text); text-align: center; font-variant-numeric: tabular-nums; }
+.ie-root .ie-zoom .eu-button { min-height: 24px; padding: 0 8px; }
+.ie-root .ie-zoom .eu-icon-button { min-width: 26px; padding: 0 4px; }
 
-/* 기록 드래그는 브라우저의 텍스트 선택·터치 스크롤 대신 캔버스 배치를 사용합니다. */
-.ie-capture { touch-action: none; user-select: none; }
+/* 대화상자 */
+.ie-root .eu-dialog form { display: grid; gap: 14px; }
+.ie-dialog p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.ie-dialog-buttons { display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin-top: 2px; }
+.ie-root .ie-color-dialog { width: 380px; }
+.ie-color-dialog label { display: grid; grid-template-columns: 70px minmax(0, 1fr) 42px; gap: 10px; align-items: center; }
+.ie-root .ie-color-dialog input[type="color"] { grid-column: 2 / -1; width: 100%; height: 34px; padding: 3px; border: 0; border-radius: 6px; background: var(--eu-control); cursor: pointer; }
+.ie-color-dialog input[type="range"] { width: 100%; margin: 0; accent-color: var(--eu-accent); }
+.ie-color-dialog output { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* 좁은 창에서는 오른쪽 패널을 서랍으로 여닫고 캡처를 끌어 놓는 동안에는 이미지가 보이게 비킵니다. */
+@media (max-width: 899px) {
+  .ie-root {
+    grid-template:
+      "command command" 46px
+      "tools options" 44px
+      "tools work" minmax(0, 1fr)
+      "status status" 30px / 58px minmax(0, 1fr);
+  }
+  .ie-root .eu-button.ie-narrow { display: inline-flex; }
+  .ie-command .eu-divider { margin: 0 4px; }
+  .ie-options { gap: 10px; }
+  .ie-side { grid-area: auto; position: absolute; z-index: 20; top: 91px; right: 0; bottom: 30px; display: none; width: 236px; box-shadow: -14px 0 30px #0007; }
+  .ie-drawer .ie-side { display: grid; }
+  .ie-root.ie-drawer .ie-options .ie-narrow { display: none; }
+  .ie-dropping .ie-side { opacity: 0; pointer-events: none; }
+}
+@media (max-height: 559px) {
+  .ie-root { grid-template-rows: 40px 40px minmax(0, 1fr) 28px; }
+  .ie-side { grid-template-rows: 41px minmax(0, 1fr); }
+  .ie-root .eu-tabs [role="tab"] { height: 40px; }
+}
+@media (max-width: 899px) and (max-height: 559px) { .ie-side { top: 81px; bottom: 28px; } }

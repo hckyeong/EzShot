@@ -1,0 +1,60 @@
+/* 영상 편집 창 아래쪽의 여러 줄 타임라인입니다. */
+.v-timeline {
+  position: relative; min-width: 0; min-height: 0; overflow: auto; background: #1b1b1d; touch-action: none; outline: none;
+  scrollbar-width: thin; scrollbar-color: #5c5c63 transparent;
+}
+.v-timeline-body { position: relative; min-height: 100%; overflow-anchor: none; }
+.v-header {
+  position: sticky; z-index: 4; left: 0; flex: none; display: flex; align-items: center; gap: 4px;
+  width: var(--video-row-header, 132px); height: 100%; padding: 0 4px 0 9px; overflow: hidden;
+  border-right: 1px solid var(--eu-line); background: #262629; font-size: 12px;
+}
+.v-header > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.v-ruler { position: sticky; top: 0; z-index: 5; height: 25px; border-bottom: 1px solid #2c2c30; background: #222225; cursor: pointer; }
+.v-ruler .v-header { background: #222225; color: var(--eu-muted); }
+.v-tick {
+  position: absolute; bottom: 6px; height: 14px; padding-left: 5px; border-left: 1px solid #55555c;
+  color: var(--eu-muted); font-size: 11px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.v-track { position: relative; height: 38px; border-bottom: 1px solid #2c2c30; }
+.v-track-audio { height: 27px; }
+.v-track-effect { height: 26px; }
+.v-track-effect.v-collapsed-effect { height: 15px; }
+.v-collapsed-effect .v-span > span, .v-collapsed-effect .v-row-toggle { display: none; }
+.v-row-toggle {
+  flex: none; display: grid; place-items: center; width: 25px; height: 24px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--eu-muted); cursor: pointer;
+}
+.v-row-toggle:hover { background: var(--eu-control-hover); color: var(--eu-text); }
+.v-row-toggle.v-off { color: #ff8f86; }
+
+/* 막대 색은 영상·소리·효과를 구분하고 꺼진 막대는 흐리게만 보여 계속 고칠 수 있게 합니다. */
+.v-span {
+  position: absolute; top: 2px; display: flex; align-items: center; height: calc(100% - 4px); overflow: hidden;
+  border-radius: 5px; background: #35506b; color: #fff; font-size: 12px; cursor: grab; user-select: none;
+}
+.v-audio-span { background: #2b4a42; }
+.v-track-effect .v-span { background: #5a4a77; }
+.v-track-effect .v-span.v-mask-span { background: #4f4f57; }
+.v-span.v-off { opacity: .35; }
+.v-span.selected { z-index: 2; }
+.v-span.selected::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--eu-accent); border-radius: inherit; pointer-events: none; }
+.v-span.v-trimming::after { content: ""; position: absolute; inset: 0; border: 2px solid #fff; border-radius: inherit; pointer-events: none; }
+.v-span > span { min-width: 0; padding: 0 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.v-span-thumb { flex: none; height: 100%; aspect-ratio: 16 / 10; overflow: hidden; background: #000; pointer-events: none; }
+.v-span-thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left top; }
+.v-wave { width: 100%; height: 100%; pointer-events: none; }
+.v-trim { position: absolute; top: 0; bottom: 0; z-index: 2; width: min(6px, 30%); cursor: ew-resize; }
+.v-trim-start { left: 0; }
+.v-trim-end { right: 0; }
+
+/* 재생 위치 선은 줄 이름 아래로 지나가고 눈금의 삼각형은 세로로 스크롤해도 보입니다. */
+.v-playhead, .v-razor-line { position: absolute; top: 25px; bottom: 0; z-index: 3; width: 1.5px; background: #fff; pointer-events: none; }
+.v-playhead-mark {
+  position: absolute; bottom: 0; width: 0; margin-left: -5px; border: 5.5px solid transparent; border-top: 8px solid #fff; border-bottom: 0; pointer-events: none;
+}
+.v-razor-line { width: 2px; background: #ffd664; }
+.v-razor-mode .v-span, .v-razor-mode .v-trim { cursor: crosshair; }
+.v-cache-line { position: absolute; left: var(--video-row-header, 132px); bottom: 0; height: 3px; overflow: hidden; background: #55555d; pointer-events: none; }
+.v-cache-line > i { position: absolute; top: 0; display: block; height: 100%; background: #4fd483; }
+.v-selection-marquee { position: absolute; border: 1px solid var(--eu-accent); background: #00bfff23; pointer-events: none; }

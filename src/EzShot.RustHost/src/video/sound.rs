@@ -86,7 +86,11 @@ impl Playback {
 pub(super) fn same_audio(first: &Project, next: &Project) -> bool {
     first.project_id == next.project_id
         && first.clips == next.clips
-        && first.tracks == next.tracks
+        && first
+            .tracks
+            .iter()
+            .map(|t| (t.id, t.is_muted))
+            .eq(next.tracks.iter().map(|t| (t.id, t.is_muted)))
         && first.settings.playback_speed == next.settings.playback_speed
         && first.effects.iter().map(|e| e.end).max() == next.effects.iter().map(|e| e.end).max()
 }

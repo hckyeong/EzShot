@@ -36,8 +36,9 @@ struct ImageMove {
 enum Draft {
     Draw(Shape),
     Erase(eraser::EraserDraft),
+    // 순서 번호가 없으면 원래 개체를 두고 새 복제본을 맨 위에서 옮기는 중입니다.
     Edit {
-        index: usize,
+        index: Option<usize>,
         origin: Shape,
         shape: Shape,
         pressed: Point,
@@ -76,12 +77,16 @@ struct Presentation {
     subject: u64,
     bounds: Rect,
     point_count: usize,
+    // 가리기 도구를 다시 계산할 때 읽는, 편집 중인 항목 아래쪽의 합성 결과입니다.
+    below: Option<Bitmap>,
 }
 
 // 장면과 그 장면에서 선택한 객체를 함께 복원합니다.
 struct HistoryEntry {
     scene: Scene,
     selected: Option<usize>,
+    // 초기화로 처음부터 다시 매긴 단계 번호만 함께 되돌립니다.
+    number: Option<u32>,
 }
 
 pub(super) struct Document {
@@ -96,7 +101,7 @@ pub(super) struct Document {
     undo: VecDeque<HistoryEntry>,
     redo: Vec<HistoryEntry>,
     options: Value,
-    option_origin: Option<Scene>,
+    option_origin: Option<(Scene, Value)>,
     tool: String,
     selected: Option<usize>,
     draft: Option<Draft>,
@@ -112,6 +117,10 @@ pub(super) struct Document {
     presented: Presentation,
     rendered: Option<(u64, Bitmap)>,
     next_number: u32,
+    // 초기화 직후의 실행 취소 단계 수이며 빈 캔버스를 다시 첫 이미지에 맞추는 기준입니다.
+    cleared: Option<usize>,
+    // 이어서 누르는 방향키를 같은 이력으로 합칠 마지막 이동의 콘텐츠 버전과 선택입니다.
+    nudged: Option<(u64, usize)>,
 }
 
 impl Document {
@@ -139,6 +148,7 @@ impl Document {
             scene: Scene {
                 base,
                 source_bounds,
+                origin: Point::default(),
                 shapes: Vec::new(),
             },
             undo: VecDeque::new(),
@@ -160,12 +170,15 @@ impl Document {
             presented: Presentation::default(),
             rendered: None,
             next_number: 1,
+            cleared: None,
+            nudged: None,
         }
     }
 
-    // 새 캔버스 초기 붙여넣기 조건은 원본·편집·이력 변경 여부를 모두 확인합니다.
+    // 새 캔버스 초기 붙여넣기 조건은 원본·편집·이력 변경 여부와 초기화 직후인지를 확인합니다.
     pub fn awaiting(&self) -> bool {
-        self.empty && !self.restored && !self.has_changes() && self.undo.is_empty()
+        let untouched = !self.restored && self.undo.is_empty();
+        self.empty && !self.has_changes() && (untouched || self.cleared == Some(self.undo.len()))
     }
 
     // 원본과 공유하는 픽셀 및 독립 객체의 생성을 변경으로 표시합니다.
@@ -189,8 +202,13 @@ impl Document {
         let inline = self.inline.as_ref().map(|inline| {
             let shape = &inline.input;
             let font = shape.text_style(None);
+            // 다시 여는 글은 입력 상자가 원래 글을 모두 덮도록 지금 크기를 함께 알립니다.
+            let size = inline.replace.map(|_| {
+                let rect = shape.bounds();
+                json!({"width":rect.width(),"height":rect.height()})
+            });
             json!({"version":inline.version,"tool":shape.tool,"point":point_json(shape.from),"content":shape.text,
-                "family":font.font,"fontSize":font.size,"bold":font.bold})
+                "family":font.font,"fontSize":font.size,"bold":font.bold,"size":size})
         });
         let options = if self.tool == "Select" {
             selected.map_or(&self.options, |shape| &shape.options)
@@ -234,6 +252,7 @@ impl Document {
             "handles":points.into_iter().map(point_json).collect::<Vec<_>>(),"pixelSelection":self.polygon.iter().copied().map(point_json).collect::<Vec<_>>(),
             "pixelTransform":self.transform.is_some(),"floating":floating,"region":region.map(rect_json),"inline":inline,"move":movement,
             "compositionBounds":self.composition_preview().map(rect_json),
+            "origin":point_json(if self.show_original { Point::default() } else { self.scene.origin }),
             "originalSize":{"width":dimensions.width,"height":dimensions.height}})
     }
 
@@ -269,10 +288,19 @@ impl Document {
     // 선택 개체 속성을 원래 엔진과 같이 드래그 한 번으로 기록합니다.
     pub fn option_interaction(&mut self, begin: bool) {
         if begin && self.selected.is_some() && self.option_origin.is_none() {
-            self.option_origin = Some(self.scene.clone());
+            self.option_origin = Some((self.scene.clone(), self.options.clone()));
         }
-        if !begin && let Some(previous) = self.option_origin.take() {
+        if !begin && let Some((previous, _)) = self.option_origin.take() {
             self.remember(previous);
+        }
+    }
+
+    // 속성을 끌다가 취소하면 시작할 때의 장면과 도구 설정으로 되돌리고 편집 기록은 남기지 않습니다.
+    pub fn cancel_options(&mut self) {
+        if let Some((scene, options)) = self.option_origin.take() {
+            self.scene = scene;
+            self.options = options;
+            self.changed();
         }
     }
 
@@ -302,7 +330,11 @@ impl Document {
             }
             let mut shape = previous.clone();
             shape.options[key] = value.clone();
-            if matches!(key, "fontSize" | "Text.fontFamily") && shape.tool == "Text" {
+            if matches!(
+                key,
+                "fontSize" | "Text.fontFamily" | "SpeechBalloon.fontFamily"
+            ) && matches!(shape.tool.as_str(), "Text" | "SpeechBalloon")
+            {
                 shape.fit_text(&self.graphics)?;
             }
             if shape.tool == "Step" && key == "Step.number" {
@@ -340,7 +372,11 @@ impl Document {
             return;
         }
         let selected = self.selected.filter(|index| *index < scene.shapes.len());
-        self.undo.push_back(HistoryEntry { scene, selected });
+        self.undo.push_back(HistoryEntry {
+            scene,
+            selected,
+            number: None,
+        });
         self.redo.clear();
         while self.undo.len() > 64 || self.undo.len() > 1 && self.history_cost() > HISTORY_BYTES {
             self.undo.pop_front();
@@ -413,7 +449,7 @@ impl Document {
         if self.scene.shapes.is_empty() {
             return Ok(self.scene.base.clone());
         }
-        let bitmap = scene::render(&self.graphics, &self.scene, None, cancel)?;
+        let bitmap = scene::render(&self.graphics, &self.scene, cancel)?;
         self.rendered = Some((self.content_version, bitmap.clone()));
         Ok(bitmap)
     }

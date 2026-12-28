@@ -7,7 +7,7 @@ export type Effect = Rect & { id: string; trackId: string; kind: EffectKind | nu
 export type EffectKind = "Rectangle" | "Ellipse" | "Line" | "Arrow" | "Text" | "Mosaic" | "Blur";
 export type EffectStyle = { strokeColor?: string; fillColor?: string; strokeWidth?: number; opacity?: number; fontSize?: number; fontFamily?: string; text?: string; textAlignment?: string; strength?: number; ellipseMask?: boolean; arrowAtStart?: boolean; arrowAtEnd?: boolean };
 export type Asset = { id: string; name: string; duration: number; width: number; height: number; createdAt: string; frameRateNumerator: number; frameRateDenominator: number; managed: boolean; hasAudio: boolean; available: boolean };
-export type Track = { id: string; name: string; isMuted: boolean };
+export type Track = { id: string; name: string; isMuted: boolean; isVisible: boolean };
 export type EffectTrack = { id: string; name: string; isVisible: boolean };
 export type VideoState = {
   projectId: string; revision: number; message?: string; canUndo: boolean; canRedo: boolean;
@@ -39,6 +39,21 @@ export function clock(seconds: number): string {
   const ms = Math.max(0, Math.round(seconds * 1000));
   const two = (value: number) => String(value).padStart(2, "0");
   return `${two(Math.floor(ms / 3600000))}:${two(Math.floor(ms / 60000) % 60)}:${two(Math.floor(ms / 1000) % 60)}.${String(ms % 1000).padStart(3, "0")}`;
+}
+
+// 한 시간이 안 되면 시를 빼고 필요한 소수 자리까지만 짧게 표시합니다.
+export function shortClock(seconds: number, digits = 3, hours = seconds >= 3600): string {
+  const unit = 10 ** digits, full = clock(Math.round(seconds * unit) / unit);
+  return (digits ? full.slice(0, full.length - 3 + digits) : full.slice(0, -4)).slice(hours ? 0 : 3);
+}
+
+// 캡처와 편집본의 시각은 오늘·어제와 날짜로 짧게 적습니다.
+export function whenText(value: string, now = new Date()): string {
+  const at = new Date(value), day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((day(now) - day(at)) / 86400000);
+  const time = [at.getHours(), at.getMinutes()].map(item => String(item).padStart(2, "0")).join(":");
+  const date = `${at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()}년 `}${at.getMonth() + 1}월 ${at.getDate()}일`;
+  return `${days === 0 ? "오늘" : days === 1 ? "어제" : date} ${time}`;
 }
 
 // 서버에서 반환된 문자나 파일명을 텍스트 노드로만 표시합니다.

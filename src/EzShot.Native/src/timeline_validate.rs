@@ -38,7 +38,16 @@ fn shape(kind: usize, data: &[u8]) -> Result<(), i32> {
         0 => {
             r.take(104)?;
         }
-        1 | 4 => {
+        // 영상 트랙은 음소거 뒤에 화면 표시 여부가 더 올 수 있습니다.
+        1 => {
+            r.take(16)?;
+            r.nullable_text()?;
+            r.boolean()?;
+            if r.end().is_err() {
+                r.boolean()?;
+            }
+        }
+        4 => {
             r.take(16)?;
             r.nullable_text()?;
             r.boolean()?;

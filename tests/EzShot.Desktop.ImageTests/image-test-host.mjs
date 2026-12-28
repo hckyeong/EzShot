@@ -34,7 +34,7 @@ export function openHost(directory, executable) {
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", data => { stderr += data; });
   const pending = new Map();
-  let buffer = Buffer.alloc(0), response = null, id = 0;
+  let chunks = [], received = 0, wanted = 4, response = null, id = 0;
   const exited = new Promise(resolve => child.once("exit", resolve));
   child.on("error", error => {
     for (const waiter of pending.values()) waiter.reject(error);
@@ -45,17 +45,22 @@ export function openHost(directory, executable) {
     pending.clear();
   });
   child.stdout.on("data", data => {
-    buffer = Buffer.concat([buffer, data]);
-    while (buffer.length) {
+    // 큰 프레임은 필요한 길이가 모일 때만 한 번 이어 붙여 검사 도구의 복사 시간이 섞이지 않게 합니다.
+    chunks.push(data); received += data.length;
+    if (received < wanted) return;
+    let buffer = Buffer.concat(chunks, received);
+    // 아직 모자란 바이트는 다음 조각과 함께 처리하도록 남깁니다.
+    const wait = length => { chunks = [buffer]; received = buffer.length; wanted = length; };
+    while (true) {
       if (!response) {
-        if (buffer.length < 4) return;
+        if (buffer.length < 4) return wait(4);
         const length = buffer.readInt32LE();
-        if (buffer.length < length + 4) return;
+        if (buffer.length < length + 4) return wait(length + 4);
         response = JSON.parse(buffer.subarray(4, length + 4).toString("utf8"));
         buffer = buffer.subarray(length + 4);
       }
       const length = response.binaryLength;
-      if (buffer.length < length) return;
+      if (buffer.length < length) return wait(length);
       const binary = length ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + length) : undefined;
       buffer = buffer.subarray(length);
       const waiter = pending.get(response.id);

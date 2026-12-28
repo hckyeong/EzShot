@@ -112,6 +112,12 @@ pub(super) fn apply(
     let mut selected = None;
     match operation {
         "cut" | "delete" => project = filter(&project, &state.selection, true)?,
+        "rippleDelete" => project = ripple::delete(&project, &state.selection)?,
+        "rippleTrim" => {
+            project = ripple::trim(&project, &state.selection, string(args, "side")?, at)?
+        }
+        "splitAll" => ripple::split_all(&mut project, at)?,
+        "shift" => ripple::shift(&mut project, &state.selection, integer(args, "frames", 0))?,
         "paste" => {
             if let Some(model) = state.clipboard.as_ref() {
                 paste(&mut project, model, at)?;
@@ -166,12 +172,16 @@ pub(super) fn apply(
                 .is_muted = flag(args, "value")
         }
         "visibility" => {
-            project
-                .effect_tracks
-                .iter_mut()
-                .find(|t| Some(t.id) == target)
-                .ok_or("효과 트랙이 없습니다.")?
-                .is_visible = flag(args, "value")
+            if let Some(track) = project.tracks.iter_mut().find(|t| Some(t.id) == target) {
+                track.is_visible = flag(args, "value");
+            } else {
+                project
+                    .effect_tracks
+                    .iter_mut()
+                    .find(|t| Some(t.id) == target)
+                    .ok_or("트랙이 없습니다.")?
+                    .is_visible = flag(args, "value")
+            }
         }
         "reorder" => reorder(&mut project, id(args, "id")?, integer(args, "index", 0))?,
         "resize" => resize_canvas(
@@ -262,7 +272,42 @@ pub(super) fn apply(
         }
         _ => return Err("지원하지 않는 영상 편집 명령입니다.".into()),
     }
-    workspace.commit(state, project, selected, cancel)
+    let nudge = matches!(operation, "place" | "effectPlace" | "shift").then(|| Nudge {
+        operation: operation.to_owned(),
+        target,
+        clips: state.selection.clip_ids.clone(),
+        effects: state.selection.effect_ids.clone(),
+    });
+    let held = flag(args, "repeat")
+        && nudge.is_some()
+        && state
+            .nudge
+            .as_ref()
+            .is_some_and(|(id, last)| *id == state.history.info.id && Some(last) == nudge.as_ref());
+    if held {
+        workspace.replace(state, project, cancel)?;
+    } else {
+        workspace.commit(state, project, selected, cancel)?;
+    }
+    state.nudge = nudge.map(|value| (state.history.info.id, value));
+    Ok(())
+}
+
+// 키를 누르고 있는 동안 이어지는 위치 이동인지 판단할 기준입니다.
+#[derive(PartialEq)]
+pub(super) struct Nudge {
+    operation: String,
+    target: Option<Uuid>,
+    clips: Vec<Uuid>,
+    effects: Vec<Uuid>,
+}
+
+// 선택이 없을 때 편집할 영상으로 화면에 보이는 클립을 먼저 고릅니다.
+pub(super) fn uppermost(project: &Project, active: &[usize]) -> Option<usize> {
+    active
+        .iter()
+        .copied()
+        .min_by_key(|&index| !project.track_visible(project.clips[index].track_id))
 }
 
 // 키보드와 타임라인의 영상·효과 선택에 기존 레이어 순서를 적용합니다.
@@ -295,6 +340,7 @@ fn select(
             let candidates: Vec<_> = project
                 .active(at, false)?
                 .into_iter()
+                .filter(|&i| project.track_visible(project.clips[i].track_id))
                 .map(|i| project.clips[i].id)
                 .collect();
             let desired = if args.get("ids").is_some() {
@@ -405,7 +451,7 @@ fn select_item(selected: &mut Selection, item: SelectionItem, toggle: bool) {
 }
 
 // 기존 편집 엔진에서 출력 시간을 영상의 절대 시작 값으로 바꿉니다.
-fn position(project: &Project, at: i64, quantize: bool) -> HostResult<i64> {
+pub(super) fn position(project: &Project, at: i64, quantize: bool) -> HostResult<i64> {
     let clips: Vec<_> = project.clips.iter().map(Clip::time).collect();
     let mut result = 0;
     check(
@@ -487,6 +533,7 @@ pub(super) fn insert(
             id: track,
             name: asset.name.clone(),
             is_muted: false,
+            is_visible: true,
         });
         sort_tracks(project);
         (track, start)
@@ -568,7 +615,7 @@ fn keep<T>(values: &mut Vec<T>, bits: &mut impl Iterator<Item = u8>) {
 }
 
 // 복사·삭제에서 연결된 요소를 기존 네이티브 필터 결과로 고릅니다.
-fn filter(project: &Project, selected: &Selection, remove: bool) -> HostResult<Project> {
+pub(super) fn filter(project: &Project, selected: &Selection, remove: bool) -> HostResult<Project> {
     let (clips, effects) = items(project)?;
     let tracks = guids(project.tracks.iter().map(|t| t.id));
     let effect_tracks = guids(project.effect_tracks.iter().map(|t| t.id));
@@ -720,7 +767,7 @@ fn speeds(project: &mut Project, values: &[Uuid], value: f64, kind: u32) -> Host
 }
 
 // 영상과 효과의 기존 컷 판정을 사용하고 두 번째 조각에만 새 식별자를 부여합니다.
-fn split(
+pub(super) fn split(
     project: &mut Project,
     selected: &Selection,
     requested: Option<Uuid>,
@@ -733,10 +780,8 @@ fn split(
         Some(id) if effect => (vec![], vec![id]),
         Some(id) => (vec![id], vec![]),
         None if empty => (
-            project
-                .active(at, false)?
-                .first()
-                .map(|&i| project.clips[i].id)
+            uppermost(project, &project.active(at, false)?)
+                .map(|i| project.clips[i].id)
                 .into_iter()
                 .collect(),
             vec![],
@@ -898,7 +943,7 @@ fn movement() -> selection::Movement {
 }
 
 // 여러 영상과 효과의 시간 및 트랙 이동을 Rust 계산 결과에 따라 적용합니다.
-fn move_group(
+pub(super) fn move_group(
     project: &mut Project,
     chosen: &Selection,
     delta: i64,
@@ -1251,6 +1296,17 @@ pub(super) fn placement_draft(
     args: &Value,
 ) -> HostResult<(Vec<Placement>, Value)> {
     let mut chosen = selected_placements(state);
+    let had_selection = !chosen.is_empty();
+    chosen.retain(|p| {
+        state
+            .project
+            .clips
+            .iter()
+            .any(|c| c.placement_id == p.id && state.project.track_visible(c.track_id))
+    });
+    if had_selection && chosen.is_empty() {
+        return Err("꺼진 영상은 화면에서 옮길 수 없습니다. 먼저 켜 주세요.".into());
+    }
     let Some(first) = chosen.first().cloned() else {
         return Err("선택한 영상 배치가 없습니다.".into());
     };
@@ -1322,6 +1378,7 @@ pub(super) fn placement_draft(
                         .project
                         .active(at, false)?
                         .into_iter()
+                        .filter(|&i| state.project.track_visible(state.project.clips[i].track_id))
                         .map(|i| state.project.clips[i].placement_id),
                 );
                 let excluded = guids(selected.iter().copied());

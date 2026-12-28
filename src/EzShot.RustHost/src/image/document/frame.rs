@@ -1,8 +1,8 @@
 use super::{Document, Draft, Presentation};
 use crate::image::{
     input::unpremul,
-    scene::{self, Scene, Shape},
-    skia::{Bitmap, Point, Surface},
+    scene::{self, Shape},
+    skia::{Bitmap, Graphics, Point, Rect, Surface},
 };
 use crate::protocol::{BINARY_MAX, Cancellation, HostResult};
 use std::sync::Arc;
@@ -82,31 +82,25 @@ impl Document {
             return Ok(packet);
         }
         if !self.show_original {
-            if matches!(self.draft, Some(Draft::Erase(_))) {
-                return self.eraser_packet(cancel);
-            }
-            if let Some(Draft::Edit {
-                index,
-                origin,
-                movement: Some(movement),
-                ..
-            }) = &self.draft
-                && movement.active
-            {
-                return self.move_packet(*index, &origin.clone(), cancel);
-            }
-            let active = match &self.draft {
-                Some(Draft::Draw(shape)) => Some((None, shape.clone())),
+            match &self.draft {
+                Some(Draft::Erase(_)) => return self.eraser_packet(cancel),
+                Some(Draft::Draw(shape)) => return self.draft_packet(None, &shape.clone(), cancel),
                 Some(Draft::Edit {
                     index,
+                    origin,
                     shape,
-                    movement: None,
+                    movement,
                     ..
-                }) => Some((Some(*index), shape.clone())),
-                _ => None,
-            };
-            if let Some((index, shape)) = active {
-                return self.draft_packet(index, &shape, cancel);
+                }) => {
+                    let (index, shape) = (*index, shape.clone());
+                    if movement.is_none() {
+                        return self.draft_packet(index, &shape, cancel);
+                    }
+                    if movement.as_ref().is_some_and(|movement| movement.active) {
+                        return self.move_packet(index, &origin.clone(), &shape, cancel);
+                    }
+                }
+                _ => {}
             }
         }
         if self.presented.mode == 1 && self.presented.version == self.content_version {
@@ -118,163 +112,153 @@ impl Document {
             self.bitmap(cancel)?
         };
         let output = self.base_packet(&bitmap, cancel)?;
-        self.presented.mode = 1;
-        self.presented.version = self.content_version;
+        self.presented = Presentation {
+            mode: 1,
+            version: self.content_version,
+            ..Presentation::default()
+        };
         Ok(output)
     }
 
-    // 지우개는 합성 결과를 타일로 교체하여 투명해진 부분도 드래그 도중 바로 표시합니다.
+    // 지우개는 합성 결과를 조각으로 교체하여 투명해진 부분도 드래그 도중 바로 표시합니다.
     fn eraser_packet(&mut self, cancel: &Cancellation) -> HostResult<Vec<u8>> {
         let (w, h) = (self.scene.base.width, self.scene.base.height);
-        let Some(Draft::Erase(eraser)) = &self.draft else { unreachable!(); };
-        let reset = self.presented.mode != 6 || self.presented.subject != eraser.id;
         let scale = limit(w as f64 * h as f64);
+        let committed = self.bitmap(cancel)?;
+        let Some(Draft::Erase(eraser)) = &mut self.draft else {
+            unreachable!();
+        };
+        let reset = self.presented.mode != 6 || self.presented.subject != eraser.id;
         let mut parts = Vec::new();
         if reset {
-            let base = self.bitmap(cancel)?;
-            parts.push(Part { layer: 2, x: 0, y: 0, bitmap: scaled(&self.graphics, &base, scale)? });
+            parts.push(Part {
+                layer: 2,
+                x: 0,
+                y: 0,
+                bitmap: scaled(&self.graphics, &committed, scale)?,
+            });
         }
-        let Some(Draft::Erase(eraser)) = &self.draft else { unreachable!(); };
-        let dirty = eraser.dirty.intersect(self.scene.base.bounds());
-        if !dirty.empty() {
-            let (pw, ph) = scaled_size(w, h, scale);
-            let x0 = (dirty.left * scale).floor().max(0.) as u32 / TILE;
-            let y0 = (dirty.top * scale).floor().max(0.) as u32 / TILE;
-            let x1 = ((dirty.right * scale).ceil() as u32).min(pw).div_ceil(TILE);
-            let y1 = ((dirty.bottom * scale).ceil() as u32).min(ph).div_ceil(TILE);
-            for ty in y0..y1 {
-                for tx in x0..x1 {
-                    cancel.check()?;
-                    let (x, y) = (tx * TILE, ty * TILE);
-                    let (tw, th) = ((pw - x).min(TILE), (ph - y).min(TILE));
-                    let mut tile = Surface::bgra(self.graphics.clone(), tw, th, None)?;
-                    let region = crate::image::skia::Rect::new(x as f32 / scale, y as f32 / scale,
-                        (x + tw) as f32 / scale, (y + th) as f32 / scale);
-                    tile.transform(Point::new(-(x as f32), -(y as f32)), Point::default(), 0., Point::new(scale, scale),
-                        |target| -> HostResult<()> {
-                            let scene = &eraser.scene;
-                            target.image(&scene.base, scene.base.bounds(), scene.base.bounds(), 255)?;
-                            for shape in scene.shapes.iter().filter(|s| s.tool == "Spotlight")
-                                .chain(scene.shapes.iter().filter(|s| s.tool != "Spotlight" && !s.visual().intersect(region).empty())) {
-                                cancel.check()?;
-                                scene::draw(target, &scene.base, shape, cancel)?;
-                            }
-                            Ok(())
-                        })?;
-                    parts.push(Part { layer: 2, x: x as i32, y: y as i32, bitmap: tile.into_bitmap()? });
-                }
-            }
-        }
+        let items: Vec<_> = eraser.scene.ordered().collect();
+        parts.extend(replaced(&self.graphics, &eraser.scene.base, &items, eraser.dirty, scale, cancel)?);
         let mode = if reset { 2 } else if parts.is_empty() { 0 } else { 3 };
         let packet = pack(w, h, mode, scale, parts, cancel)?;
-        self.presented.mode = 6;
-        self.presented.subject = eraser.id;
-        if let Some(Draft::Erase(eraser)) = &mut self.draft { eraser.dirty = Default::default(); }
+        self.presented = Presentation {
+            mode: 6,
+            subject: eraser.id,
+            ..Presentation::default()
+        };
+        eraser.dirty = Rect::default();
         Ok(packet)
     }
 
     // 이동 이미지와 전후 정지 레이어를 한 번 보내고 이후에는 배치만 변경합니다.
     fn move_packet(
         &mut self,
-        index: usize,
+        index: Option<usize>,
+        origin: &Shape,
         shape: &Shape,
         cancel: &Cancellation,
     ) -> HostResult<Vec<u8>> {
-        let (w, h) = (self.scene.base.width, self.scene.base.height);
+        let base = &self.scene.base;
+        let (w, h, canvas) = (base.width, base.height, base.bounds());
+        let (below, above) = self.scene.around(index, origin);
+        // 위에 놓인 가리기 도구는 사진이 지나갈 때마다 바뀌므로 합성 결과로 교체합니다.
+        if above.iter().any(|item| item.samples()) {
+            return self.composed_packet(index, shape, Some(origin), cancel);
+        }
         if self.presented.mode == 5
             && self.presented.subject == shape.id
             && self.presented.version == self.content_version
         {
             return pack(w, h, 0, 1., vec![], cancel);
         }
-        let mut rect = scene::rotate_bounds(shape.bounds(), shape.rotation);
-        rect.left = rect.left.floor();
-        rect.top = rect.top.floor();
-        rect.right = rect.right.ceil();
-        rect.bottom = rect.bottom.ceil();
-        let above: Vec<_> = self.scene.shapes[index + 1..]
-            .iter()
-            .filter(|item| item.tool != "Spotlight")
-            .collect();
+        let rect = origin.extent(canvas);
         let scene_pixels = (w as f64 * h as f64) * if above.is_empty() { 1. } else { 2. };
         let scale = limit(scene_pixels + f64::from(rect.width()) * f64::from(rect.height()));
-        let (ow, oh) = scaled_size(w, h, scale);
-        let (mw, mh) = scaled_size(rect.width() as u32, rect.height() as u32, scale);
-        let mut bottom = Surface::bgra(self.graphics.clone(), ow, oh, None)?;
-        bottom.transform(
-            Point::default(),
-            Point::default(),
-            0.,
-            Point::new(scale, scale),
-            |canvas| -> HostResult<()> {
-                let base = &self.scene.base;
-                canvas.image(base, base.bounds(), base.bounds(), 255)?;
-                for item in self
-                    .scene
-                    .shapes
-                    .iter()
-                    .filter(|item| item.tool == "Spotlight")
-                    .chain(
-                        self.scene.shapes[..index]
-                            .iter()
-                            .filter(|item| item.tool != "Spotlight"),
-                    )
-                {
-                    cancel.check()?;
-                    scene::draw(canvas, base, item, cancel)?;
-                }
-                Ok(())
-            },
-        )?;
-        let mut moving = Surface::bgra(self.graphics.clone(), mw, mh, None)?;
-        moving.transform(
-            Point::new(-rect.left * scale, -rect.top * scale),
-            Point::default(),
-            0.,
-            Point::new(scale, scale),
-            |canvas| scene::draw(canvas, &self.scene.base, shape, cancel),
-        )?;
+        let bottom = scene::compose(&self.graphics, base, canvas, below, cancel)?.into_bitmap()?;
         let mut parts = vec![
             Part {
                 layer: 1,
                 x: 0,
                 y: 0,
-                bitmap: bottom.into_bitmap()?,
+                bitmap: scaled(&self.graphics, &bottom, scale)?,
             },
-            Part {
-                layer: 4,
-                x: (rect.left * scale).round_ties_even() as i32,
-                y: (rect.top * scale).round_ties_even() as i32,
-                bitmap: moving.into_bitmap()?,
-            },
+            detached(&self.graphics, origin, canvas, scale)?,
         ];
         if !above.is_empty() {
-            let mut top = Surface::bgra(self.graphics.clone(), ow, oh, None)?;
-            top.transform(
-                Point::default(),
-                Point::default(),
-                0.,
-                Point::new(scale, scale),
-                |canvas| -> HostResult<()> {
-                    for item in above {
-                        cancel.check()?;
-                        scene::draw(canvas, &self.scene.base, item, cancel)?;
-                    }
-                    Ok(())
-                },
-            )?;
-            parts.push(Part {
-                layer: 3,
-                x: 0,
-                y: 0,
-                bitmap: top.into_bitmap()?,
-            });
+            parts.push(overlay(&self.graphics, &above, canvas, scale, cancel)?);
         }
         let packet = pack(w, h, 5, scale, parts, cancel)?;
         self.presented = Presentation {
             mode: 5,
             version: self.content_version,
             subject: shape.id,
+            ..Presentation::default()
+        };
+        Ok(packet)
+    }
+
+    // 가리기 도구가 걸린 편집은 바뀐 영역의 합성 결과로 캔버스를 교체합니다.
+    // 옮기는 사진은 캔버스 밖으로 나간 부분만 보이도록 한 번 따로 보냅니다.
+    fn composed_packet(
+        &mut self,
+        index: Option<usize>,
+        shape: &Shape,
+        moving: Option<&Shape>,
+        cancel: &Cancellation,
+    ) -> HostResult<Vec<u8>> {
+        let committed = self.bitmap(cancel)?;
+        let base = &self.scene.base;
+        let (w, h, canvas) = (base.width, base.height, base.bounds());
+        let (below, above) = self.scene.around(index, shape);
+        let reset = self.presented.mode != 7
+            || self.presented.subject != shape.id
+            || self.presented.version != self.content_version;
+        let detail = moving.map_or(Rect::default(), |item| item.extent(canvas));
+        let scale =
+            limit(w as f64 * h as f64 + f64::from(detail.width()) * f64::from(detail.height()));
+        let mut parts = Vec::new();
+        let (bottom, previous) = match self.presented.below.take().filter(|_| !reset) {
+            Some(bottom) => (bottom, self.presented.bounds),
+            None => {
+                parts.push(Part {
+                    layer: 2,
+                    x: 0,
+                    y: 0,
+                    bitmap: scaled(&self.graphics, &committed, scale)?,
+                });
+                if let Some(item) = moving {
+                    parts.push(detached(&self.graphics, item, canvas, scale)?);
+                }
+                let origin = index.map(|index| self.scene.shapes[index].extent(canvas));
+                let bottom = scene::compose(&self.graphics, base, canvas, below, cancel)?;
+                (bottom.into_bitmap()?, origin.unwrap_or_default())
+            }
+        };
+        let extent = shape.extent(canvas);
+        let items: Vec<_> = std::iter::once(shape).chain(above).collect();
+        let dirty = extent.union(previous);
+        parts.extend(replaced(
+            &self.graphics,
+            &bottom,
+            &items,
+            dirty,
+            scale,
+            cancel,
+        )?);
+        let mode = match (reset, moving.is_some()) {
+            (true, true) => 6,
+            (true, false) => 2,
+            _ if parts.is_empty() => 0,
+            _ => 3,
+        };
+        let packet = pack(w, h, mode, scale, parts, cancel)?;
+        self.presented = Presentation {
+            mode: 7,
+            version: self.content_version,
+            subject: shape.id,
+            bounds: extent,
+            below: Some(bottom),
             ..Presentation::default()
         };
         Ok(packet)
@@ -306,22 +290,23 @@ impl Document {
         shape: &Shape,
         cancel: &Cancellation,
     ) -> HostResult<Vec<u8>> {
-        let (w, h) = (self.scene.base.width, self.scene.base.height);
+        let committed = self.bitmap(cancel)?;
+        let base = &self.scene.base;
+        let (w, h, canvas) = (base.width, base.height, base.bounds());
+        let (below, above) = self.scene.around(index, shape);
+        if shape.samples() || above.iter().any(|item| item.samples()) {
+            return self.composed_packet(index, shape, None, cancel);
+        }
         let scale = limit(w as f64 * h as f64 * if index.is_some() { 3. } else { 2. });
         let reset = self.presented.mode != 2
             || self.presented.subject != shape.id
             || self.presented.version != self.content_version;
         let mut parts = Vec::new();
         if reset {
-            let bottom = if let Some(index) = index {
-                let scene = Scene {
-                    base: self.scene.base.clone(),
-                    source_bounds: self.scene.source_bounds,
-                    shapes: self.scene.shapes[..index].to_vec(),
-                };
-                scene::render(&self.graphics, &scene, None, cancel)?
+            let bottom = if index.is_none() && above.is_empty() {
+                committed
             } else {
-                self.bitmap(cancel)?
+                scene::compose(&self.graphics, base, canvas, below, cancel)?.into_bitmap()?
             };
             parts.push(Part {
                 layer: 1,
@@ -329,39 +314,13 @@ impl Document {
                 y: 0,
                 bitmap: scaled(&self.graphics, &bottom, scale)?,
             });
-            if let Some(index) = index
-                && index + 1 < self.scene.shapes.len()
-            {
-                let (ow, oh) = scaled_size(w, h, scale);
-                let mut above = Surface::bgra(self.graphics.clone(), ow, oh, None)?;
-                above.transform(
-                    Point::default(),
-                    Point::default(),
-                    0.,
-                    Point::new(scale, scale),
-                    |target| -> HostResult<()> {
-                        for shape in &self.scene.shapes[index + 1..] {
-                            cancel.check()?;
-                            scene::draw(target, &self.scene.base, shape, cancel)?;
-                        }
-                        Ok(())
-                    },
-                )?;
-                parts.push(Part {
-                    layer: 3,
-                    x: 0,
-                    y: 0,
-                    bitmap: above.into_bitmap()?,
-                });
+            if !above.is_empty() {
+                parts.push(overlay(&self.graphics, &above, canvas, scale, cancel)?);
             }
         }
-        let visual = if shape.tool == "Spotlight" {
-            self.scene.base.bounds()
-        } else {
-            shape.visual()
-        };
+        let extent = shape.extent(canvas);
         let dirty = if reset {
-            visual
+            extent
         } else if shape.tool == "Pen"
             && self.presented.point_count > 1
             && shape.points.len() >= self.presented.point_count
@@ -374,9 +333,9 @@ impl Document {
             )
             .inflate(shape.style().width + 3.)
         } else {
-            visual.union(self.presented.bounds)
+            extent.union(self.presented.bounds)
         };
-        let dirty = dirty.intersect(self.scene.base.bounds());
+        let dirty = dirty.intersect(canvas);
         if !dirty.empty() {
             let (pw, ph) = scaled_size(w, h, scale);
             let x0 = (dirty.left * scale).floor() as u32 / TILE;
@@ -396,7 +355,7 @@ impl Document {
                         Point::default(),
                         0.,
                         Point::new(scale, scale),
-                        |tile| scene::draw(tile, &self.scene.base, shape, cancel),
+                        |tile| scene::draw(tile, canvas, shape, None),
                     )?;
                     parts.push(Part {
                         layer: 2,
@@ -425,11 +384,118 @@ impl Document {
             mode: 2,
             version: self.content_version,
             subject: shape.id,
-            bounds: visual,
+            bounds: extent,
             point_count: shape.points.len(),
+            below: None,
         };
         Ok(packet)
     }
+}
+
+// 바뀐 영역을 확정 결과와 같은 방법으로 합성해 표시 배율의 조각 하나로 만듭니다.
+fn replaced(
+    graphics: &Arc<Graphics>,
+    below: &Bitmap,
+    items: &[&Shape],
+    dirty: Rect,
+    scale: f32,
+    cancel: &Cancellation,
+) -> HostResult<Option<Part>> {
+    let canvas = below.bounds();
+    let dirty = scene::reach(items, dirty, canvas);
+    if dirty.empty() {
+        return Ok(None);
+    }
+    let (width, height) = scaled_size(below.width, below.height, scale);
+    let ratio = Point::new(width as f32 / canvas.right, height as f32 / canvas.bottom);
+    let tile = scene::outward(Rect::new(
+        dirty.left * ratio.x,
+        dirty.top * ratio.y,
+        dirty.right * ratio.x,
+        dirty.bottom * ratio.y,
+    ))
+    .intersect(Rect::image(width, height));
+    // 줄여서 보내는 가장자리 픽셀은 이웃 원본까지 섞으므로 한 픽셀 넓게 합성합니다.
+    let source = scene::outward(Rect::new(
+        tile.left / ratio.x,
+        tile.top / ratio.y,
+        tile.right / ratio.x,
+        tile.bottom / ratio.y,
+    ))
+    .inflate(if scale < 1. { 1. } else { 0. });
+    let region = scene::reach(items, source.intersect(canvas), canvas);
+    let composed = scene::compose(graphics, below, region, items.iter().copied(), cancel)?;
+    let composed = composed.into_bitmap()?;
+    let mut output = Surface::bgra(
+        graphics.clone(),
+        tile.width() as u32,
+        tile.height() as u32,
+        None,
+    )?;
+    output.transform(
+        Point::new(-tile.left, -tile.top),
+        Point::default(),
+        0.,
+        ratio,
+        |output| output.image(&composed, composed.bounds(), region, 255),
+    )?;
+    Ok(Some(Part {
+        layer: 2,
+        x: tile.left as i32,
+        y: tile.top as i32,
+        bitmap: output.into_bitmap()?,
+    }))
+}
+
+// 옮기는 사진만 그려 이후에는 위치만 바꾸며 보여 줄 조각으로 만듭니다.
+fn detached(graphics: &Arc<Graphics>, item: &Shape, canvas: Rect, scale: f32) -> HostResult<Part> {
+    let rect = item.extent(canvas);
+    let (width, height) = scaled_size(rect.width() as u32, rect.height() as u32, scale);
+    let mut surface = Surface::bgra(graphics.clone(), width, height, None)?;
+    surface.transform(
+        Point::new(-rect.left * scale, -rect.top * scale),
+        Point::default(),
+        0.,
+        Point::new(scale, scale),
+        |target| scene::draw(target, canvas, item, None),
+    )?;
+    Ok(Part {
+        layer: 4,
+        x: (rect.left * scale).round_ties_even() as i32,
+        y: (rect.top * scale).round_ties_even() as i32,
+        bitmap: surface.into_bitmap()?,
+    })
+}
+
+// 편집 중인 항목 위에 놓인 항목들을 표시 배율의 조각 하나로 그립니다.
+fn overlay(
+    graphics: &Arc<Graphics>,
+    items: &[&Shape],
+    canvas: Rect,
+    scale: f32,
+    cancel: &Cancellation,
+) -> HostResult<Part> {
+    let (width, height) = scaled_size(canvas.right as u32, canvas.bottom as u32, scale);
+    let mut surface = Surface::bgra(graphics.clone(), width, height, None)?;
+    surface.transform(
+        Point::default(),
+        Point::default(),
+        0.,
+        Point::new(scale, scale),
+        |target| -> HostResult<()> {
+            for item in items {
+                cancel.check()?;
+                scene::draw(target, canvas, item, None)?;
+            }
+            Ok(())
+        },
+    )?;
+    Ok(Part {
+        layer: 3,
+        x: 0,
+        y: 0,
+        bitmap: surface.into_bitmap()?,
+    })
 }
 
 // 호스트 프레임은 실제 UI 기준까지 선명도를 유지하면서 48MiB 표시 예산을 적용합니다.
@@ -447,7 +513,7 @@ fn scaled_size(w: u32, h: u32, s: f32) -> (u32, u32) {
 
 // 전체 프레임이 전송 예산보다 크면 원본 저장 해상도와 분리하여 축소합니다.
 fn scaled(
-    graphics: &Arc<crate::image::skia::Graphics>,
+    graphics: &Arc<Graphics>,
     bitmap: &Bitmap,
     scale: f32,
 ) -> HostResult<Bitmap> {

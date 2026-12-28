@@ -125,13 +125,18 @@ fn files(root: &Path, result: &mut Vec<PathBuf>, accepts: impl Fn(&str) -> bool)
 // 현재 프로젝트나 GUID 프로젝트의 정상·백업·미완성 인덱스 이름을 판단합니다.
 fn project_file(name: &str) -> bool {
     name.split_once(".json").is_some_and(|(base, suffix)| {
-        (base == "current-project" || hex(base, 32))
+        (base == "current-project" || identifier(base))
             && (matches!(suffix, "" | ".bak")
                 || suffix
                     .strip_prefix('.')
                     .and_then(|value| value.strip_suffix(".tmp"))
                     .is_some_and(|id| hex(id, 32)))
     })
+}
+
+// 이전 버전의 32자리 이름과 지금 저장하는 하이픈 포함 36자리 이름을 모두 편집본 식별자로 봅니다.
+fn identifier(text: &str) -> bool {
+    hex(text, 32) || (text.len() == 36 && uuid::Uuid::try_parse(text).is_ok())
 }
 
 // 해시 키 렌더 캐시와 같은 형식의 내부 임시 파일만 허용합니다.
@@ -148,4 +153,31 @@ fn cache_file(name: &str) -> bool {
 // 관리 식별자는 정해진 길이의 ASCII 16진수로만 인식합니다.
 fn hex(text: &str, width: usize) -> bool {
     text.len() == width && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // 보관 편집본의 두 가지 이름과 딸린 파일만 새 Windows 세션의 정리 대상인지 확인합니다.
+    fn recognizes_archived_project_names() {
+        let plain = "0f8fad5bd9cb469fa16570867728950e";
+        let dashed = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        for id in [plain, dashed] {
+            for suffix in ["", ".bak", &format!(".{plain}.tmp")] {
+                assert!(project_file(&format!("{id}.json{suffix}")), "{id}{suffix}");
+            }
+            assert!(!project_file(&format!("{id}.json.old")));
+            assert!(!project_file(&format!("{id}.txt")));
+        }
+        assert!(project_file("current-project.json"));
+        for name in [
+            "내 편집.json",
+            "backup-0f8fad5b.json",
+            "{0f8fad5b-d9cb-469f-a165-70867728950e}.json",
+        ] {
+            assert!(!project_file(name), "{name}");
+        }
+    }
 }

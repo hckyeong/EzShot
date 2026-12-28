@@ -1124,6 +1124,11 @@ fn system_date(value: SYSTEMTIME) -> String {
 fn datetime(ticks: i64) -> HostResult<String> {
     let value =
         u64::try_from(ticks - FILETIME_EPOCH).map_err(|_| "영상 파일 날짜가 올바르지 않습니다.")?;
+    file_date(value)
+}
+
+// Windows 파일 시각을 100나노초까지 남긴 UTC 문자열로 바꿉니다.
+pub(super) fn file_date(value: u64) -> HostResult<String> {
     let file = FILETIME {
         dwLowDateTime: value as u32,
         dwHighDateTime: (value >> 32) as u32,

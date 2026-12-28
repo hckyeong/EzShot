@@ -7,7 +7,9 @@ mod media;
 mod model;
 mod output;
 mod preview;
+mod projects;
 mod render;
+mod ripple;
 mod sound;
 mod storage;
 
@@ -160,6 +162,7 @@ impl Workspace {
             dirty: false,
             revision: 0,
             snap: None,
+            nudge: None,
         };
         state.remember()?;
         Ok(Self {
@@ -269,6 +272,10 @@ impl Workspace {
                 self.media.invalidate();
             }
             "video.new" => self.new_project(&mut state, cancel)?,
+            "video.projects" => {
+                return Ok(HostResponse::json(projects::list(self, &state, cancel)?));
+            }
+            "video.openProject" => projects::open(self, &mut state, id(args, "id")?, cancel)?,
             "video.deleteAssets" => message = Some(self.delete_assets(&mut state, args, cancel)?),
             "video.preferences" => self.preferences(&mut state, args)?,
             "video.interaction" => {
@@ -435,15 +442,22 @@ impl Workspace {
 
     // 현재 편집본을 보관한 뒤 새 프로젝트와 새 이력을 시작합니다.
     fn new_project(&self, state: &mut State, cancel: &Cancellation) -> HostResult<()> {
+        self.start(state, Project::new(Settings::default()), cancel)
+    }
+
+    // 현재 편집본을 보관하고 지정한 편집본에서 새 이력을 시작합니다.
+    // 디스크 저장까지 끝난 뒤에만 바꾸므로 저장에 실패하면 지금 편집본이 그대로 남습니다.
+    fn start(&self, state: &mut State, project: Project, cancel: &Cancellation) -> HostResult<()> {
+        let history = History::new(&project)?;
         if state.project.has_content() {
-            let path = self
-                .root
-                .join("Projects")
-                .join(format!("{}.json", state.project.project_id));
-            storage::save_project(&path, &state.project, cancel)?;
+            storage::save_project(
+                &projects::path(self, state.project.project_id),
+                &state.project,
+                cancel,
+            )?;
         }
-        let project = Project::new(Settings::default());
-        state.history = History::new(&project)?;
+        storage::save_project(&self.root.join("current-project.json"), &project, cancel)?;
+        state.history = history;
         state.project = project;
         state.selection = Selection::default();
         state.selections.clear();
@@ -451,7 +465,10 @@ impl Workspace {
         state.source_mode = false;
         state.source_asset = None;
         state.snap = None;
-        self.changed(state, cancel)
+        state.nudge = None;
+        self.touch(state)?;
+        state.dirty = false;
+        Ok(())
     }
 
     // 소유 원본 삭제를 확인하고 개별 실패 후에도 이미 삭제된 원본의 현재·보관 참조를 정리합니다.
@@ -506,10 +523,13 @@ impl Workspace {
                 if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                     continue;
                 }
-                if let Some(project) = storage::project(&path, cancel)? {
-                    if let Some(cleaned) = History::new(&project)?.forget(&ids)? {
-                        storage::save_project(&path, &cleaned, cancel)?;
-                    }
+                // 읽을 수 없는 보관본은 편집본 목록과 같이 건너뛰고 나머지를 정리합니다.
+                let Ok(Some(project)) = storage::project(&path, cancel) else {
+                    cancel.check()?;
+                    continue;
+                };
+                if let Some(cleaned) = History::new(&project)?.forget(&ids)? {
+                    storage::save_project(&path, &cleaned, cancel)?;
                 }
             }
         }
@@ -595,14 +615,45 @@ impl Workspace {
         Ok(())
     }
 
-    // 모델 변경을 새 미디어 세대로 표시하고 선택 이력과 저장 상태를 갱신합니다.
+    // 누르고 있는 키로 이어지는 이동은 직전 이력 한 단계를 새 결과로 바꿉니다.
+    fn replace(
+        &self,
+        state: &mut State,
+        project: Project,
+        cancel: &Cancellation,
+    ) -> HostResult<()> {
+        cancel.check()?;
+        history::validate(&project)?;
+        let revision = state.revision;
+        if let Some(base) = state.history.step(false)? {
+            state.project = base;
+            state.dirty = true;
+        }
+        self.commit(state, project.clone(), None, cancel)?;
+        if state.revision == revision {
+            // 처음 자리로 돌아왔으면 합칠 변경이 없으므로 되돌린 단계 위에 따로 확정합니다.
+            if let Some(moved) = state.history.step(true)? {
+                state.project = moved;
+            }
+            self.commit(state, project, None, cancel)?;
+        }
+        Ok(())
+    }
+
+    // 모델 변경을 새 미디어 세대로 표시하고 저장합니다.
     fn changed(&self, state: &mut State, cancel: &Cancellation) -> HostResult<()> {
+        self.touch(state)?;
+        self.flush(state, cancel)
+    }
+
+    // 저장 전까지의 변경 표시와 선택 이력만 갱신합니다.
+    fn touch(&self, state: &mut State) -> HostResult<()> {
         state.revision += 1;
         state.dirty = true;
         state.selection.prune(&state.project);
         state.remember()?;
         self.media.invalidate();
-        self.flush(state, cancel)
+        Ok(())
     }
 
     // 실패 시 저장 필요 표시를 유지하여 다음 정상 요청 또는 창 닫기에서 다시 기록합니다.
@@ -697,6 +748,7 @@ struct State {
     revision: u64,
     dirty: bool,
     snap: Option<edit::Snap>,
+    nudge: Option<(i64, edit::Nudge)>,
 }
 
 impl State {

@@ -128,24 +128,8 @@ pub(super) fn display(record: &CaptureRecord) -> &[u8] {
     record.edited_png.as_deref().unwrap_or(&record.png)
 }
 
-// 파일명에 사용할 시각에서 유니코드나 경로 구분자를 허용하지 않습니다.
-pub(super) fn stamp(record: &CaptureRecord) -> String {
-    let value: String = record
-        .captured_at
-        .bytes()
-        .filter(u8::is_ascii_digit)
-        .take(14)
-        .map(char::from)
-        .collect();
-    if value.len() == 14 {
-        format!("{}_{}", &value[..8], &value[8..])
-    } else {
-        "00000000_000000".into()
-    }
-}
-
-// 폴더 저장 파일명은 영상 내보내기와 같은 지역 날짜·시·분 형식을 사용합니다.
-pub(super) fn save_name(record: &CaptureRecord) -> String {
+// 캡처 기록의 시각을 사용자의 지역 시각으로 바꾸고 읽을 수 없으면 비워 둡니다.
+fn local_time(record: &CaptureRecord) -> Option<SYSTEMTIME> {
     let digits: Vec<u16> = record
         .captured_at
         .bytes()
@@ -154,7 +138,7 @@ pub(super) fn save_name(record: &CaptureRecord) -> String {
         .map(|digit| u16::from(digit - b'0'))
         .collect();
     if digits.len() != 14 {
-        return "0000-00-00_00-00".into();
+        return None;
     }
     let part = |from: usize, to: usize| digits[from..to].iter().fold(0, |value, digit| value * 10 + digit);
     let mut time = SYSTEMTIME {
@@ -173,6 +157,34 @@ pub(super) fn save_name(record: &CaptureRecord) -> String {
             time = local;
         }
     }
+    Some(time)
+}
+
+// 최근 캡처 목록에 보일 지역 날짜와 시각이며 형식을 모르면 기록값을 그대로 보입니다.
+pub(super) fn date(record: &CaptureRecord) -> String {
+    local_time(record).map_or_else(
+        || record.captured_at.clone(),
+        |time| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
+            )
+        },
+    )
+}
+
+// 전달용 파일명의 지역 시각에는 유니코드나 경로 구분자를 넣지 않습니다.
+fn stamp(record: &CaptureRecord) -> String {
+    let time = local_time(record).unwrap_or_default();
+    format!(
+        "{:04}{:02}{:02}_{:02}{:02}{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
+    )
+}
+
+// 폴더 저장 파일명은 영상 내보내기와 같은 지역 날짜·시·분 형식을 사용합니다.
+pub(super) fn save_name(record: &CaptureRecord) -> String {
+    let time = local_time(record).unwrap_or_default();
     format!(
         "{:04}-{:02}-{:02}_{:02}-{:02}",
         time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute

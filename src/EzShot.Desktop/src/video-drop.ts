@@ -24,9 +24,10 @@ export function videoDropLayout(state: VideoState, items: VideoDropItem[], point
   return { placements, canvas: videoCanvasBounds([...referencedVideoRects(state), ...placements])! };
 }
 
-// 캔버스가 바뀌어도 기존 영상의 표시 배율과 화면 위치를 유지할 보기값을 계산합니다.
-export function preserveVideoDropView(oldCanvas: Rect, nextCanvas: Rect, stage: Stage, width: number, height: number): View {
-  const fit = Math.min(width / nextCanvas.width, height / nextCanvas.height);
+// 캔버스가 바뀌어도 기존 영상의 표시 배율과 화면 위치를 유지할 보기값을 계산합니다. 여백은 맞춤 배율에만 반영합니다.
+export function preserveVideoDropView(oldCanvas: Rect, nextCanvas: Rect, stage: Stage, width: number, height: number,
+  gap = { width: 0, height: 0 }): View {
+  const fit = Math.min((width - gap.width) / nextCanvas.width, (height - gap.height) / nextCanvas.height);
   return { zoom: stage.scale / fit,
     offsetX: stage.left + (nextCanvas.x - oldCanvas.x) * stage.scale - (width - nextCanvas.width * stage.scale) / 2,
     offsetY: stage.top + (nextCanvas.y - oldCanvas.y) * stage.scale - (height - nextCanvas.height * stage.scale) / 2 };

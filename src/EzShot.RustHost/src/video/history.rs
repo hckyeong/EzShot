@@ -215,6 +215,7 @@ fn encode(project: &Project) -> Vec<u8> {
         w.id(t.id);
         w.text(&t.name);
         w.flag(t.is_muted);
+        w.flag(t.is_visible);
     });
     w.list(&project.placements, |w, p| {
         w.id(p.id);
@@ -304,6 +305,7 @@ fn decode(data: &[u8]) -> HostResult<Project> {
             id: r.id()?,
             name: r.text()?,
             is_muted: r.flag()?,
+            is_visible: r.flag()?,
         })
     })?;
     let placements = r.list(|r| {

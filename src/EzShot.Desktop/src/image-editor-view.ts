@@ -1,78 +1,113 @@
-// 기존 이미지 편집창의 제목·명령·캔버스·최근 캡처·출력 순서를 유지합니다.
-export const imageEditorView = `
-<div class="ie-root" tabindex="0">
-  <div class="ie-tools" aria-label="이미지 편집 도구">
-    <div class="ie-command">
-      <div class="ie-row">
-        <button type="button" data-action="blank" title="2000 × 1500 빈 캔버스 · 편집 전 첫 붙여넣기는 이미지 크기에 맞추고 편집 후에는 이미지를 추가합니다">빈 캔버스</button>
-        <button type="button" data-action="reset">초기화</button>
-        <button type="button" data-action="undo">실행 취소</button>
-        <button type="button" data-action="redo">다시 실행</button>
-      </div>
-      <button type="button" data-action="original" aria-pressed="false" title="원본과 편집 결과를 번갈아 확인합니다">원본 보기</button>
-    </div>
-    <div class="ie-groups ie-row" aria-label="도구 그룹"></div>
-    <div class="ie-options ie-row" aria-label="도구 속성"></div>
-  </div>
-  <div class="ie-workspace">
-    <section class="ie-work" aria-label="이미지">
-      <div class="ie-info">선택된 이미지 없음</div>
-      <div class="ie-preview">
-        <div class="ie-preview-body">
-          <div class="ie-scroll">
-            <div class="ie-scroll-content">
-              <div class="ie-surface" aria-label="이미지 캔버스">
-                <div class="ie-bitmap"></div>
-                <div class="ie-expansion"></div>
-                <textarea class="ie-inline" aria-label="주석 텍스트 편집" rows="1" wrap="off" hidden></textarea>
-              </div>
-            </div>
-            <span class="ie-placeholder">Ctrl+V로 이미지를 붙여넣거나 캡처를 선택하세요.</span>
-          </div>
-          <canvas class="ie-overlay" aria-hidden="true"></canvas>
+import { buttonMarkup as button, iconMarkup } from "./editor-icons";
+import { shortcutLabel, shortcutTitle } from "./shortcuts";
+
+// 창의 틀은 열 때 만들어 단추 설명이 단축키 표와 항상 같은 키를 보이게 합니다.
+export function imageEditorView(): string {
+  const key = (id: string, text?: string): string => shortcutTitle("image", id, text);
+  return `
+<div class="ie-root eu">
+  <header class="ie-command">
+    ${button('data-action="blank"', "빈 캔버스", { title: `${key("blank", "2000 × 1500 빈 캔버스")} · 편집 전 첫 붙여넣기는 이미지 크기에 맞춥니다` })}
+    ${button('data-action="reset"', "초기화", { title: "모든 편집을 지우고 처음 이미지로 돌아갑니다. 실행 취소로 되돌릴 수 있습니다" })}
+    <i class="eu-divider"></i>
+    ${button('data-action="undo"', "실행 취소", { icon: "undo", iconOnly: true, title: key("undo") })}
+    ${button('data-action="redo"', "다시 실행", { icon: "redo", iconOnly: true, title: key("redo") })}
+    <i class="eu-space"></i>
+    <button type="button" data-action="drawer" class="eu-button ie-narrow" aria-expanded="false">${iconMarkup("list")}<span>캡처 <b data-role="count">0</b></span></button>
+    ${button('data-action="original" aria-pressed="false"', "원본 보기", { icon: "eye", title: "처음 이미지와 편집 결과를 번갈아 봅니다" })}
+    ${button('data-action="help"', "단축키 목록", { icon: "keyboard", iconOnly: true, title: key("help") })}
+    <i class="eu-divider"></i>
+    ${button('data-action="copyAll"', "복사", { icon: "copy", css: "eu-filled", title: key("copyAll") })}
+    ${button('data-action="save"', "저장", { icon: "save", css: "eu-primary", title: key("save") })}
+  </header>
+  <div class="eu-tools" role="toolbar" aria-label="이미지 편집 도구" aria-orientation="vertical"></div>
+  <div class="ie-options" role="group" aria-label="도구 속성"></div>
+  <section class="ie-work" aria-label="이미지">
+    <div class="ie-scroll" tabindex="0" aria-label="이미지 캔버스">
+      <div class="ie-scroll-content">
+        <div class="ie-surface">
+          <div class="ie-bitmap"></div>
+          <div class="ie-expansion"></div>
+          <textarea class="ie-inline" aria-label="주석 텍스트 편집" rows="1" hidden></textarea>
         </div>
-        <aside class="ie-effects" aria-label="효과 설정" hidden>
-          <div class="ie-panel-title"><strong>효과</strong><button type="button" data-action="effect-close" aria-label="효과 설정 닫기">&#xE711;</button></div>
-          <input class="ie-effect-search" type="search" placeholder="효과 검색" aria-label="효과 검색">
-          <div class="ie-effect-list" role="listbox" aria-label="효과 목록"></div>
-          <div class="ie-effect-properties"></div>
-          <div class="ie-effect-actions"><button type="button" data-action="effect-close">취소</button><button type="button" data-action="effect-apply">적용</button></div>
-        </aside>
       </div>
-      <div class="ie-zoom ie-row">
-        <button type="button" data-action="zoom-out" aria-label="이미지 축소" title="이미지 축소">&#xE71F;</button>
-        <output aria-label="이미지 배율">—</output>
-        <button type="button" data-action="zoom-in" aria-label="이미지 확대" title="이미지 확대">&#xE71E;</button>
-        <button type="button" data-action="fit" aria-label="이미지를 화면에 맞추기">화면 맞춤</button>
+    </div>
+    <span class="ie-placeholder">${shortcutLabel("image", "paste")}로 이미지를 붙여넣거나 캡처를 선택하세요.</span>
+    <canvas class="ie-overlay" aria-hidden="true"></canvas>
+    <div class="ie-object" role="toolbar" aria-label="선택한 항목" hidden>
+      ${button('data-action="duplicate"', "복제", { icon: "copy", title: key("duplicate") })}
+      ${button('data-action="delete"', "삭제", { icon: "trash", css: "eu-danger", title: key("delete", "선택한 항목 삭제") })}
+      <i class="eu-divider"></i>
+      ${button('data-action="forward"', "앞으로", { icon: "up", iconOnly: true, title: key("forward") })}
+      ${button('data-action="backward"', "뒤로", { icon: "down", iconOnly: true, title: key("backward") })}
+      ${button('data-action="order" aria-haspopup="menu" aria-expanded="false"', "순서 더 보기", { icon: "more", iconOnly: true, title: "맨 앞으로 · 맨 뒤로" })}
+    </div>
+  </section>
+  <aside class="ie-side" aria-label="최근 캡처와 효과">
+    <div class="eu-tabs" role="tablist" aria-label="오른쪽 패널">
+      <button type="button" role="tab" data-tab="history" aria-controls="ie-panel-history">최근 캡처 <span data-role="count">0</span></button>
+      <button type="button" role="tab" data-tab="effects" aria-controls="ie-panel-effects">효과</button>
+      <i class="eu-space"></i>
+      ${button('data-action="captures" aria-haspopup="menu" aria-expanded="false"', "캡처 목록 메뉴", { icon: "more", iconOnly: true })}
+      ${button('data-action="drawer.close"', "오른쪽 패널 닫기", { icon: "close", iconOnly: true, css: "ie-narrow" })}
+    </div>
+    <div id="ie-panel-history" class="ie-history" role="tabpanel" aria-label="최근 캡처">
+      <div class="ie-history-list eu-scroll" role="list" aria-label="최근 캡처 목록" tabindex="-1"></div>
+      <div class="ie-picked" role="group" aria-label="고른 캡처" hidden>
+        <span class="ie-picked-count" role="status"></span>
+        ${button('data-action="list.clear"', "고르기 해제", { icon: "close", iconOnly: true, title: key("cancel", "고르기 해제") })}
+        <div>
+          ${button('data-action="list.copy"', "복사", { css: "eu-filled", title: key("list.copy") })}
+          ${button('data-action="list.save"', "저장", { css: "eu-filled", title: key("list.save") })}
+          ${button('data-action="list.delete"', "삭제", { css: "eu-filled eu-danger", title: key("list.delete") })}
+        </div>
       </div>
-    </section>
-    <aside class="ie-history" aria-label="최근 캡처">
-      <strong>최근 캡처</strong>
-      <div class="ie-history-list" role="listbox" aria-label="최근 캡처 목록" aria-multiselectable="true" tabindex="0"></div>
-      <div class="ie-history-actions">
-        <div class="ie-history-count">0개 선택 · Ctrl 클릭 / Shift 범위 선택</div>
-        <div class="ie-history-note">캔버스로 드래그해 합성 · 창 밖으로 드래그해 저장 · Ctrl+C 복사 · Delete 삭제</div>
-        <div class="ie-row"><button type="button" data-action="history-delete" disabled>선택 삭제</button><button type="button" data-action="history-save">모두 저장</button><button type="button" data-action="history-clear">모두 삭제</button></div>
+    </div>
+    <div id="ie-panel-effects" class="ie-effects" role="tabpanel" aria-label="효과" hidden>
+      <div class="ie-effect-kinds" role="radiogroup" aria-label="효과와 배경"></div>
+      <div class="ie-effect-browser">
+        <label class="ie-search">${iconMarkup("search", 16)}<input type="search" placeholder="효과 검색" aria-label="효과 검색"></label>
+        <div class="ie-chips" role="radiogroup" aria-label="효과 분류"></div>
+        <div class="ie-effect-list eu-scroll" role="list" aria-label="효과 목록"></div>
       </div>
-    </aside>
-  </div>
-  <footer class="ie-output">
-    <div class="ie-status" role="status" aria-live="polite"></div>
-    <button type="button" data-action="copy-all">복사</button>
-    <button type="button" data-action="save">파일 저장</button>
-    <button type="button" data-action="close">닫기</button>
+      <section class="ie-effect-settings" aria-label="효과 설정" hidden>
+        <header>${button('data-action="effect.list"', "효과 목록으로", { icon: "caret", iconOnly: true, css: "ie-effect-back" })}<strong></strong><p></p></header>
+        <div class="ie-effect-properties eu-scroll"></div>
+        <div class="ie-effect-actions">
+          ${button('data-action="effect.close"', "취소", { css: "eu-filled", title: key("cancel", "적용하지 않고 닫기") })}
+          ${button('data-action="effect.apply"', "적용", { css: "eu-primary" })}
+        </div>
+      </section>
+    </div>
+  </aside>
+  <footer class="ie-footer">
+    <span class="ie-info"></span>
+    <span class="ie-status eu-status" role="status"></span>
+    <span class="ie-zoom" role="group" aria-label="이미지 배율">
+      ${button('data-action="zoomOut"', "축소", { icon: "minus", iconOnly: true, title: key("zoomOut") })}
+      <output aria-label="이미지 배율">—</output>
+      ${button('data-action="zoomIn"', "확대", { icon: "plus", iconOnly: true, title: `${key("zoomIn")} · ${shortcutLabel("image", "zoom.wheel")}` })}
+      ${button('data-action="fit" aria-pressed="false"', "화면 맞춤", { title: key("fit") })}
+      ${button('data-action="actual" aria-pressed="false"', "100%", { title: key("actual") })}
+    </span>
   </footer>
-  <dialog class="ie-dialog">
+  <dialog class="eu-dialog ie-dialog">
     <form method="dialog">
-      <strong></strong>
+      <h2></h2>
       <p></p>
-      <div class="ie-row"><button value="cancel">취소</button><button value="confirm">확인</button></div>
+      <div class="ie-dialog-buttons">${button('data-action="dialog.close"', "취소", { css: "eu-filled" })}<button value="confirm"></button></div>
     </form>
   </dialog>
-  <dialog class="ie-color-dialog" aria-label="색상 선택">
-    <div class="ie-panel-title"><strong>색상</strong><button type="button" aria-label="색상 설정 닫기" data-action="color-close">&#xE711;</button></div>
-    <label>색상 <input type="color"></label>
-    <label>불투명도 (%) <input type="range" min="0" max="100" step="1"></label>
-    <div class="ie-row"><button type="button" data-action="color-sample">스포이드</button><button type="button" data-action="color-apply">확인</button></div>
+  <dialog class="eu-dialog ie-color-dialog" aria-label="색상 선택">
+    <form method="dialog">
+      <h2>색상</h2>
+      <label><span>색</span><input type="color" aria-label="색"></label>
+      <label><span>불투명도</span><input type="range" min="0" max="100" step="1" aria-label="불투명도"><output></output></label>
+      <div class="ie-dialog-buttons">
+        ${button('data-action="color.sample"', "이미지에서 찍기", { icon: "dropper" })}<i class="eu-space"></i>
+        ${button('data-action="dialog.close"', "취소", { css: "eu-filled" })}<button class="eu-button eu-primary" value="confirm">확인</button>
+      </div>
+    </form>
   </dialog>
 </div>`;
+}

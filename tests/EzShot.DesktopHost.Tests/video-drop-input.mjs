@@ -6,9 +6,12 @@ const require = createRequire(new URL("../../src/EzShot.Desktop/package.json", i
 const sandbox = { exports: {}, window: { setTimeout }, console };
 vm.createContext(sandbox);
 const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS };
-const helper = await readFile(new URL("../../src/EzShot.Desktop/src/video-drop.ts", import.meta.url), "utf8");
-vm.runInContext(ts.transpileModule(helper, { compilerOptions: options }).outputText, sandbox);
-Object.assign(sandbox, sandbox.exports); sandbox.exports = {};
+// 편집기를 읽을 때 바로 쓰는 실제 함수를 먼저 준비하고 같은 exports를 이어서 씁니다.
+for (const name of ["video-drop", "shortcuts"]) {
+  const helper = await readFile(new URL(`../../src/EzShot.Desktop/src/${name}.ts`, import.meta.url), "utf8");
+  vm.runInContext(ts.transpileModule(helper, { compilerOptions: options }).outputText, sandbox);
+}
+Object.assign(sandbox, sandbox.exports);
 const source = (await readFile(new URL("../../src/EzShot.Desktop/src/video-editor.ts", import.meta.url), "utf8"))
   .replace(/^import .*$/gm, "") + "\nexport { VideoEditor };";
 // 실제 이벤트 메서드 본문을 DOM 없는 인스턴스에 연결하도록 화살표 필드만 메서드로 변환합니다.
@@ -42,7 +45,7 @@ function fixture(sourceMode = false) {
     viewport: { clientWidth: 600, clientHeight: 400, getBoundingClientRect() { return { left: 0, top: 0, right: 600, bottom: 400 }; } },
     timeline: { root: { getBoundingClientRect() { return { left: 0, top: 500, right: 1000, bottom: 700 }; } }, targetAt() { return { at: 4, trackId: "track" }; } },
     assetDrag: { pointer: 1, assetId: "b", projectId: "p", start: { x: 800, y: 200 }, latest: { x: 800, y: 200 }, moved: false, ids: [] },
-    root: { setPointerCapture() {}, hasPointerCapture() { return false; } },
+    root: { classList: { add() {}, remove() {} }, setPointerCapture() {}, hasPointerCapture() { return false; } },
     find(selector) { return selector === ".v-assets" ? library : drop; },
     stop() {}, canvasCancel() {}, renderAssets() {}, controls() {}, effectOptions() {}, showAssetDrop() {}, placeStage() {}, drawGuides() {},
     status(error) { errors.push(String(error)); }, async fitTimeline() { calls.push({ method: "fit" }); },

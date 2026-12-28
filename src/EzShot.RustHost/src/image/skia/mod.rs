@@ -473,6 +473,24 @@ impl Surface {
         &self.pixels
     }
 
+    // 지금까지 그린 픽셀 가운데 정수 영역만 독립 비트맵으로 복사합니다.
+    pub(crate) fn part(&self, area: Rect) -> HostResult<Bitmap> {
+        if area.empty() || area.intersect(Rect::image(self.width, self.height)) != area {
+            return Err("복사할 캔버스 영역이 올바르지 않습니다.".into());
+        }
+        let (width, height) = (area.width() as u32, area.height() as u32);
+        let mut bytes = zeroes(size(width, height)?)?;
+        let rows = self
+            .pixels
+            .chunks_exact(self.width as usize * 4)
+            .skip(area.top as usize);
+        let left = area.left as usize * 4;
+        for (target, source) in bytes.chunks_exact_mut(width as usize * 4).zip(rows) {
+            target.copy_from_slice(&source[left..left + target.len()]);
+        }
+        Bitmap::new(width, height, bytes)
+    }
+
     // 모든 C 캔버스 참조를 놓은 뒤 픽셀만 새 문서 비트맵으로 이동합니다.
     pub(crate) fn into_bitmap(mut self) -> HostResult<Bitmap> {
         self.surface.take();

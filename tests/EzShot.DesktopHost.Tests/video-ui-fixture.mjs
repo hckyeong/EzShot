@@ -31,6 +31,8 @@ function frame(at) {
 const api={
   async call(method,args={}) {
     window.calls.push([method,args]);
+    if (method==="video.projects") return {projects:[]};
+    if (method==="video.fonts") return ["Arial"];
     if (method==="video.cache") return {revision:4,ranges:[{start:0,end:2}],bytes:128000};
     if (method==="video.waveform") return {bins:[{minimum:-.2,maximum:.4,rms:.3}],failed:false};
     if (method==="video.export") return {path:args.path};
@@ -38,6 +40,7 @@ const api={
     if (method==="video.source") {state.sourceMode=true;state.sourceAsset=args.assetId;}
     if (method==="video.program") state.sourceMode=false;
     if (method==="video.command") {
+      if (args.operation==="clearSelection") state.selection={clipIds:[],effectIds:[],primary:null};
       if (args.operation==="select") state.selection={clipIds:args.effect?[]:[args.id],effectIds:args.effect?[args.id]:[],primary:{id:args.id,isEffect:!!args.effect}};
       if (args.operation==="view") state.view={zoom:args.zoom,offsetX:args.offsetX,offsetY:args.offsetY};
       if (args.operation==="selectPlacements") {

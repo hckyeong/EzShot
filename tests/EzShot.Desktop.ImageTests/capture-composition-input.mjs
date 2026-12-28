@@ -22,21 +22,21 @@ function editor() {
     capturePress: { id: "b", point: { x: 700, y: 300 }, latest: { x: 700, y: 300 }, pointer: 1,
       hotSpot: { x: .5, y: .5 }, generation: 3, dragging: false, control: false, shift: false },
     history: { setPointerCapture() {}, hasPointerCapture() { return false; } },
-    surface: { getBoundingClientRect() { return { left: 100, top: 100 }; } },
-    scroll: { scrollLeft: 0, scrollTop: 0, getBoundingClientRect() { return { left: 0, top: 0, right: 600, bottom: 600 }; } },
+    surface: { style: {}, getBoundingClientRect() { return { left: 100, top: 100, width: 160, height: 120 }; } },
+    scroll: { scrollLeft: 0, scrollTop: 0, clientWidth: 600, clientHeight: 600, getBoundingClientRect() { return { left: 0, top: 0, right: 600, bottom: 600 }; } },
+    status: { textContent: "" }, frame: { slide(by) { calls.push({ method: "slide", args: by }); } },
     context: { api: {
       async call(method, args) {
         calls.push({ method, args });
         if (method === "image.history.prepareDrop") return preparation;
         if (method === "image.history.transfer") return ["a.png", "b.png"];
         if (method === "image.history.drag") return { transferred: true };
-        if (method === "image.drop.preview") return { position: args, canvas: { x: -60, y: -30, width: 700, height: 510 } };
-        if (method === "image.insert") return { ...state, width: 700, height: 510 };
+        if (method === "image.insert") return { ...state, width: 700, height: 510, origin: { x: 60, y: 30 } };
         throw new Error(method);
       },
       async bytes() { return new ArrayBuffer(4); }
     } },
-    completeText() {}, flushPointer() {}, clearDropPreview() {}, requestFrame() {},
+    completeText() {}, flushPointer() {}, clearDropPreview() {}, requestFrame() {}, showZoom() {}, drawOverlay() {},
     notify(error) { errors.push(String(error)); }, setState(next) { this.state = next; },
     selectCapture(...args) { calls.push({ method: "selectCapture", args }); },
     async fileDrag() {}, fit() { throw new Error("합성 후 배율이 바뀌면 안 됩니다."); }
@@ -58,6 +58,9 @@ async function drain(e) { for (let i = 0; i < 4; i++) { await e.queue; await new
   assert.deepEqual(JSON.parse(JSON.stringify(inserted[0].args)), { generation: 3, ids: ["a", "b"], x: -60, y: -30 });
   assert.ok(!calls.some(x => x.method === "image.history.transfer" || x.method === "image.history.drag"));
   assert.equal(e.zoom, .25); assert.equal(e.state.width, 700); assert.equal(e.capturePress, null);
+  // 캔버스가 왼쪽 위로 넓어진 만큼 화면을 옮겨 보던 사진과 이전 그림을 같은 자리에 둡니다.
+  assert.deepEqual([e.scroll.scrollLeft, e.scroll.scrollTop], [15, 7.5]);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(x => x.method === "slide").map(x => x.args))), [{ x: 60, y: 30 }]);
   assert.deepEqual(errors, []);
 }
 
@@ -87,4 +90,4 @@ for (const replace of [false, true]) {
   assert.equal(calls.filter(x => x.method === "image.history.drag").length, 1);
   assert.ok(!calls.some(x => x.method === "image.insert")); assert.deepEqual(errors, []);
 }
-console.log("목록 합성 입력 검사 통과: 빠른 놓기·복수 선택·음수 좌표·취소·세대 교체·클릭·외부 전송");
+console.log("목록 합성 입력 검사 통과: 빠른 놓기·복수 선택·음수 좌표·보던 자리 유지·취소·세대 교체·클릭·외부 전송");

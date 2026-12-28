@@ -70,6 +70,9 @@ impl Plan {
             .collect::<HostResult<_>>()?;
         let mut descriptors = Vec::new();
         for clip in &project.normalize_clips(false)? {
+            if !project.track_visible(clip.track_id) {
+                continue;
+            }
             let position = project
                 .placements
                 .iter()

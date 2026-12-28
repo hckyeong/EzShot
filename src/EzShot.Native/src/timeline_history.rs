@@ -131,7 +131,16 @@ fn validate_node(kind: usize, data: &[u8]) -> Result<(), i32> {
         0 => {
             r.take(104)?;
         }
-        1 | 4 => {
+        // 영상 트랙은 음소거 뒤에 화면 표시 여부가 더 올 수 있습니다.
+        1 => {
+            r.take(16)?;
+            r.text()?;
+            r.boolean()?;
+            if r.end().is_err() {
+                r.boolean()?;
+            }
+        }
+        4 => {
             r.take(16)?;
             r.text()?;
             r.boolean()?;
@@ -875,5 +884,38 @@ mod tests {
         assert_eq!(unsafe { ezshot_history_destroy(handle) }, 0);
         assert!(shared.upgrade().is_none());
         assert!(changed.upgrade().is_none());
+    }
+
+    // 화면 표시 여부는 영상 트랙에서만 더 읽고 바뀌면 새 이력으로 구분하는지 확인합니다.
+    #[test]
+    fn video_track_accepts_optional_visibility() {
+        // 식별자·한 글자 이름 뒤에 주어진 불리언을 붙인 트랙 레코드를 만듭니다.
+        let track = |flags: &[u8]| {
+            let mut data = vec![5; 16];
+            data.extend(1u32.to_le_bytes());
+            data.extend([b'a', 0]);
+            data.extend(flags);
+            data
+        };
+        assert_eq!(validate_node(1, &track(&[1])), Ok(()));
+        assert_eq!(validate_node(1, &track(&[1, 0])), Ok(()));
+        assert_eq!(validate_node(1, &track(&[1, 2])), Err(FORMAT));
+        assert_eq!(validate_node(1, &track(&[1, 0, 0])), Err(FORMAT));
+        assert_eq!(validate_node(4, &track(&[1, 0])), Err(FORMAT));
+        let mut shown = snapshot();
+        shown.lists[1] = Arc::new(vec![Arc::new(Node {
+            id: [5; 16],
+            data: track(&[0, 1]).into_boxed_slice(),
+        })]);
+        let mut hidden = shown.clone();
+        hidden.lists[1] = Arc::new(vec![Arc::new(Node {
+            id: [5; 16],
+            data: track(&[0, 0]).into_boxed_slice(),
+        })]);
+        assert!(!same(&shown, &hidden));
+        assert!(same(
+            &hidden,
+            &decode(&encode(&hidden).unwrap(), Some(&shown)).unwrap()
+        ));
     }
 }

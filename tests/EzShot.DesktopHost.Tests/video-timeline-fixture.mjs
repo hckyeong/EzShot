@@ -40,7 +40,7 @@ function fixture(selected = [], effects = []) {
   // 실제 막대의 행 좌표에 포인터 이벤트를 전달합니다.
   function pointer(kind, x, target = root.querySelector(".v-track-video .v-span[data-id='a']"), y) {
     const rect = target.getBoundingClientRect();
-    target.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 1, button: 0, clientX: root.getBoundingClientRect().left + 110 + x*100, clientY: y ?? rect.top + rect.height/2 }));
+    target.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 1, button: 0, clientX: root.getBoundingClientRect().left + 132 + x*100, clientY: y ?? rect.top + rect.height/2 }));
   }
   return { root, timeline, calls, interactions, errors, selection, commit, pointer,
     bars: id => [...root.querySelectorAll(`.v-span[data-id='${id}']`)],
@@ -73,7 +73,7 @@ await test("놓은 위치는 이동 응답까지 유지", async () => {
     check(video.isConnected && preview && video.style.transform === preview, "확정 응답 전에 이동 표시가 초기화됨");
     check(f.calls.filter(call => call.operation === "move").length === 1, "이동 명령은 한 번이어야 함");
     f.commit.resolve(); await drain();
-    check(f.bars("a")[0].style.left === "310px" && !f.bars("a")[0].style.transform, "최종 위치가 다름");
+    check(f.bars("a")[0].style.left === "332px" && !f.bars("a")[0].style.transform, "최종 위치가 다름");
     check(f.interactions.at(-1) === false, "편집 보류가 해제되지 않음");
   } finally { f.dispose(); }
 });
@@ -97,7 +97,7 @@ await test("취소 후 늦게 도착한 선택 응답은 이동하지 않음", a
     f.root.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
     f.selection.resolve(); await drain();
     check(!f.calls.some(call => call.operation === "move"), "취소한 이동이 실행됨");
-    check(f.bars("a")[0].style.left === "210px" && !f.bars("a")[0].style.transform, "취소 위치가 복구되지 않음");
+    check(f.bars("a")[0].style.left === "232px" && !f.bars("a")[0].style.transform, "취소 위치가 복구되지 않음");
   } finally { f.dispose(); }
 });
 await test("편집 전환 후 이전 드래그의 늦은 확정 차단", async () => {
@@ -119,7 +119,7 @@ await test("선택 응답 전에 놓아도 표시와 최종 이동 일치", asyn
     check(video.isConnected && preview === video.style.transform, "늦은 선택 응답이 이동 표시를 지움");
     check(Math.abs(f.calls.find(call => call.operation === "move").args.at - 1.713) < .000001, "미리보기와 전달 시간이 다름");
     f.commit.resolve(); await drain();
-    check(Math.abs(parseFloat(f.bars("a")[0].style.left) - 281.3) < .000001, "확정 위치가 다름");
+    check(Math.abs(parseFloat(f.bars("a")[0].style.left) - 303.3) < .000001, "확정 위치가 다름");
   } finally { f.dispose(); }
 });
 await test("포인터 캡처 손실은 취소하고 다시 이동 가능", async () => {

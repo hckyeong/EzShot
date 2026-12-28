@@ -18,7 +18,7 @@ export function parseImageFrame(buffer: ArrayBuffer): ImagePacket {
   const count = bytes.getInt32(16, true);
   const scale = bytes.getFloat32(20, true);
   if (width < 0 || width > 32768 || height < 0 || height > 32768 || width * height > maxPixels ||
-      mode < 0 || mode > 5 || count < 0 || count > 65536 || !Number.isFinite(scale) || scale <= 0 || scale > 1)
+      mode < 0 || mode > 6 || count < 0 || count > 65536 || !Number.isFinite(scale) || scale <= 0 || scale > 1)
     throw new Error("이미지 표시 크기가 올바르지 않습니다.");
   let offset = 24;
   const parts: FramePart[] = [];
@@ -50,6 +50,8 @@ export class ImageCanvasLayers {
   private size: ImagePoint = { x: 0, y: 0 };
   private width = 0;
   private height = 0;
+  private shift: ImagePoint = { x: 0, y: 0 };
+  private held: { floating?: FloatingImage | null; move?: ImagePoint } = {};
 
   // 정지 결과와 변경 타일 및 분리 픽셀을 실제 합성 순서로 겹칩니다.
   constructor(root: HTMLElement) {
@@ -72,11 +74,12 @@ export class ImageCanvasLayers {
       this.width = frame.width;
       this.height = frame.height;
       this.mode = frame.mode;
+      this.release();
       for (const canvas of this.canvases) {
         canvas.width = canvas.height = 0;
         canvas.hidden = true;
       }
-      if (frame.mode === 2) {
+      if (frame.mode === 2 || frame.mode === 6) {
         const sample = frame.parts.find(part => part.layer === 1);
         const active = this.canvases[2];
         active.width = sample?.width ?? Math.ceil(frame.width * frame.scale);
@@ -100,11 +103,20 @@ export class ImageCanvasLayers {
       canvas.hidden = false;
     }
     this.root.classList.toggle("ie-pixel-clip", this.mode === 4);
-    this.root.classList.toggle("ie-image-moving", this.mode === 5);
+    this.root.classList.toggle("ie-image-moving", this.mode === 5 || this.mode === 6);
   }
+
+  // 캔버스의 원점이 옮겨지면 새 그림을 받을 때까지 지금 그림을 보이던 자리에 둡니다.
+  slide(by: ImagePoint): void { this.shift = { x: this.shift.x + by.x, y: this.shift.y + by.y }; }
+
+  // 새 그림에는 옮겨진 원점과 놓은 자리가 이미 들어 있으므로 임시로 맞춘 자리를 지웁니다.
+  private release(): void { this.shift = { x: 0, y: 0 }; this.held = {}; }
 
   // 줌·자유 변형·이미지 이동은 받은 픽셀을 다시 변환하지 않고 배치 기하만 바꿉니다.
   resize(zoom: number, floating?: FloatingImage | null, move?: ImagePoint): void {
+    // 끌던 그림은 놓은 뒤에도 새 그림을 받을 때까지 놓은 자리에 둡니다.
+    if (floating || move) this.held = { floating, move }; else ({ floating, move } = this.held);
+    this.root.style.translate = this.shift.x || this.shift.y ? this.shift.x * zoom + "px " + this.shift.y * zoom + "px" : "";
     for (let index = 0; index < 4; ++index) {
       const canvas = this.canvases[index];
       if (canvas.hidden) continue;
@@ -121,10 +133,19 @@ export class ImageCanvasLayers {
     canvas.style.width = bounds.width * zoom + "px";
     canvas.style.height = bounds.height * zoom + "px";
     canvas.style.transform = "rotate(" + (floating?.rotation ?? 0) + "deg)";
+    canvas.style.clipPath = this.mode === 6 ? this.outside(bounds, zoom) : "";
+  }
+
+  // 가리기 도구 아래의 사진은 합성 결과에 이미 들어 있으므로 캔버스 밖으로 나간 부분만 보입니다.
+  private outside(bounds: ImageBox, zoom: number): string {
+    const left = -bounds.x * zoom, top = -bounds.y * zoom, right = left + this.width * zoom, bottom = top + this.height * zoom;
+    const hole = [[left, top], [left, bottom], [right, bottom], [right, top], [left, top]].map(([x, y]) => x + "px " + y + "px");
+    return "polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, " + hole.join(", ") + ")";
   }
 
   // 창 종료 시 WebView가 소유한 픽셀 버퍼를 즉시 놓습니다.
   clear(): void {
+    this.release();
     for (const canvas of this.canvases) { canvas.width = canvas.height = 0; canvas.hidden = true; }
   }
 }

@@ -13,7 +13,45 @@ use std::sync::Arc;
 pub(super) struct Scene {
     pub base: Bitmap,
     pub source_bounds: Rect,
+    // 처음 연 그림의 왼쪽 위가 지금 캔버스에서 놓인 자리입니다. 화면이 보던 픽셀을 따라갈 때 씁니다.
+    pub origin: Point,
     pub shapes: Vec<Shape>,
+}
+
+impl Scene {
+    // 전체를 어둡게 하는 스포트라이트를 먼저, 나머지는 쌓인 순서대로 돌려줍니다.
+    pub fn ordered(&self) -> impl Iterator<Item = &Shape> {
+        let first = |shape: &&Shape| shape.tool == "Spotlight";
+        self.shapes
+            .iter()
+            .filter(first)
+            .chain(self.shapes.iter().filter(move |shape| !first(shape)))
+    }
+
+    // 편집 중인 항목을 뺀 나머지를 확정될 합성 순서에 따라 아래와 위로 나눕니다.
+    pub fn around(&self, index: Option<usize>, active: &Shape) -> (Vec<&Shape>, Vec<&Shape>) {
+        let rank = |index: usize, shape: &Shape| (shape.tool != "Spotlight", index);
+        let position = rank(index.unwrap_or(usize::MAX), active);
+        let mut items: Vec<_> = self
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(index, shape)| (rank(index, shape), shape))
+            .filter(|(rank, _)| *rank != position)
+            .collect();
+        items.sort_by_key(|(rank, _)| *rank);
+        let above = items.partition_point(|(rank, _)| *rank < position);
+        let mut below: Vec<_> = items.into_iter().map(|(_, shape)| shape).collect();
+        let above = below.split_off(above);
+        (below, above)
+    }
+}
+
+// 가리기·확대 도구가 아래 그림에서 미리 만든 픽셀과 그릴 위치입니다.
+pub(super) struct Patch {
+    bitmap: Bitmap,
+    from: Rect,
+    to: Rect,
 }
 
 #[derive(Clone)]
@@ -79,6 +117,35 @@ impl Shape {
         rect.inflate(thickness * if self.tool == "Arrow" { 5. } else { 0.5 } + 3.)
     }
 
+    // 아래에 그려진 그림을 읽어 결과를 만드는 도구인지 확인합니다.
+    pub fn samples(&self) -> bool {
+        !self.rasterized
+            && matches!(
+                self.tool.as_str(),
+                "Blur" | "Pixelate" | "SmartEraser" | "Magnify"
+            )
+    }
+
+    // 읽거나 바꾸는 픽셀이 모두 들어가는 정수 경계를 구합니다.
+    pub fn extent(&self, canvas: Rect) -> Rect {
+        let rect = self.bounds();
+        outward(
+            if self.rasterized || matches!(self.tool.as_str(), "Image" | "Raster") {
+                rotate_bounds(rect, self.rotation)
+            } else if self.samples() {
+                // 회전한 도구도 회전 전 위치의 픽셀을 읽으므로 두 범위를 함께 포함합니다.
+                rect.union(rotate_bounds(rect, self.rotation))
+            } else {
+                match self.tool.as_str() {
+                    "Spotlight" => canvas,
+                    // 말풍선 꼬리는 본문 아래로 11픽셀 나옵니다.
+                    "SpeechBalloon" => rotate_bounds(rect.inflate(12.), self.rotation),
+                    _ => self.visual(),
+                }
+            },
+        )
+    }
+
     // 위치·크기 조작에서 원래 Pen 점도 같은 비율로 갱신합니다.
     pub fn reposition(&mut self, target: Rect) {
         let origin = self.bounds();
@@ -135,8 +202,17 @@ impl Shape {
         }
     }
 
-    // 렌더링 엔진의 실제 글리프 측정으로 새 텍스트 크기를 정합니다.
+    // 실제 글리프 측정으로 텍스트는 글에 딱 맞추고 말풍선은 폭을 두고 모자란 높이만 늘립니다.
     pub fn fit_text(&mut self, graphics: &Graphics) -> HostResult<()> {
+        if self.tool == "SpeechBalloon" {
+            let rect = self.bounds();
+            let style = self.text_style(Some((rect.width() - 16.).max(1.)));
+            let size = graphics.measure_text(&self.text, &style)?;
+            let bottom = rect.bottom.max(rect.top + size.height().ceil() + 10.);
+            self.from = Point::new(rect.left, rect.top);
+            self.to = Point::new(rect.right, bottom);
+            return Ok(());
+        }
         let size = graphics.measure_text(&self.text, &self.text_style(None))?;
         self.to = Point::new(
             self.from.x + size.width().ceil().max(1.),
@@ -150,37 +226,121 @@ impl Shape {
 pub(super) fn render(
     graphics: &Arc<Graphics>,
     scene: &Scene,
-    skip: Option<u64>,
     cancel: &Cancellation,
 ) -> HostResult<Bitmap> {
-    let mut surface = Surface::bgra(
-        graphics.clone(),
-        scene.base.width,
-        scene.base.height,
-        Some(&scene.base.bytes),
-    )?;
-    for item in &scene.shapes {
-        if Some(item.id) == skip || item.tool != "Spotlight" {
+    let canvas = scene.base.bounds();
+    compose(graphics, &scene.base, canvas, scene.ordered(), cancel)?.into_bitmap()
+}
+
+// 캔버스의 정수 영역만 주어진 순서로 합성합니다. 걸치는 가리기 도구의 범위는 모두 포함해야 합니다.
+pub(super) fn compose<'a>(
+    graphics: &Arc<Graphics>,
+    base: &Bitmap,
+    region: Rect,
+    items: impl IntoIterator<Item = &'a Shape>,
+    cancel: &Cancellation,
+) -> HostResult<Surface> {
+    let canvas = base.bounds();
+    let (width, height) = (region.width() as u32, region.height() as u32);
+    let mut surface = Surface::bgra(graphics.clone(), width, height, None)?;
+    let origin = Point::new(-region.left, -region.top);
+    surface.image(base, region, region.offset(origin.x, origin.y), 255)?;
+    for item in items {
+        if item.extent(canvas).intersect(region).empty() {
             continue;
         }
         cancel.check()?;
-        draw(&mut surface, &scene.base, item, cancel)?;
+        let patch = sample(&surface, region, canvas, item, cancel)?;
+        surface.transform(
+            origin,
+            Point::default(),
+            0.,
+            Point::new(1., 1.),
+            |surface| draw(surface, canvas, item, patch.as_ref()),
+        )?;
     }
-    for item in &scene.shapes {
-        if Some(item.id) != skip && item.tool != "Spotlight" {
-            cancel.check()?;
-            draw(&mut surface, &scene.base, item, cancel)?;
+    Ok(surface)
+}
+
+// 바뀐 영역에 걸치는 가리기 도구의 범위까지 넓혀 다시 합성할 영역을 정합니다.
+pub(super) fn reach(items: &[&Shape], mut area: Rect, canvas: Rect) -> Rect {
+    loop {
+        let before = area;
+        for item in items.iter().filter(|item| item.samples()) {
+            let extent = item.extent(canvas);
+            if !extent.intersect(area).empty() {
+                area = area.union(extent);
+            }
+        }
+        if area == before {
+            return area.intersect(canvas);
         }
     }
-    surface.into_bitmap()
+}
+
+// 지금까지 합성한 그림에서 모자이크·흐림·스마트 지우개·돋보기의 결과를 만듭니다.
+pub(super) fn sample(
+    surface: &Surface,
+    region: Rect,
+    canvas: Rect,
+    shape: &Shape,
+    cancel: &Cancellation,
+) -> HostResult<Option<Patch>> {
+    let rect = shape.bounds();
+    if !shape.samples() || rect.width() < 1. || rect.height() < 1. {
+        return Ok(None);
+    }
+    let area = outward(rect).intersect(canvas).intersect(region);
+    if area.empty() {
+        return Ok(None);
+    }
+    let below = surface.part(area.offset(-region.left, -region.top))?;
+    let bitmap = match shape.tool.as_str() {
+        "Magnify" => {
+            let scale = number(&shape.options, "Magnify.scale", 2.).max(1.) as f32;
+            let center = rect.center();
+            let source = Rect::new(
+                center.x - rect.width() / scale / 2.,
+                center.y - rect.height() / scale / 2.,
+                center.x + rect.width() / scale / 2.,
+                center.y + rect.height() / scale / 2.,
+            )
+            .intersect(canvas);
+            return Ok(Some(Patch {
+                bitmap: below,
+                from: source.offset(-area.left, -area.top),
+                to: rect,
+            }));
+        }
+        "SmartEraser" => eraser(&below, below.bounds(), cancel)?,
+        "Blur" => filter(
+            &below,
+            1,
+            1,
+            number(&shape.options, "Blur.strength", 10.) / 2.,
+            cancel,
+        )?,
+        _ => filter(
+            &below,
+            0,
+            number(&shape.options, "Pixelate.blockSize", 12.) as u32,
+            1.,
+            cancel,
+        )?,
+    };
+    Ok(Some(Patch {
+        from: bitmap.bounds(),
+        bitmap,
+        to: area,
+    }))
 }
 
 // 원래 도형이나 부분 지우기로 확정한 비트맵을 같은 순서와 좌표로 그립니다.
 pub(super) fn draw(
     surface: &mut Surface,
-    source: &Bitmap,
+    canvas: Rect,
     shape: &Shape,
-    cancel: &Cancellation,
+    patch: Option<&Patch>,
 ) -> HostResult<()> {
     let rect = shape.bounds();
     let style = shape.style();
@@ -301,7 +461,7 @@ pub(super) fn draw(
                 )),
             ),
             "Spotlight" => {
-                let b = source.bounds();
+                let b = canvas;
                 let position = rect.intersect(b);
                 let dark = pure(alpha(
                     0xff000000,
@@ -319,45 +479,10 @@ pub(super) fn draw(
                 }
                 Ok(())
             }
-            "Magnify" => {
-                let scale = number(&shape.options, "Magnify.scale", 2.).max(1.) as f32;
-                let center = rect.center();
-                let area = Rect::new(
-                    center.x - rect.width() / scale / 2.,
-                    center.y - rect.height() / scale / 2.,
-                    center.x + rect.width() / scale / 2.,
-                    center.y + rect.height() / scale / 2.,
-                )
-                .intersect(source.bounds());
-                surface.image(source, area, rect, 255)
-            }
-            "Blur" | "Pixelate" | "SmartEraser" => {
-                if rect.width() < 1. || rect.height() < 1. {
-                    return Ok(());
-                }
-                let area = integer_bounds(rect, source)?;
-                let Some(area) = area else {
-                    return Ok(());
-                };
-                let patch = match shape.tool.as_str() {
-                    "SmartEraser" => eraser(source, area, cancel)?,
-                    "Blur" => filter(
-                        &crop(source, area, cancel)?,
-                        1,
-                        1,
-                        number(&shape.options, "Blur.strength", 10.) / 2.,
-                        cancel,
-                    )?,
-                    _ => filter(
-                        &crop(source, area, cancel)?,
-                        0,
-                        number(&shape.options, "Pixelate.blockSize", 12.) as u32,
-                        1.,
-                        cancel,
-                    )?,
-                };
-                surface.image(&patch, patch.bounds(), area, 255)
-            }
+            // 아래 그림이 비치지 않도록 겹치지 않고 그 자리의 픽셀을 바꿉니다.
+            "Magnify" | "Blur" | "Pixelate" | "SmartEraser" => patch.map_or(Ok(()), |patch| {
+                surface.draw_sampled_image(&patch.bitmap, patch.from, patch.to, 255, 3, true)
+            }),
             _ => Err("지원하지 않는 이미지 주석입니다.".into()),
             }
         },
@@ -388,8 +513,9 @@ pub(super) fn freeze(
         Point::default(),
         0.,
         Point::new(1., 1.),
-        |surface| draw(surface, bitmap, &shape, cancel),
+        |surface| draw(surface, bitmap.bounds(), &shape, None),
     )?;
+    cancel.check()?;
     shape.image = Some(surface.into_bitmap()?);
     shape.from = Point::new(bounds.left, bounds.top);
     shape.to = Point::new(bounds.right, bounds.bottom);
@@ -429,6 +555,16 @@ pub(super) fn rotate_bounds(rect: Rect, degrees: f32) -> Rect {
     )
 }
 
+// 걸치는 픽셀이 모두 들어가도록 경계를 바깥쪽 정수로 넓힙니다.
+pub(super) fn outward(rect: Rect) -> Rect {
+    Rect::new(
+        rect.left.floor(),
+        rect.top.floor(),
+        rect.right.ceil(),
+        rect.bottom.ceil(),
+    )
+}
+
 // 실제 디스크 픽셀과 교차하는 정수 영역을 반환합니다.
 pub(super) fn integer_bounds(rect: Rect, bitmap: &Bitmap) -> HostResult<Option<Rect>> {
     if ![rect.left, rect.top, rect.right, rect.bottom]
@@ -437,13 +573,7 @@ pub(super) fn integer_bounds(rect: Rect, bitmap: &Bitmap) -> HostResult<Option<R
     {
         return Err("이미지 영역 범위가 올바르지 않습니다.".into());
     }
-    let area = Rect::new(
-        rect.left.floor(),
-        rect.top.floor(),
-        rect.right.ceil(),
-        rect.bottom.ceil(),
-    )
-    .intersect(bitmap.bounds());
+    let area = outward(rect).intersect(bitmap.bounds());
     Ok((!area.empty()).then_some(area))
 }
 
@@ -473,8 +603,45 @@ pub(super) fn resize(
     surface.into_bitmap()
 }
 
-// 기존 Rust 미리 곱한 BGRA 모자이크·흐림을 같은 요청 취소와 함께 호출합니다.
-pub(super) fn filter(
+// 모자이크·흐림은 색만 섞고 픽셀마다의 투명도는 원본 그대로 둡니다.
+fn filter(
+    bitmap: &Bitmap,
+    kind: u32,
+    block: u32,
+    sigma: f64,
+    cancel: &Cancellation,
+) -> HostResult<Bitmap> {
+    let mut colors = bitmap.bytes.as_ref().clone();
+    if colors.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+        return mix(colors, bitmap, kind, block, sigma, cancel);
+    }
+    // 투명한 픽셀의 빈 색이 번지지 않도록 미리 곱한 색과 투명도를 같은 방법으로 섞어 나눕니다.
+    let mut weights = zeroes(colors.len())?;
+    for (color, weight) in colors.chunks_exact_mut(4).zip(weights.chunks_exact_mut(4)) {
+        weight.copy_from_slice(&[color[3], color[3], color[3], 255]);
+        color[3] = 255;
+    }
+    let colors = mix(colors, bitmap, kind, block, sigma, cancel)?;
+    let weights = mix(weights, bitmap, kind, block, sigma, cancel)?;
+    let mut output = bitmap.bytes.as_ref().clone();
+    let mixed = colors
+        .bytes
+        .chunks_exact(4)
+        .zip(weights.bytes.chunks_exact(4));
+    for (pixel, (color, weight)) in output.chunks_exact_mut(4).zip(mixed) {
+        let alpha = u32::from(pixel[3]);
+        let weight = u32::from(weight[0]).max(1);
+        for channel in 0..3 {
+            let value = (u32::from(color[channel]) * alpha + weight / 2) / weight;
+            pixel[channel] = value.min(alpha) as u8;
+        }
+    }
+    Bitmap::new(bitmap.width, bitmap.height, output)
+}
+
+// 불투명하게 다루는 BGRA 픽셀에 기존 Rust 모자이크·흐림을 같은 요청 취소와 함께 적용합니다.
+fn mix(
+    mut work: Vec<u8>,
     bitmap: &Bitmap,
     kind: u32,
     block: u32,
@@ -482,8 +649,9 @@ pub(super) fn filter(
     cancel: &Cancellation,
 ) -> HostResult<Bitmap> {
     let pixels = bitmap.width as usize * bitmap.height as usize;
+    // 엔진은 결과 버퍼에 있던 알파를 색에 곱하므로 불투명 값으로 채워 넘깁니다.
     let mut output = zeroes(pixels * 4)?;
-    let mut work = bitmap.bytes.as_ref().clone();
+    output.fill(255);
     let mut scratch = Vec::<f32>::new();
     if kind == 1 {
         scratch
