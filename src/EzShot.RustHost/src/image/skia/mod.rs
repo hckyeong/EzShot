@@ -662,7 +662,7 @@ impl Surface {
         Ok(())
     }
 
-    // 선과 방향을 가진 한쪽 또는 양쪽 화살촉을 그립니다.
+    // 몸통과 한쪽 또는 양쪽 화살촉을 한 면으로 채워 화살촉 꼭짓점이 항상 가장 바깥에 오게 합니다.
     pub(crate) fn arrow(
         &mut self,
         from: Point,
@@ -670,38 +670,63 @@ impl Surface {
         style: Style,
         both: bool,
     ) -> HostResult<()> {
-        self.line(from, to, style)?;
-        self.arrow_tip(from, to, style)?;
-        if both {
-            self.arrow_tip(to, from, style)?;
-        }
-        Ok(())
-    }
-
-    // 화면을 가리키는 삼각형 화살촉을 선폭과 원본 길이에서 계산합니다.
-    fn arrow_tip(&mut self, from: Point, to: Point, style: Style) -> HostResult<()> {
         let distance = from.distance(to);
         if distance < 0.01 {
             return Ok(());
         }
         let dx = (to.x - from.x) / distance;
         let dy = (to.y - from.y) / distance;
-        let length = (style.width * 4.).min(distance * 0.75).max(1.);
-        let end = Point::new(to.x - dx * length, to.y - dy * length);
+        // 시작점에서 끝점 쪽으로 간 거리와 옆으로 벗어난 거리를 원본 좌표로 바꿉니다.
+        let at = |along: f32, side: f32| {
+            Point::new(
+                from.x + dx * along - dy * side,
+                from.y + dy * along + dx * side,
+            )
+        };
+        // 양쪽 화살촉은 짧은 화살표에서도 서로 겹치지 않게 길이를 더 줄입니다.
+        let limit = distance * if both { 0.4 } else { 0.75 };
+        let length = (style.width * 4.).min(limit).max(1.);
         let spread = length * 0.46;
-        self.polyline(
-            &[
-                to,
-                Point::new(end.x - dy * spread, end.y + dx * spread),
-                Point::new(end.x + dy * spread, end.y - dx * spread),
-            ],
+        let base = distance - length;
+        let path = self.path(
+            &[at(distance, 0.), at(base, spread), at(base, -spread)],
             true,
-            Style {
-                stroke: style.stroke,
-                fill: Some(style.stroke),
-                width: 0.,
-            },
-        )
+        )?;
+        if both {
+            let head = [at(0., 0.), at(length, -spread), at(length, spread)];
+            self.trace(&path, &head, true);
+        }
+        // 몸통은 화살촉 안쪽에서 끝내고 짧은 화살표에서도 화살촉보다 좁게 둡니다.
+        let half = (style.width.max(0.1) * 0.5).min(spread * 0.5);
+        let start = if both { length * 0.75 } else { 0. };
+        let end = distance - length * 0.75;
+        let s = &self.graphics.sk;
+        if start < end {
+            let shaft = [
+                at(start, -half),
+                at(end, -half),
+                at(end, half),
+                at(start, half),
+            ];
+            self.trace(&path, &shaft, both);
+            if !both {
+                // 화살촉이 없는 꼬리는 선처럼 반원으로 마무리합니다.
+                let bend = half * 0.5523;
+                for [a, b, c] in [
+                    [at(-bend, half), at(-half, bend), at(-half, 0.)],
+                    [at(-half, -bend), at(-bend, -half), at(0., -half)],
+                ] {
+                    unsafe { (s.sk_path_cubic_to)(path.ptr, a.x, a.y, b.x, b.y, c.x, c.y) };
+                }
+            }
+        }
+        let paint = self.paint(style.stroke, 0., 3)?;
+        unsafe {
+            // 방향이 같은 윤곽들의 겹친 자리를 비우거나 두 번 칠하지 않습니다.
+            (s.sk_path_set_filltype)(path.ptr, 0);
+            (s.sk_canvas_draw_path)(self.canvas, path.ptr, paint.ptr);
+        }
+        Ok(())
     }
 
     // 순서를 잃지 않은 펜 표본 또는 닫힌 다각형을 네이티브 경로로 그립니다.
@@ -724,9 +749,16 @@ impl Surface {
     fn path(&self, points: &[Point], closed: bool) -> HostResult<Handle> {
         let s = &self.graphics.sk;
         let path = Handle::new(unsafe { (s.sk_path_new)() }, s.sk_path_delete, "Skia 경로")?;
+        unsafe { (s.sk_path_set_filltype)(path.ptr, 1) };
+        self.trace(&path, points, closed);
+        Ok(path)
+    }
+
+    // 이미 만든 경로에 점을 차례로 잇는 윤곽 하나를 덧붙입니다.
+    fn trace(&self, path: &Handle, points: &[Point], closed: bool) {
+        let s = &self.graphics.sk;
         if let Some((start, tail)) = points.split_first() {
             unsafe {
-                (s.sk_path_set_filltype)(path.ptr, 1);
                 (s.sk_path_move_to)(path.ptr, start.x, start.y);
                 for point in tail {
                     (s.sk_path_line_to)(path.ptr, point.x, point.y);
@@ -736,7 +768,6 @@ impl Surface {
                 }
             }
         }
-        Ok(path)
     }
 
     // 공유 문서 픽셀을 빌려 Skia 이미지로 제공하고 사각형과 투명도만 바꿉니다.

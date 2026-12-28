@@ -163,6 +163,23 @@ try {
     const result = compare(drawn.dragged, await lab.pixels(), 1.01);
     assert.equal(result.count, 0, JSON.stringify(result));
   });
+  await check("화살표는 촉 끝이 가장 바깥이고 반투명해도 고르게 칠해진다", async () => {
+    for (const [head, to, left, inside] of [
+      ["끝에 표시", 150, 20, [30, 60, 80, 120]], ["양쪽에 표시", 150, 30, [50, 80, 100, 130]],
+      ["끝에 표시", 50, 26, [32, 40]], ["양쪽에 표시", 50, 30, [36, 40]]
+    ]) {
+      await lab.open(painted(200, 100, white));
+      const blank = await lab.pixels(), name = head + " " + (to - 30) + "px";
+      await lab.tool("Arrow");
+      for (const [key, value] of [["thickness", 20], ["color", "#800000FF"], ["Arrow.arrowhead", head]]) await lab.option(key, value);
+      await lab.draw("Arrow", [30, 50], [to, 50]);
+      const image = await lab.pixels(), drawn = compare(image, blank);
+      assert.deepEqual([drawn.left, drawn.right], [left, to], name + "의 양 끝 위치");
+      assert.deepEqual(at(image, to - 10, 43), white(), name + "의 촉 끝은 몸통보다 좁아야 함");
+      const colors = new Set(inside.map(x => String(at(image, x, 50))));
+      assert.deepEqual([colors.size, colors.has(String(white()))], [1, false], name + "의 색: " + [...colors].join(" / "));
+    }
+  });
   await check("최근 캡처의 시각은 이 PC의 지역 시각이다", async () => {
     await lab.open(painted(20, 20, white));
     const [{ date }] = await lab.call("image.history");
